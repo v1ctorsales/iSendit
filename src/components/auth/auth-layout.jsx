@@ -1,5 +1,6 @@
+import { Link } from 'react-router-dom';
 import { ShieldCheck, Terminal, Workflow } from 'lucide-react';
-import logo from '@/img/isendit.webp';
+import { Logo } from '@/components/brand/logo';
 
 const DESTAQUES = [
   { icon: Workflow, text: 'Chamados de regras e objetos entre o cliente e quem administra o firewall' },
@@ -16,7 +17,9 @@ export function AuthLayout({ children }) {
     <div className="grid min-h-svh bg-background text-foreground lg:grid-cols-2">
       {/* Painel da marca (desktop) */}
       <aside className="relative hidden overflow-hidden bg-gradient-to-br from-[#f5e1ff] via-[#ead0fa] to-[#d9b3f2] p-10 lg:flex lg:flex-col lg:justify-between dark:from-[#2a1a36] dark:via-[#24162f] dark:to-[#141118]">
-        <img src={logo} alt="iSendIt" className="h-12 w-auto self-start rounded-lg bg-white/80 px-3 py-2 dark:bg-white/90" />
+        <Link to="/" className="self-start rounded-md outline-none focus-visible:ring-[3px] focus-visible:ring-ring/50">
+          <Logo title="iSendIt: página inicial" className="h-10 text-[#2a1236] dark:text-[#f2eef6]" />
+        </Link>
         <div className="max-w-md space-y-6">
           <p className="text-3xl leading-tight font-semibold text-[#4a1d63] dark:text-[#ecdcf7]">
             Do pedido ao script de firewall, sem ruído.
@@ -38,7 +41,12 @@ export function AuthLayout({ children }) {
       {/* Conteúdo */}
       <main className="flex flex-col items-center justify-center px-4 py-10 sm:px-8">
         <div className="w-full max-w-sm">
-          <img src={logo} alt="iSendIt" className="mx-auto mb-8 h-12 w-auto lg:hidden dark:rounded-lg dark:bg-white/90 dark:px-3 dark:py-2" />
+          <Link
+            to="/"
+            className="mx-auto mb-8 flex w-fit rounded-md outline-none focus-visible:ring-[3px] focus-visible:ring-ring/50 lg:hidden"
+          >
+            <Logo title="iSendIt: página inicial" className="h-10 text-foreground" />
+          </Link>
           {children}
         </div>
       </main>

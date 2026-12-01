@@ -1,31 +1,83 @@
+import { Suspense } from 'react';
 import { Routes, Route, Navigate } from 'react-router-dom';
-import PageLogin from './components/PageLogin';
-import { FirewallPage, ObjetosPage, EnviosPage, ConfiguracoesPage, AjudaPage, ResetPW, SignUp } from './router';
+import {
+  AjudaPage,
+  AppShell,
+  ComoFuncionaPage,
+  ConfiguracoesPage,
+  ContatoPage,
+  EnviosPage,
+  FirewallPage,
+  LandingPage,
+  LoginPage,
+  NotFoundPage,
+  ObjetosPage,
+  PrecosPage,
+  PublicLayout,
+  ResetPW,
+} from './router';
+import { useAuth } from './contexts/AuthContext';
 import { ProtectedRoute, PublicOnlyRoute } from './components/auth/protected-route';
-import { AppShell } from './components/layout/app-shell';
+import { FullPageSpinner } from './components/layout/full-page-spinner';
 import { Toaster } from './components/ui/sonner';
+
+/** Suspense por página: dentro do AppShell, só o conteúdo mostra o carregando (o menu fica). */
+const ConteudoCarregando = () => (
+  <div role="status" className="flex min-h-[50svh] items-center justify-center">
+    <span className="size-8 animate-spin rounded-full border-2 border-muted border-t-primary" aria-hidden="true" />
+    <span className="sr-only">Carregando…</span>
+  </div>
+);
+const page = (el) => <Suspense fallback={<ConteudoCarregando />}>{el}</Suspense>;
+
+/** `/`: logado vai direto para as tarefas; visitante vê a landing. */
+function Home() {
+  const { isAuthenticated } = useAuth();
+  return isAuthenticated ? <Navigate to="/tarefas" replace /> : page(<LandingPage />);
+}
 
 function App() {
   return (
     <>
-      <Routes>
-        {/* Públicas */}
-        <Route path="/login" element={<PublicOnlyRoute><PageLogin /></PublicOnlyRoute>} />
-        <Route path="/reset-password" element={<ResetPW />} />
-        <Route path="/signup" element={<SignUp />} />
+      <Suspense fallback={<FullPageSpinner />}>
+        <Routes>
+          {/* Site público */}
+          <Route element={<PublicLayout />}>
+            <Route path="/" element={<Home />} />
+            <Route path="/como-funciona" element={page(<ComoFuncionaPage />)} />
+            <Route path="/precos" element={page(<PrecosPage />)} />
+            <Route path="/contato" element={page(<ContatoPage />)} />
+            <Route path="*" element={page(<NotFoundPage />)} />
+          </Route>
+          <Route path="/signup" element={<Navigate to="/precos" replace />} />
 
-        {/* Logadas: dentro do AppShell */}
-        <Route element={<ProtectedRoute><AppShell /></ProtectedRoute>}>
-          <Route path="/" element={<Navigate to="/tarefas" replace />} />
-          <Route path="/firewall" element={<ProtectedRoute role="filha"><FirewallPage /></ProtectedRoute>} />
-          <Route path="/objetos" element={<ProtectedRoute role="filha"><ObjetosPage /></ProtectedRoute>} />
-          <Route path="/tarefas" element={<EnviosPage />} />
-          <Route path="/configuracoes" element={<ConfiguracoesPage />} />
-          <Route path="/ajuda" element={<AjudaPage />} />
-        </Route>
+          {/* Acesso */}
+          <Route
+            path="/login"
+            element={
+              <PublicOnlyRoute>
+                <LoginPage />
+              </PublicOnlyRoute>
+            }
+          />
+          <Route path="/reset-password" element={<ResetPW />} />
 
-        <Route path="*" element={<Navigate to="/tarefas" replace />} />
-      </Routes>
+          {/* Logadas: dentro do AppShell */}
+          <Route
+            element={
+              <ProtectedRoute>
+                <AppShell />
+              </ProtectedRoute>
+            }
+          >
+            <Route path="/firewall" element={<ProtectedRoute role="filha">{page(<FirewallPage />)}</ProtectedRoute>} />
+            <Route path="/objetos" element={<ProtectedRoute role="filha">{page(<ObjetosPage />)}</ProtectedRoute>} />
+            <Route path="/tarefas" element={page(<EnviosPage />)} />
+            <Route path="/configuracoes" element={page(<ConfiguracoesPage />)} />
+            <Route path="/ajuda" element={page(<AjudaPage />)} />
+          </Route>
+        </Routes>
+      </Suspense>
       {/* Embaixo para não cobrir o cabeçalho e o botão fechar dos painéis laterais */}
       <Toaster position="bottom-right" richColors closeButton />
     </>

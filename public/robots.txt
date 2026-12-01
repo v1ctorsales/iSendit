@@ -1,3 +1,10 @@
-# https://www.robotstxt.org/robotstxt.html
+# Domínio provisório: atualize junto com SITE_URL em src/config/site.js.
 User-agent: *
-Disallow:
+Disallow: /tarefas
+Disallow: /firewall
+Disallow: /objetos
+Disallow: /configuracoes
+Disallow: /ajuda
+Disallow: /reset-password
+
+Sitemap: https://isendit.com.br/sitemap.xml

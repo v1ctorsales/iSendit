@@ -6,8 +6,7 @@ import { Button } from '@/components/ui/button';
 import { Sheet, SheetContent, SheetDescription, SheetTitle } from '@/components/ui/sheet';
 import { Tooltip, TooltipContent, TooltipTrigger } from '@/components/ui/tooltip';
 import { cn } from '@/lib/utils';
-import logo from '@/img/isendit.webp';
-import logoIcon from '@/img/isendit-icon.webp';
+import { Logo } from '@/components/brand/logo';
 import { navItemsFor, ROLE_DESCRIPTION, ROLE_LABEL } from './nav-items';
 import { ThemeMenu } from './theme-menu';
 
@@ -90,8 +89,8 @@ function SidebarNav({ mode, collapsed = false, onToggleCollapsed, onNavigate }) 
           className="rounded-md outline-none focus-visible:ring-[3px] focus-visible:ring-sidebar-ring/50"
           aria-label="iSendIt: ir para Tarefas"
         >
-          <img src={logo} alt="" className={cn('h-9 w-auto', classes.showWide)} />
-          <img src={logoIcon} alt="" className={cn('size-8', classes.showNarrow)} />
+          <Logo decorative className={cn('h-8 text-sidebar-foreground', classes.showWide)} />
+          <Logo decorative variant="mark" className={cn('size-8', classes.showNarrow)} />
         </Link>
       </div>
 
@@ -221,7 +220,7 @@ export function AppShell() {
           className="rounded-md outline-none focus-visible:ring-[3px] focus-visible:ring-ring/50"
           aria-label="iSendIt: ir para Tarefas"
         >
-          <img src={logo} alt="" className="h-8 w-auto" />
+          <Logo decorative className="h-7 text-sidebar-foreground" />
         </Link>
         <Button
           variant="ghost"

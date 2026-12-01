@@ -1,0 +1,8 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!-- Domínio provisório: atualize junto com SITE_URL em src/config/site.js. -->
+<urlset xmlns="http://www.sitemaps.org/schemas/sitemap/0.9">
+  <url><loc>https://isendit.com.br/</loc></url>
+  <url><loc>https://isendit.com.br/como-funciona</loc></url>
+  <url><loc>https://isendit.com.br/precos</loc></url>
+  <url><loc>https://isendit.com.br/contato</loc></url>
+</urlset>

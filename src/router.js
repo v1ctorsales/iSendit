@@ -1,0 +1,25 @@
+import { lazy } from 'react';
+
+// Páginas por rota, carregadas sob demanda (React.lazy): quem abre o site público não baixa o app.
+// /tarefas é uma tela só para Pai e Filha.
+const named = (loader, name) => lazy(() => loader().then((m) => ({ default: m[name] })));
+
+export const LoginPage = lazy(() => import('./components/PageLogin'));
+export const ResetPW = lazy(() => import('./components/ResetPassword'));
+export const AppShell = named(() => import('./components/layout/app-shell'), 'AppShell');
+export const FirewallPage = named(() => import('./features/regras/enviar-regra-page'), 'EnviarRegraPage');
+export const ObjetosPage = named(() => import('./features/objetos/enviar-objeto-page'), 'EnviarObjetoPage');
+export const EnviosPage = named(() => import('./features/tarefas/components/task-list'), 'TaskList');
+export const ConfiguracoesPage = named(
+  () => import('./features/configuracoes/configuracoes-page'),
+  'ConfiguracoesPage'
+);
+export const AjudaPage = named(() => import('./features/ajuda/ajuda-page'), 'AjudaPage');
+
+// Site público
+export const PublicLayout = named(() => import('./features/site/public-layout'), 'PublicLayout');
+export const LandingPage = named(() => import('./features/site/pages/landing-page'), 'LandingPage');
+export const ComoFuncionaPage = named(() => import('./features/site/pages/como-funciona-page'), 'ComoFuncionaPage');
+export const PrecosPage = named(() => import('./features/site/pages/precos-page'), 'PrecosPage');
+export const ContatoPage = named(() => import('./features/site/pages/contato-page'), 'ContatoPage');
+export const NotFoundPage = named(() => import('./features/site/pages/not-found-page'), 'NotFoundPage');

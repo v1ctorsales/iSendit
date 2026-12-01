@@ -15,22 +15,7 @@ import {
 import { ScriptBlock } from '@/features/tarefas/components/script-block';
 import { importarConfig } from '@/features/rede/api';
 import { cn } from '@/lib/utils';
-
-/** Comandos para gerar o arquivo no console do FortiGate (mesmo texto da tela antiga). */
-export const SCRIPT_EXPORTACAO = `config system console
-set output standard
-end
-
-show system zone
-show system interface
-show firewall address
-show firewall addrgrp
-show firewall service custom
-show firewall service group
-
-config system console
-set output more
-end`;
+import { SCRIPT_EXPORTACAO } from '@/config/fortigate';
 
 function formatBytes(bytes) {
   if (bytes < 1024) return `${bytes} B`;

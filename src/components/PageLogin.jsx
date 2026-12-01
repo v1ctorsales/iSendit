@@ -112,7 +112,7 @@ function PageLogin() {
             <p className="mt-8 text-center text-sm text-muted-foreground">
                 Ainda não tem conta?{' '}
                 <Link
-                    to="/signup"
+                    to="/precos"
                     className="rounded-sm font-medium text-primary underline-offset-4 outline-none hover:underline focus-visible:ring-[3px] focus-visible:ring-ring/50"
                 >
                     Criar uma conta
