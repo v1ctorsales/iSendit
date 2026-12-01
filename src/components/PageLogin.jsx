@@ -1,185 +1,126 @@
-import React, { useState, useContext } from "react";
-import image from "../img/isendit.png";
-import { FaSignInAlt } from "react-icons/fa";
-import { AiOutlineLoading3Quarters } from "react-icons/ai";
-import { FaUserPlus } from "react-icons/fa6";
-import { BsFillQuestionSquareFill } from "react-icons/bs";
-import { ToastContainer, toast } from 'react-toastify';
-import 'react-toastify/dist/ReactToastify.css';
-import { useNavigate } from 'react-router-dom';
-import { AuthContext } from '../contexts/AuthContext'; // Importa o AuthContext
-import ShootingStars from "./ShootingStars";
-import Swal from 'sweetalert2'; // Importa o SweetAlert2 para o modal de "Esqueci minha senha"
+import { useState } from 'react';
+import { Link } from 'react-router-dom';
+import { Eye, EyeOff, Loader2, LogIn } from 'lucide-react';
+import { toast } from 'sonner';
+import { useAuth } from '@/contexts/AuthContext';
+import { AuthLayout } from '@/components/auth/auth-layout';
+import { ForgotPasswordDialog } from '@/components/auth/forgot-password-dialog';
+import { Button } from '@/components/ui/button';
+import { Input } from '@/components/ui/input';
+import { Label } from '@/components/ui/label';
 
 function PageLogin() {
+    const { login } = useAuth();
     const [username, setUsername] = useState('');
     const [password, setPassword] = useState('');
+    const [showPassword, setShowPassword] = useState(false);
     const [isLoading, setIsLoading] = useState(false);
-    const navigate = useNavigate();
-    
-    // Usa o contexto de autenticação
-    const { login, setUuid } = useContext(AuthContext); // Obtém a função login e o setter de uuid do AuthContext
+    const [forgotOpen, setForgotOpen] = useState(false);
 
-    const notifySuccess = () => toast.success("Login realizado com sucesso!");
-    const notifyError = (message) => toast.error(message);
+    const isButtonDisabled = username.trim() === '' || password.trim() === '';
 
+    // Depois do login, o PublicOnlyRoute leva para a rota pedida (ou /tarefas).
     const handleSubmit = async (e) => {
         e.preventDefault();
+        if (isButtonDisabled) return;
         setIsLoading(true);
-
         try {
-            // Chama a função de login do AuthContext
-            const result = await login(username, password);
+            const result = await login(username.trim(), password);
             if (result.success) {
-                notifySuccess();
-                //setIsAuthenticated(true);
-                //setUuid(result.uuid); // Armazena o UUID no contexto
-                navigate('/tarefas');
+                toast.success('Login realizado com sucesso!');
             } else {
-                notifyError(result.message || 'Usuário ou senha incorretos');
+                toast.error(result.message || 'Usuário ou senha incorretos');
+                setIsLoading(false);
             }
         } catch (error) {
-            notifyError(error.message || 'Erro na autenticação');
-            console.error("Erro na autenticação:", error);
-        } finally {
+            console.error('Erro na autenticação:', error);
+            toast.error('Erro na autenticação');
             setIsLoading(false);
         }
     };
 
-        const handleForgotPassword = () => {
-            Swal.fire({
-                title: 'Esqueci minha senha',
-                text: 'Por favor, insira seu e-mail:',
-                input: 'email',
-                inputPlaceholder: 'Digite seu e-mail',
-                showCancelButton: true,
-                confirmButtonText: 'Enviar',
-                cancelButtonText: 'Cancelar',
-                customClass: {
-                    popup: 'swal2-custom-modal', // Aplica a classe personalizada
-                    confirmButton: 'swal2-confirm',
-                    cancelButton: 'swal2-cancel'
-                },
-                preConfirm: (email) => {
-                    if (!email) {
-                        Swal.showValidationMessage('O e-mail é obrigatório');
-                    }
-                    return email;
-                }
-            }).then((result) => {
-                if (result.isConfirmed) {
-                    const email = result.value;
-        
-                    // Exibe o ícone de carregamento e mantém o modal aberto
-                    Swal.fire({
-                        title: 'Enviando...',
-                        html: 'Por favor, aguarde.',
-                        allowOutsideClick: false,
-                        didOpen: () => {
-                            Swal.showLoading(); // Exibe o ícone de carregamento
-                        }
-                    });
-        
-                    // Faça a requisição para o backend com a string 'forgetPassword' e o e-mail fornecido
-                    fetch('/api/handleAccount', {
-                        method: 'POST',
-                        headers: {
-                            'Content-Type': 'application/json',
-                        },
-                        body: JSON.stringify({ action: 'forgetPassword', email }), // Certifique-se de que o email e action são válidos
-                    })
-                    .then((response) => {
-                        if (response.ok) {
-                            Swal.fire({
-                                icon: 'success',
-                                title: 'Sucesso!',
-                                text: 'Instruções de recuperação foram enviadas para o e-mail fornecido.',
-                            });
-                        } else {
-                            Swal.fire({
-                                icon: 'error',
-                                title: 'Erro',
-                                text: 'Não foi possível enviar as instruções de recuperação.',
-                            });
-                        }
-                    })
-                    .catch((error) => {
-                        console.error('Erro:', error);
-                        Swal.fire({
-                            icon: 'error',
-                            title: 'Erro',
-                            text: 'Ocorreu um erro ao enviar o e-mail de recuperação.',
-                        });
-                    });
-                }
-            });
-        };
-
-    const isButtonDisabled = username.trim() === '' || password.trim() === '';
-
     return (
-        <>
-            <div className="pageloginBg">
-                <ShootingStars /> 
-                <div className="login-container">
-                    <form id="formLogin" onSubmit={handleSubmit}>
-                        <div className="logo">
-                            <img className="logoholder minilogo" src={image} alt="" />
-                            <div className="logoText"></div> 
-                        </div>
-                        <h2 className="h2acesse">Digite suas credenciais</h2>
-                        <div className="form-group">
-                            <label className="responsiveLabel" htmlFor="username">E-mail</label>
-                            <input
-                                className="responsiveInput"
-                                type="text"
-                                id="username"
-                                value={username}
-                                onChange={(e) => setUsername(e.target.value)}
-                                required
-                            />
-                        </div>
-                        <div className="form-group">
-                            <label className="responsiveLabel" htmlFor="password">Senha</label>
-                            <input
-                                className="responsiveInput"
-                                type="password"
-                                id="password"
-                                value={password}
-                                onChange={(e) => setPassword(e.target.value)}
-                                required
-                            />
-                        </div>
-                        <button 
-                            className="btn-submit2" 
-                            type="submit" 
-                            disabled={isButtonDisabled || isLoading}
-                        >
-                            <div className="btnSubmitItems">
-                                {isLoading ? (
-                                    <>
-                                        <AiOutlineLoading3Quarters className="loading-icon" />
-                                        <div>Verificando Credenciais...</div>
-                                    </>
-                                ) : (
-                                    <>
-                                        <FaSignInAlt />
-                                        <div>Acessar</div>
-                                    </>
-                                )}
-                            </div>
-                        </button>
-                        <div className="additional-options">
-                            <a href="#!" onClick={handleForgotPassword} className="adopt forgot-password">
-                                <BsFillQuestionSquareFill /> Esqueci minha senha
-                            </a>
-                            <a href="/signup" className="adopt create-account"><FaUserPlus /> Criar uma conta</a>
-                        </div>
-                    </form>
-                    <ToastContainer />
-                </div>
+        <AuthLayout>
+            <div className="space-y-2 text-center lg:text-left">
+                <h1 className="text-2xl font-semibold tracking-tight">Entrar</h1>
+                <p className="text-sm text-muted-foreground">Use o e-mail e a senha da sua empresa.</p>
             </div>
-        </>
+
+            <form onSubmit={handleSubmit} className="mt-8 space-y-5" noValidate>
+                <div className="space-y-2">
+                    <Label htmlFor="login-email">E-mail</Label>
+                    <Input
+                        id="login-email"
+                        type="email"
+                        inputMode="email"
+                        autoComplete="username"
+                        className="h-10"
+                        value={username}
+                        onChange={(e) => setUsername(e.target.value)}
+                        disabled={isLoading}
+                        required
+                    />
+                </div>
+
+                <div className="space-y-2">
+                    <div className="flex items-center justify-between gap-2">
+                        <Label htmlFor="login-senha">Senha</Label>
+                        <Button
+                            type="button"
+                            variant="link"
+                            className="h-auto p-0 text-sm"
+                            onClick={() => setForgotOpen(true)}
+                        >
+                            Esqueci minha senha
+                        </Button>
+                    </div>
+                    <div className="relative">
+                        <Input
+                            id="login-senha"
+                            type={showPassword ? 'text' : 'password'}
+                            autoComplete="current-password"
+                            className="h-10 pr-11"
+                            value={password}
+                            onChange={(e) => setPassword(e.target.value)}
+                            disabled={isLoading}
+                            required
+                        />
+                        <Button
+                            type="button"
+                            variant="ghost"
+                            size="icon"
+                            className="absolute top-0.5 right-0.5 text-muted-foreground"
+                            onClick={() => setShowPassword((v) => !v)}
+                            aria-label={showPassword ? 'Ocultar senha' : 'Mostrar senha'}
+                            aria-pressed={showPassword}
+                        >
+                            {showPassword ? <EyeOff aria-hidden="true" /> : <Eye aria-hidden="true" />}
+                        </Button>
+                    </div>
+                </div>
+
+                <Button type="submit" className="h-10 w-full" disabled={isButtonDisabled || isLoading}>
+                    {isLoading ? (
+                        <Loader2 className="animate-spin" aria-hidden="true" />
+                    ) : (
+                        <LogIn aria-hidden="true" />
+                    )}
+                    {isLoading ? 'Verificando…' : 'Entrar'}
+                </Button>
+            </form>
+
+            <p className="mt-8 text-center text-sm text-muted-foreground">
+                Ainda não tem conta?{' '}
+                <Link
+                    to="/signup"
+                    className="rounded-sm font-medium text-primary underline-offset-4 outline-none hover:underline focus-visible:ring-[3px] focus-visible:ring-ring/50"
+                >
+                    Criar uma conta
+                </Link>
+            </p>
+
+            <ForgotPasswordDialog open={forgotOpen} onOpenChange={setForgotOpen} defaultEmail={username.trim()} />
+        </AuthLayout>
     );
 }
 

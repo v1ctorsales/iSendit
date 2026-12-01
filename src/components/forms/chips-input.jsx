@@ -1,0 +1,262 @@
+import { useMemo, useRef, useState } from 'react';
+import { Command as CommandPrimitive } from 'cmdk';
+import { Loader2, Plus, X } from 'lucide-react';
+import { Badge } from '@/components/ui/badge';
+import { CommandEmpty, CommandGroup, CommandItem, CommandList } from '@/components/ui/command';
+import { Popover, PopoverAnchor, PopoverContent } from '@/components/ui/popover';
+import { cn } from '@/lib/utils';
+import { mergeTokens, splitTokens } from './chips';
+
+const MAX_SUGGESTIONS = 50;
+const CREATE_VALUE = '__isendit_criar__';
+const identity = (x) => x;
+
+/**
+ * Multi-seleção em chips com sugestões (Popover + Command).
+ *
+ * - value / onChange: lista de strings (nomes).
+ * - inputValue / onInputValueChange: texto ainda não transformado em chip. Controlado pelo pai
+ *   para que o submit também aproveite o que ficou digitado (ver `finalTokens`).
+ * - suggestions: [{ nome, info }]; `info` aparece como texto secundário.
+ * - filter(suggestion): esconde sugestões (ex.: objetos com `set macaddr` no destino).
+ * - transform(token): aplicado a cada chip novo (ex.: maiúsculas nas portas).
+ * - allowFreeText: false = só aceita nomes que existem em `suggestions`.
+ *
+ * Teclado: Enter, vírgula ou Tab criam chip; colar "a, b, c" cria três; Backspace com o campo
+ * vazio remove o último; setas navegam nas sugestões; Esc fecha a lista.
+ */
+export function ChipsInput({
+  id,
+  label,
+  value,
+  onChange,
+  inputValue,
+  onInputValueChange,
+  suggestions = [],
+  filter,
+  transform = identity,
+  allowFreeText = true,
+  loading = false,
+  placeholder,
+  emptyText = 'Nenhuma sugestão.',
+  invalid = false,
+  disabled = false,
+  'aria-describedby': describedBy,
+}) {
+  const [localText, setLocalText] = useState('');
+  const text = inputValue ?? localText;
+  const setText = onInputValueChange ?? setLocalText;
+  const [open, setOpen] = useState(false);
+  const [notice, setNotice] = useState('');
+  const anchorRef = useRef(null);
+  const inputRef = useRef(null);
+
+  const options = useMemo(() => {
+    const seen = new Set();
+    return suggestions.filter((s) => {
+      if (!s?.nome || seen.has(s.nome)) return false;
+      seen.add(s.nome);
+      return filter ? filter(s) : true;
+    });
+  }, [suggestions, filter]);
+
+  const allowed = useMemo(
+    () => (allowFreeText ? undefined : new Set(options.map((o) => o.nome))),
+    [allowFreeText, options]
+  );
+
+  const selected = useMemo(() => new Set(value), [value]);
+  const query = text.trim().toLowerCase();
+  const matches = useMemo(() => {
+    const list = options.filter(
+      (o) =>
+        !selected.has(o.nome) &&
+        (!query || o.nome.toLowerCase().includes(query) || (o.info || '').toLowerCase().includes(query))
+    );
+    return { total: list.length, shown: list.slice(0, MAX_SUGGESTIONS) };
+  }, [options, selected, query]);
+
+  const pendingTokens = splitTokens(text).map(transform);
+  const showCreate =
+    allowFreeText &&
+    pendingTokens.length > 0 &&
+    !(pendingTokens.length === 1 && (selected.has(pendingTokens[0]) || matches.shown.some((o) => o.nome === pendingTokens[0])));
+
+  const commit = (raw) => {
+    const { value: next, rejected } = mergeTokens(value, raw, { transform, allowed });
+    if (next.length !== value.length) onChange(next);
+    setText('');
+    setNotice(rejected.length ? `Não encontrado nesta localidade: ${rejected.join(', ')}` : '');
+  };
+
+  const addOne = (nome) => {
+    if (!selected.has(nome)) onChange([...value, nome]);
+    setText('');
+    setNotice('');
+    inputRef.current?.focus();
+  };
+
+  const remove = (chip) => {
+    onChange(value.filter((v) => v !== chip));
+    inputRef.current?.focus();
+  };
+
+  const hasItems = !loading && (showCreate || matches.shown.length > 0);
+
+  const handleKeyDown = (e) => {
+    if (e.key === 'Enter') {
+      // Com a lista aberta e itens visíveis, o Command escolhe o item destacado.
+      if (open && hasItems) return;
+      e.preventDefault();
+      if (text.trim()) commit(text);
+    } else if (e.key === ',' || e.key === ';') {
+      e.preventDefault();
+      if (text.trim()) commit(text);
+    } else if (e.key === 'Backspace' && !text && value.length) {
+      e.preventDefault();
+      onChange(value.slice(0, -1));
+    } else if (e.key === 'ArrowDown' && !open) {
+      setOpen(true);
+    } else if (e.key === 'Escape' && open) {
+      e.preventDefault();
+      setOpen(false);
+    }
+  };
+
+  const handlePaste = (e) => {
+    const pasted = e.clipboardData?.getData('text') ?? '';
+    if (!/[,;\n]/.test(pasted)) return;
+    e.preventDefault();
+    commit(`${text},${pasted}`);
+  };
+
+  // Tab não prende o foco: ao sair do campo (Tab ou clique fora) o texto pendente vira chip.
+  const handleBlur = () => {
+    setOpen(false);
+    if (text.trim() && allowFreeText) commit(text);
+  };
+
+  return (
+    <div className="space-y-1">
+      <Popover open={open && !disabled} onOpenChange={setOpen}>
+        <CommandPrimitive
+          label={label}
+          shouldFilter={false}
+          loop
+          vimBindings={false}
+          className="relative w-full"
+        >
+          <PopoverAnchor asChild>
+            <div
+              ref={anchorRef}
+              onClick={() => inputRef.current?.focus()}
+              className={cn(
+                'flex min-h-10 w-full min-w-0 cursor-text flex-wrap items-center gap-1.5 rounded-md border border-input bg-transparent px-2 py-1.5 shadow-xs transition-[color,box-shadow] dark:bg-input/30',
+                'focus-within:border-ring focus-within:ring-[3px] focus-within:ring-ring/50',
+                invalid && 'border-destructive ring-destructive/20 dark:ring-destructive/40',
+                disabled && 'pointer-events-none opacity-50'
+              )}
+            >
+              {value.map((chip) => (
+                <Badge key={chip} variant="secondary" className="max-w-full gap-1 py-1 pr-1 pl-2 text-xs">
+                  <span className="truncate" title={chip}>
+                    {chip}
+                  </span>
+                  <button
+                    type="button"
+                    onClick={(e) => {
+                      e.stopPropagation();
+                      remove(chip);
+                    }}
+                    className="pointer-events-auto rounded-sm p-0.5 text-muted-foreground outline-none hover:bg-foreground/10 hover:text-foreground focus-visible:ring-[3px] focus-visible:ring-ring/50"
+                    aria-label={`Remover ${chip}`}
+                  >
+                    <X className="size-3" aria-hidden="true" />
+                  </button>
+                </Badge>
+              ))}
+              <CommandPrimitive.Input
+                ref={inputRef}
+                data-chips-input={id}
+                value={text}
+                onValueChange={(v) => {
+                  setText(v);
+                  setOpen(true);
+                }}
+                onFocus={() => setOpen(true)}
+                onBlur={handleBlur}
+                onKeyDown={handleKeyDown}
+                onPaste={handlePaste}
+                placeholder={value.length ? undefined : placeholder}
+                disabled={disabled}
+                aria-invalid={invalid || undefined}
+                aria-describedby={describedBy}
+                className="h-7 min-w-[8rem] flex-1 bg-transparent text-base outline-none placeholder:text-muted-foreground md:text-sm"
+              />
+            </div>
+          </PopoverAnchor>
+
+          <PopoverContent
+            align="start"
+            className="w-(--radix-popover-trigger-width) min-w-[12rem] p-0"
+            onOpenAutoFocus={(e) => e.preventDefault()}
+            onCloseAutoFocus={(e) => e.preventDefault()}
+            onInteractOutside={(e) => {
+              if (anchorRef.current?.contains(e.target)) e.preventDefault();
+            }}
+            // Mantém o foco no campo ao clicar num item.
+            onMouseDown={(e) => e.preventDefault()}
+          >
+            <CommandList>
+              {loading ? (
+                <div className="flex items-center gap-2 px-3 py-4 text-sm text-muted-foreground">
+                  <Loader2 className="size-4 animate-spin" aria-hidden="true" /> Carregando…
+                </div>
+              ) : (
+                <>
+                  {!hasItems && (
+                    <CommandEmpty className="px-3 py-4 text-sm text-muted-foreground">
+                      {allowFreeText ? 'Digite e tecle Enter ou vírgula para adicionar.' : emptyText}
+                    </CommandEmpty>
+                  )}
+                  {showCreate && (
+                    <CommandGroup>
+                      <CommandItem value={CREATE_VALUE} onSelect={() => commit(text)}>
+                        <Plus aria-hidden="true" />
+                        <span className="truncate">
+                          {pendingTokens.length > 1
+                            ? `Adicionar ${pendingTokens.length} itens`
+                            : `Adicionar "${pendingTokens[0]}"`}
+                        </span>
+                      </CommandItem>
+                    </CommandGroup>
+                  )}
+                  {matches.shown.length > 0 && (
+                    <CommandGroup heading={allowFreeText ? 'Sugestões da localidade' : undefined}>
+                      {matches.shown.map((o) => (
+                        <CommandItem key={o.nome} value={o.nome} onSelect={() => addOne(o.nome)}>
+                          <div className="flex min-w-0 flex-col">
+                            <span className="truncate">{o.nome}</span>
+                            {o.info && <span className="truncate text-xs text-muted-foreground">{o.info}</span>}
+                          </div>
+                        </CommandItem>
+                      ))}
+                      {matches.total > matches.shown.length && (
+                        <p className="px-2 py-1.5 text-xs text-muted-foreground">
+                          Mostrando {matches.shown.length} de {matches.total}. Digite para filtrar.
+                        </p>
+                      )}
+                    </CommandGroup>
+                  )}
+                </>
+              )}
+            </CommandList>
+          </PopoverContent>
+        </CommandPrimitive>
+      </Popover>
+      <p aria-live="polite" className={cn('text-xs text-destructive', !notice && 'sr-only')}>
+        {notice}
+      </p>
+    </div>
+  );
+}

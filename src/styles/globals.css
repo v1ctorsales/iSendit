@@ -1,0 +1,180 @@
+/*
+ * Tailwind CSS v4 completo (theme + preflight + utilities) desde a fase 5,
+ * quando o App.css legado saiu.
+ */
+@import 'tailwindcss';
+@import 'tw-animate-css';
+
+@custom-variant dark (&:is(.dark *));
+
+/* ------------------------------------------------------------------ */
+/* Tokens (claro). Primária = roxo da marca.                          */
+/* ------------------------------------------------------------------ */
+:root {
+  --radius: 0.625rem;
+
+  --background: #ffffff;
+  --foreground: #1c1622;
+  --card: #ffffff;
+  --card-foreground: #1c1622;
+  --popover: #ffffff;
+  --popover-foreground: #1c1622;
+
+  --primary: #ad49e1;
+  --primary-hover: #7d33a3;
+  --primary-foreground: #ffffff;
+
+  --secondary: #f5e1ff;
+  --secondary-foreground: #4a1d63;
+  --muted: #f4f2f6;
+  --muted-foreground: #6b6475;
+  --accent: #f3e8fb;
+  --accent-foreground: #4a1d63;
+
+  --success: #388e3c;
+  --success-foreground: #ffffff;
+  --destructive: #c62828;
+  --destructive-foreground: #ffffff;
+
+  --border: #e4dfe9;
+  --input: #d9d2e0;
+  --ring: #ad49e1;
+
+  /* Status das tarefas (docs/frontend.md) */
+  --status-aberto: #3fabff;
+  --status-em-andamento: #ffdb0f;
+  --status-concluido: #29dc77;
+  --status-cancelado: #bf4141;
+  --status-desconhecido: #898989;
+
+  --sidebar: #faf7fc;
+  --sidebar-foreground: #1c1622;
+  --sidebar-primary: #ad49e1;
+  --sidebar-primary-foreground: #ffffff;
+  --sidebar-accent: #f3e8fb;
+  --sidebar-accent-foreground: #4a1d63;
+  --sidebar-border: #e4dfe9;
+  --sidebar-ring: #ad49e1;
+}
+
+/* ------------------------------------------------------------------ */
+/* Tokens (escuro): classe .dark no <html> (ThemeProvider).           */
+/* ------------------------------------------------------------------ */
+.dark {
+  --background: #141118;
+  --foreground: #f2eef6;
+  --card: #1c1822;
+  --card-foreground: #f2eef6;
+  --popover: #1c1822;
+  --popover-foreground: #f2eef6;
+
+  --primary: #b965e6;
+  --primary-hover: #ad49e1;
+  --primary-foreground: #ffffff;
+
+  --secondary: #2e2338;
+  --secondary-foreground: #ecdcf7;
+  --muted: #26212d;
+  --muted-foreground: #a69fb0;
+  --accent: #2e2338;
+  --accent-foreground: #ecdcf7;
+
+  --success: #4caf50;
+  --success-foreground: #0b1a0c;
+  --destructive: #e05252;
+  --destructive-foreground: #ffffff;
+
+  --border: #332c3b;
+  --input: #3d3546;
+  --ring: #b965e6;
+
+  --status-aberto: #5cb8ff;
+  --status-em-andamento: #ffe14d;
+  --status-concluido: #3ee387;
+  --status-cancelado: #d65c5c;
+  --status-desconhecido: #9a9a9a;
+
+  --sidebar: #18141d;
+  --sidebar-foreground: #f2eef6;
+  --sidebar-primary: #b965e6;
+  --sidebar-primary-foreground: #ffffff;
+  --sidebar-accent: #2e2338;
+  --sidebar-accent-foreground: #ecdcf7;
+  --sidebar-border: #332c3b;
+  --sidebar-ring: #b965e6;
+}
+
+/* Expõe os tokens como utilitários do Tailwind (bg-primary, text-status-aberto…) */
+@theme inline {
+  --font-sans:
+    'Inter Variable', -apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto, 'Helvetica Neue', Arial, sans-serif;
+  --font-mono: ui-monospace, SFMono-Regular, Menlo, Consolas, 'Liberation Mono', monospace;
+
+  --radius-sm: calc(var(--radius) - 4px);
+  --radius-md: calc(var(--radius) - 2px);
+  --radius-lg: var(--radius);
+  --radius-xl: calc(var(--radius) + 4px);
+
+  --color-background: var(--background);
+  --color-foreground: var(--foreground);
+  --color-card: var(--card);
+  --color-card-foreground: var(--card-foreground);
+  --color-popover: var(--popover);
+  --color-popover-foreground: var(--popover-foreground);
+  --color-primary: var(--primary);
+  --color-primary-hover: var(--primary-hover);
+  --color-primary-foreground: var(--primary-foreground);
+  --color-secondary: var(--secondary);
+  --color-secondary-foreground: var(--secondary-foreground);
+  --color-muted: var(--muted);
+  --color-muted-foreground: var(--muted-foreground);
+  --color-accent: var(--accent);
+  --color-accent-foreground: var(--accent-foreground);
+  --color-success: var(--success);
+  --color-success-foreground: var(--success-foreground);
+  --color-destructive: var(--destructive);
+  --color-destructive-foreground: var(--destructive-foreground);
+  --color-border: var(--border);
+  --color-input: var(--input);
+  --color-ring: var(--ring);
+
+  --color-status-aberto: var(--status-aberto);
+  --color-status-em-andamento: var(--status-em-andamento);
+  --color-status-concluido: var(--status-concluido);
+  --color-status-cancelado: var(--status-cancelado);
+  --color-status-desconhecido: var(--status-desconhecido);
+
+  --color-sidebar: var(--sidebar);
+  --color-sidebar-foreground: var(--sidebar-foreground);
+  --color-sidebar-primary: var(--sidebar-primary);
+  --color-sidebar-primary-foreground: var(--sidebar-primary-foreground);
+  --color-sidebar-accent: var(--sidebar-accent);
+  --color-sidebar-accent-foreground: var(--sidebar-accent-foreground);
+  --color-sidebar-border: var(--sidebar-border);
+  --color-sidebar-ring: var(--sidebar-ring);
+}
+
+@layer base {
+  * {
+    border-color: var(--color-border);
+    outline-color: color-mix(in oklab, var(--color-ring) 50%, transparent);
+  }
+  html {
+    color-scheme: light;
+  }
+  html.dark {
+    color-scheme: dark;
+  }
+  body {
+    background-color: var(--color-background);
+    color: var(--color-foreground);
+    font-family: var(--font-sans);
+    -webkit-font-smoothing: antialiased;
+    -moz-osx-font-smoothing: grayscale;
+  }
+  /* O preflight do v4 deixa o cursor padrão nos botões; mantém a "mãozinha" de antes. */
+  button:not(:disabled),
+  [role='button']:not(:disabled) {
+    cursor: pointer;
+  }
+}

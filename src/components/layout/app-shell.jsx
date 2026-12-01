@@ -1,0 +1,268 @@
+import { useEffect, useState } from 'react';
+import { Link, Outlet, useLocation, useMatch } from 'react-router-dom';
+import { LogOut, Menu, PanelLeftClose, PanelLeftOpen } from 'lucide-react';
+import { useAuth } from '@/contexts/AuthContext';
+import { Button } from '@/components/ui/button';
+import { Sheet, SheetContent, SheetDescription, SheetTitle } from '@/components/ui/sheet';
+import { Tooltip, TooltipContent, TooltipTrigger } from '@/components/ui/tooltip';
+import { cn } from '@/lib/utils';
+import logo from '@/img/isendit.webp';
+import logoIcon from '@/img/isendit-icon.webp';
+import { navItemsFor, ROLE_DESCRIPTION, ROLE_LABEL } from './nav-items';
+import { ThemeMenu } from './theme-menu';
+
+const COLLAPSED_KEY = 'isendit-sidebar-collapsed';
+
+function readCollapsed() {
+  try {
+    return localStorage.getItem(COLLAPSED_KEY) === '1';
+  } catch {
+    return false;
+  }
+}
+
+/**
+ * Classes de cada modo da navegação:
+ * - 'sheet': gaveta do celular, sempre com texto.
+ * - 'rail':  sidebar fixa (md+). Entre md e lg só ícones; no lg depende de `collapsed`.
+ */
+function railClasses(mode, collapsed) {
+  if (mode === 'sheet') {
+    return { label: '', iconOnly: '', tooltip: 'hidden', showWide: '', showNarrow: 'hidden' };
+  }
+  if (collapsed) {
+    return { label: 'sr-only', iconOnly: 'justify-center px-0', tooltip: '', showWide: 'hidden', showNarrow: '' };
+  }
+  return {
+    label: 'md:max-lg:sr-only',
+    iconOnly: 'md:max-lg:justify-center md:max-lg:px-0',
+    tooltip: 'lg:hidden',
+    showWide: 'md:max-lg:hidden',
+    showNarrow: 'lg:hidden',
+  };
+}
+
+function NavItem({ item, classes, onNavigate }) {
+  const Icon = item.icon;
+  // Ativo pela URL (inclui subrotas). Usa Link + useMatch porque o Slot do Tooltip
+  // não aceita className em função (a do NavLink).
+  const isActive = Boolean(useMatch({ path: item.to, end: false }));
+  return (
+    <li>
+      <Tooltip>
+        <TooltipTrigger asChild>
+          <Link
+            to={item.to}
+            onClick={onNavigate}
+            aria-current={isActive ? 'page' : undefined}
+            className={cn(
+              'flex h-10 items-center gap-3 rounded-md px-3 text-sm font-medium text-sidebar-foreground/80 outline-none transition-colors',
+              'hover:bg-sidebar-accent hover:text-sidebar-accent-foreground',
+              'focus-visible:ring-[3px] focus-visible:ring-sidebar-ring/50',
+              isActive && 'bg-sidebar-accent text-sidebar-accent-foreground',
+              classes.iconOnly
+            )}
+          >
+            <Icon className={cn('size-5 shrink-0', isActive && 'text-sidebar-primary')} aria-hidden="true" />
+            <span className={cn('truncate', classes.label)}>{item.label}</span>
+          </Link>
+        </TooltipTrigger>
+        <TooltipContent side="right" className={classes.tooltip}>
+          {item.label}
+        </TooltipContent>
+      </Tooltip>
+    </li>
+  );
+}
+
+function SidebarNav({ mode, collapsed = false, onToggleCollapsed, onNavigate }) {
+  const { role, logout } = useAuth();
+  const classes = railClasses(mode, collapsed);
+  const items = navItemsFor(role);
+
+  return (
+    <div className="flex h-full flex-col gap-2 bg-sidebar text-sidebar-foreground">
+      {/* Logo */}
+      <div className={cn('flex h-16 shrink-0 items-center px-4', classes.iconOnly)}>
+        <Link
+          to="/tarefas"
+          onClick={onNavigate}
+          className="rounded-md outline-none focus-visible:ring-[3px] focus-visible:ring-sidebar-ring/50"
+          aria-label="iSendIt: ir para Tarefas"
+        >
+          <img src={logo} alt="" className={cn('h-9 w-auto', classes.showWide)} />
+          <img src={logoIcon} alt="" className={cn('size-8', classes.showNarrow)} />
+        </Link>
+      </div>
+
+      {/* Itens */}
+      <nav aria-label="Navegação principal" className="flex-1 overflow-y-auto px-3">
+        <ul className="flex flex-col gap-1">
+          {items.map((item) => (
+            <NavItem key={item.to} item={item} classes={classes} onNavigate={onNavigate} />
+          ))}
+        </ul>
+      </nav>
+
+      {/* Rodapé */}
+      <div className="flex flex-col gap-1 border-t border-sidebar-border px-3 py-3">
+        {role && (
+          <div className={cn('mb-1 px-3', classes.showWide)}>
+            <p className="text-xs font-semibold uppercase tracking-wide text-sidebar-primary">
+              Empresa {ROLE_LABEL[role]}
+            </p>
+            <p className="text-xs text-muted-foreground">{ROLE_DESCRIPTION[role]}</p>
+          </div>
+        )}
+        {role && mode === 'rail' && (
+          <Tooltip>
+            <TooltipTrigger asChild>
+              <span
+                className={cn(
+                  'mx-auto mb-1 rounded-sm bg-sidebar-accent px-1.5 py-0.5 text-[10px] font-semibold uppercase text-sidebar-accent-foreground',
+                  classes.showNarrow
+                )}
+              >
+                {ROLE_LABEL[role]}
+              </span>
+            </TooltipTrigger>
+            <TooltipContent side="right" className={classes.tooltip}>
+              Empresa {ROLE_LABEL[role]}
+            </TooltipContent>
+          </Tooltip>
+        )}
+
+        <ThemeMenu labelClass={classes.label} iconOnlyClass={classes.iconOnly} tooltipClass={classes.tooltip} />
+
+        {mode === 'rail' && (
+          <Tooltip>
+            <TooltipTrigger asChild>
+              <Button
+                variant="ghost"
+                onClick={onToggleCollapsed}
+                aria-expanded={!collapsed}
+                aria-label={collapsed ? 'Expandir menu' : 'Recolher menu'}
+                className={cn(
+                  'hidden h-10 w-full justify-start gap-3 px-3 text-sidebar-foreground hover:bg-sidebar-accent hover:text-sidebar-accent-foreground lg:flex',
+                  classes.iconOnly
+                )}
+              >
+                {collapsed ? (
+                  <PanelLeftOpen className="size-5" aria-hidden="true" />
+                ) : (
+                  <PanelLeftClose className="size-5" aria-hidden="true" />
+                )}
+                <span className={cn('truncate', classes.label)}>{collapsed ? 'Expandir menu' : 'Recolher menu'}</span>
+              </Button>
+            </TooltipTrigger>
+            <TooltipContent side="right" className={collapsed ? '' : 'hidden'}>
+              Expandir menu
+            </TooltipContent>
+          </Tooltip>
+        )}
+
+        <Tooltip>
+          <TooltipTrigger asChild>
+            <Button
+              variant="ghost"
+              onClick={logout}
+              className={cn(
+                'h-10 w-full justify-start gap-3 px-3 text-destructive hover:bg-destructive/10 hover:text-destructive',
+                classes.iconOnly
+              )}
+            >
+              <LogOut className="size-5" aria-hidden="true" />
+              <span className={cn('truncate', classes.label)}>Sair</span>
+            </Button>
+          </TooltipTrigger>
+          <TooltipContent side="right" className={classes.tooltip}>
+            Sair
+          </TooltipContent>
+        </Tooltip>
+      </div>
+    </div>
+  );
+}
+
+/**
+ * Layout das telas logadas.
+ * - Celular (< md): barra superior com logo e menu em Sheet.
+ * - Tablet (md–lg): sidebar de 64px só com ícones.
+ * - Desktop (≥ lg): sidebar de 240px, recolhível para 64px (preferência no localStorage).
+ */
+export function AppShell() {
+  const [collapsed, setCollapsed] = useState(readCollapsed);
+  const [mobileOpen, setMobileOpen] = useState(false);
+  const location = useLocation();
+
+  useEffect(() => {
+    try {
+      localStorage.setItem(COLLAPSED_KEY, collapsed ? '1' : '0');
+    } catch {
+      // ignora
+    }
+  }, [collapsed]);
+
+  // Fecha a gaveta ao trocar de rota (inclusive pelo botão voltar). Ajuste durante o render, sem efeito.
+  const [prevPath, setPrevPath] = useState(location.pathname);
+  if (location.pathname !== prevPath) {
+    setPrevPath(location.pathname);
+    setMobileOpen(false);
+  }
+
+  return (
+    <div className="min-h-svh bg-background text-foreground">
+      {/* Barra superior (celular) */}
+      <header
+        className="sticky top-0 z-40 flex h-14 items-center justify-between gap-2 border-b bg-sidebar px-3 md:hidden"
+      >
+        <Link
+          to="/tarefas"
+          className="rounded-md outline-none focus-visible:ring-[3px] focus-visible:ring-ring/50"
+          aria-label="iSendIt: ir para Tarefas"
+        >
+          <img src={logo} alt="" className="h-8 w-auto" />
+        </Link>
+        <Button
+          variant="ghost"
+          size="icon-lg"
+          onClick={() => setMobileOpen(true)}
+          aria-label="Abrir menu"
+          aria-expanded={mobileOpen}
+        >
+          <Menu className="size-6" aria-hidden="true" />
+        </Button>
+      </header>
+
+      <Sheet open={mobileOpen} onOpenChange={setMobileOpen}>
+        <SheetContent side="left" className="w-72 max-w-[85vw] gap-0 p-0 md:hidden">
+          <SheetTitle className="sr-only">Menu</SheetTitle>
+          <SheetDescription className="sr-only">Navegação do iSendIt</SheetDescription>
+          <SidebarNav mode="sheet" onNavigate={() => setMobileOpen(false)} />
+        </SheetContent>
+      </Sheet>
+
+      {/* Sidebar fixa (md+) */}
+      <aside
+        aria-label="Menu lateral"
+        className={cn(
+          'fixed inset-y-0 left-0 z-30 hidden w-16 border-r border-sidebar-border transition-[width] duration-200 md:block',
+          collapsed ? 'lg:w-16' : 'lg:w-60'
+        )}
+      >
+        <SidebarNav mode="rail" collapsed={collapsed} onToggleCollapsed={() => setCollapsed((c) => !c)} />
+      </aside>
+
+      {/* Conteúdo: começa depois da sidebar */}
+      <main
+        id="conteudo"
+        className={cn(
+          'flex min-h-[calc(100svh-3.5rem)] min-w-0 flex-col transition-[padding] duration-200 md:min-h-svh md:pl-16',
+          collapsed ? 'lg:pl-16' : 'lg:pl-60'
+        )}
+      >
+        <Outlet />
+      </main>
+    </div>
+  );
+}

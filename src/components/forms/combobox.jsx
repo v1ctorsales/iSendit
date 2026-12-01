@@ -1,0 +1,98 @@
+import { useState } from 'react';
+import { Check, ChevronsUpDown, Loader2 } from 'lucide-react';
+import { Button } from '@/components/ui/button';
+import { Command, CommandEmpty, CommandGroup, CommandInput, CommandItem, CommandList } from '@/components/ui/command';
+import { Popover, PopoverContent, PopoverTrigger } from '@/components/ui/popover';
+import { cn } from '@/lib/utils';
+
+/**
+ * Seleção única com busca (Popover + Command).
+ * options: [{ value, label, description? }]. `value` é o que vai para o estado; `label` é exibido.
+ */
+export function Combobox({
+  id,
+  value,
+  onChange,
+  options,
+  placeholder = 'Selecione',
+  searchPlaceholder = 'Buscar…',
+  emptyText = 'Nada encontrado.',
+  loading = false,
+  disabled = false,
+  invalid = false,
+  'aria-describedby': describedBy,
+}) {
+  const [open, setOpen] = useState(false);
+  const current = options.find((o) => o.value === value);
+
+  return (
+    <Popover open={open} onOpenChange={setOpen}>
+      <PopoverTrigger asChild>
+        <Button
+          id={id}
+          type="button"
+          variant="outline"
+          role="combobox"
+          aria-expanded={open}
+          aria-invalid={invalid || undefined}
+          aria-describedby={describedBy}
+          disabled={disabled || loading}
+          className={cn(
+            'h-10 w-full min-w-0 justify-between px-3 font-normal',
+            !current && 'text-muted-foreground'
+          )}
+        >
+          <span className="flex min-w-0 items-baseline gap-2">
+            {loading ? (
+              <span className="flex items-center gap-2">
+                <Loader2 className="size-4 animate-spin" aria-hidden="true" /> Carregando…
+              </span>
+            ) : current ? (
+              <>
+                <span className="truncate">{current.label}</span>
+                {current.description && (
+                  <span className="truncate text-xs text-muted-foreground">{current.description}</span>
+                )}
+              </>
+            ) : (
+              <span className="truncate">{placeholder}</span>
+            )}
+          </span>
+          <ChevronsUpDown className="size-4 opacity-50" aria-hidden="true" />
+        </Button>
+      </PopoverTrigger>
+      <PopoverContent align="start" className="w-(--radix-popover-trigger-width) min-w-[12rem] p-0">
+        <Command
+          filter={(itemValue, search, keywords) => {
+            const haystack = [itemValue, ...(keywords || [])].join(' ').toLowerCase();
+            return haystack.includes(search.trim().toLowerCase()) ? 1 : 0;
+          }}
+        >
+          <CommandInput placeholder={searchPlaceholder} className="h-10" />
+          <CommandList>
+            <CommandEmpty>{emptyText}</CommandEmpty>
+            <CommandGroup>
+              {options.map((o) => (
+                <CommandItem
+                  key={o.value}
+                  value={o.value}
+                  keywords={[o.label, o.description].filter(Boolean)}
+                  onSelect={() => {
+                    onChange(o.value);
+                    setOpen(false);
+                  }}
+                >
+                  <Check className={cn('size-4', o.value === value ? 'opacity-100' : 'opacity-0')} aria-hidden="true" />
+                  <div className="flex min-w-0 flex-col">
+                    <span className="truncate">{o.label}</span>
+                    {o.description && <span className="truncate text-xs text-muted-foreground">{o.description}</span>}
+                  </div>
+                </CommandItem>
+              ))}
+            </CommandGroup>
+          </CommandList>
+        </Command>
+      </PopoverContent>
+    </Popover>
+  );
+}

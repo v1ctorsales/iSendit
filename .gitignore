@@ -23,3 +23,16 @@ yarn-debug.log*
 yarn-error.log*
 
 .vercel
+
+# env (mantém só o exemplo)
+.env*
+!.env.example
+
+# build alternativo (Vite)
+/dist
+
+# linha de base local da refatoração (não versionar)
+docs/baseline/
+
+# prompts pessoais do Victor (não versionar)
+/prompts/
