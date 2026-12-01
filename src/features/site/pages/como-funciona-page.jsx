@@ -3,7 +3,6 @@ import { DIAS_TESTE_PRO } from '@/config/planos';
 import { SCRIPT_EXPORTACAO } from '@/config/fortigate';
 import { usePageMeta } from '../seo';
 import { Container, Section } from '../components/section';
-import { Reveal } from '../components/reveal';
 import { CtaLink } from '../components/cta';
 import { contatoCom } from '../components/cta-classes';
 import { ScriptPreview } from '../components/pedido-mockup';
@@ -103,7 +102,7 @@ export function ComoFuncionaPage() {
       <Section id="passos" tone="muted" title="Os 4 passos">
         <ol className="grid gap-6">
           {PASSOS.map(({ icon: Icon, titulo }, i) => (
-            <Reveal as="li" key={titulo} className="grid gap-4 rounded-xl border bg-card p-6 md:grid-cols-[14rem_1fr]">
+            <li key={titulo} className="grid gap-4 rounded-xl border bg-card p-6 md:grid-cols-[14rem_1fr]">
               <div className="flex items-start gap-3">
                 <span className="flex size-10 shrink-0 items-center justify-center rounded-lg bg-secondary text-secondary-foreground">
                   <Icon className="size-5" aria-hidden="true" />
@@ -119,7 +118,7 @@ export function ComoFuncionaPage() {
                   <p key={p}>{p}</p>
                 ))}
               </div>
-            </Reveal>
+            </li>
           ))}
         </ol>
       </Section>
@@ -127,7 +126,7 @@ export function ComoFuncionaPage() {
       <Section id="papeis" title="Cada lado faz a sua parte">
         <div className="grid gap-4 md:grid-cols-2">
           {PAPEIS.map(({ icon: Icon, titulo, itens }) => (
-            <Reveal key={titulo} className="rounded-xl border bg-card p-6">
+            <div key={titulo} className="rounded-xl border bg-card p-6">
               <h3 className="mb-4 flex items-center gap-2 text-lg font-semibold">
                 <Icon className="size-5 text-brand-text" aria-hidden="true" />
                 {titulo}
@@ -140,7 +139,7 @@ export function ComoFuncionaPage() {
                   </li>
                 ))}
               </ul>
-            </Reveal>
+            </div>
           ))}
         </div>
       </Section>
@@ -153,7 +152,7 @@ export function ComoFuncionaPage() {
       >
         <div className="grid gap-6 lg:grid-cols-2">
           <div className="grid content-start gap-4">
-            <Reveal className="rounded-xl border bg-card p-6">
+            <div className="rounded-xl border bg-card p-6">
               <h3 className="mb-3 font-semibold">Importado</h3>
               <ul className="space-y-2.5 text-[15px]">
                 {IMPORTADO.map((t) => (
@@ -163,8 +162,8 @@ export function ComoFuncionaPage() {
                   </li>
                 ))}
               </ul>
-            </Reveal>
-            <Reveal className="rounded-xl border bg-card p-6">
+            </div>
+            <div className="rounded-xl border bg-card p-6">
               <h3 className="mb-3 font-semibold">Ainda não importado</h3>
               <ul className="space-y-2.5 text-[15px] text-muted-foreground">
                 {NAO_IMPORTADO.map((t) => (
@@ -174,15 +173,15 @@ export function ComoFuncionaPage() {
                   </li>
                 ))}
               </ul>
-            </Reveal>
+            </div>
           </div>
-          <Reveal className="space-y-3">
+          <div className="space-y-3">
             <h3 className="font-semibold">Comandos de exportação</h3>
             <p className="text-sm text-muted-foreground">
               Rode no CLI Console do FortiGate (ou por SSH) e salve toda a saída num arquivo .txt.
             </p>
             <ScriptPreview script={SCRIPT_EXPORTACAO} titulo="Console do FortiGate" />
-          </Reveal>
+          </div>
         </div>
       </Section>
 
@@ -192,7 +191,7 @@ export function ComoFuncionaPage() {
         description="Dados fictícios. O formato do script é o mesmo que o iSendIt gera hoje."
       >
         <div className="grid gap-6 lg:grid-cols-2">
-          <Reveal className="space-y-3">
+          <div className="space-y-3">
             <h3 className="font-semibold">Pedido de regra</h3>
             <dl className="grid grid-cols-[auto_1fr] gap-x-4 gap-y-2 rounded-xl border bg-card p-5 text-sm">
               <dt className="text-muted-foreground">Localidade</dt>
@@ -213,8 +212,8 @@ export function ComoFuncionaPage() {
               <dd>{EXEMPLO_REGRA.descricao}</dd>
             </dl>
             <ScriptPreview script={SCRIPT_REGRA} titulo="Script gerado" />
-          </Reveal>
-          <Reveal className="space-y-3">
+          </div>
+          <div className="space-y-3">
             <h3 className="font-semibold">Pedido de objeto IP</h3>
             <dl className="grid grid-cols-[auto_1fr] gap-x-4 gap-y-2 rounded-xl border bg-card p-5 text-sm">
               <dt className="text-muted-foreground">Nome</dt>
@@ -225,7 +224,7 @@ export function ComoFuncionaPage() {
               <dd>Servidor do ERP</dd>
             </dl>
             <ScriptPreview script={SCRIPT_OBJETO} titulo="Script gerado" />
-          </Reveal>
+          </div>
         </div>
       </Section>
 

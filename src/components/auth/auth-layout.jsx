@@ -35,7 +35,9 @@ export function AuthLayout({ children }) {
             ))}
           </ul>
         </div>
-        <p className="text-xs text-[#4a1d63]/70 dark:text-[#ecdcf7]/60">iSendIt · chamados de segurança da informação</p>
+        <p className="text-xs text-[#4a1d63]/70 dark:text-[#ecdcf7]/60">
+          iSendIt · chamados de segurança da informação
+        </p>
       </aside>
 
       {/* Conteúdo */}

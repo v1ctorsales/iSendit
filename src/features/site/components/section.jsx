@@ -1,7 +1,6 @@
 import { Clock } from 'lucide-react';
 import { Badge } from '@/components/ui/badge';
 import { cn } from '@/lib/utils';
-import { Reveal } from './reveal';
 
 /** Contêiner de largura do site (até 1200px) com paddings responsivos. */
 export function Container({ className, children }) {
@@ -22,15 +21,15 @@ export function Section({ id, eyebrow, title, description, tone, align = 'left',
     >
       <Container>
         {(eyebrow || title || description) && (
-          <Reveal className={cn('mb-10 max-w-2xl space-y-3', align === 'center' && 'mx-auto text-center')}>
-            {eyebrow && <p className="text-sm font-semibold tracking-wide text-primary uppercase">{eyebrow}</p>}
+          <div className={cn('mb-10 max-w-2xl space-y-3', align === 'center' && 'mx-auto text-center')}>
+            {eyebrow && <p className="text-sm font-semibold tracking-wide text-brand-text uppercase">{eyebrow}</p>}
             {title && (
               <h2 id={headingId} className="text-2xl font-semibold tracking-tight text-balance sm:text-3xl">
                 {title}
               </h2>
             )}
             {description && <p className="text-base text-pretty text-muted-foreground">{description}</p>}
-          </Reveal>
+          </div>
         )}
         {children}
       </Container>

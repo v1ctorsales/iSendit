@@ -16,9 +16,10 @@ export const ConfiguracoesPage = named(
 );
 export const AjudaPage = named(() => import('./features/ajuda/ajuda-page'), 'AjudaPage');
 
-// Site público
-export const PublicLayout = named(() => import('./features/site/public-layout'), 'PublicLayout');
-export const LandingPage = named(() => import('./features/site/pages/landing-page'), 'LandingPage');
+// Site público. Layout e landing vêm no pacote inicial: `/` é a porta de entrada de quem não está logado
+// e carregá-los sob demanda criava uma cascata de downloads antes do primeiro texto (LCP).
+export { PublicLayout } from './features/site/public-layout';
+export { LandingPage } from './features/site/pages/landing-page';
 export const ComoFuncionaPage = named(() => import('./features/site/pages/como-funciona-page'), 'ComoFuncionaPage');
 export const PrecosPage = named(() => import('./features/site/pages/precos-page'), 'PrecosPage');
 export const ContatoPage = named(() => import('./features/site/pages/contato-page'), 'ContatoPage');

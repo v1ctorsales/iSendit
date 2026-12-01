@@ -4,7 +4,6 @@ import { DIAS_TESTE_PRO, RECURSOS_DISPONIVEIS, RECURSOS_EM_BREVE } from '@/confi
 import { SITE } from '@/config/site';
 import { usePageMeta } from '../seo';
 import { Container, EmBreveBadge, Section } from '../components/section';
-import { Reveal } from '../components/reveal';
 import { CtaLink } from '../components/cta';
 import { contatoCom } from '../components/cta-classes';
 import { PedidoMockup } from '../components/pedido-mockup';
@@ -96,7 +95,7 @@ export function LandingPage() {
         description="Pedido solto vira retrabalho: falta informação, sobra digitação e nada fica registrado."
       >
         <div className="grid gap-4 md:grid-cols-2">
-          <Reveal className="rounded-xl border bg-card p-6">
+          <div className="rounded-xl border bg-card p-6">
             <h3 className="mb-4 flex items-center gap-2 font-semibold">
               <CircleX className="size-5 text-destructive" aria-hidden="true" />
               Hoje
@@ -109,8 +108,8 @@ export function LandingPage() {
                 </li>
               ))}
             </ul>
-          </Reveal>
-          <Reveal className="rounded-xl border border-brand-solid/40 bg-card p-6 shadow-sm">
+          </div>
+          <div className="rounded-xl border border-brand-solid/40 bg-card p-6 shadow-sm">
             <h3 className="mb-4 flex items-center gap-2 font-semibold">
               <ClipboardList className="size-5 text-brand-text" aria-hidden="true" />
               Com o iSendIt
@@ -123,7 +122,7 @@ export function LandingPage() {
                 </li>
               ))}
             </ul>
-          </Reveal>
+          </div>
         </div>
       </Section>
 
@@ -131,7 +130,7 @@ export function LandingPage() {
       <Section id="como-funciona" eyebrow="Como funciona" title="Do config importado ao script aplicado, em 4 passos">
         <ol className="grid gap-4 sm:grid-cols-2 lg:grid-cols-4">
           {PASSOS.map(({ icon: Icon, titulo, texto }, i) => (
-            <Reveal as="li" key={titulo} className="rounded-xl border bg-card p-5">
+            <li key={titulo} className="rounded-xl border bg-card p-5">
               <div className="mb-4 flex items-center gap-3">
                 <span className="flex size-10 items-center justify-center rounded-lg bg-secondary text-secondary-foreground">
                   <Icon className="size-5" aria-hidden="true" />
@@ -140,7 +139,7 @@ export function LandingPage() {
               </div>
               <h3 className="mb-1 font-semibold">{titulo}</h3>
               <p className="text-sm text-muted-foreground">{texto}</p>
-            </Reveal>
+            </li>
           ))}
         </ol>
         <Link
@@ -156,7 +155,7 @@ export function LandingPage() {
       <Section id="para-quem" tone="muted" eyebrow="Para quem" title="Feito para quem pede e para quem aplica">
         <div className="grid gap-4 md:grid-cols-2">
           {PUBLICOS.map(({ icon: Icon, titulo, texto, ganhos }) => (
-            <Reveal key={titulo} className="rounded-xl border bg-card p-6">
+            <div key={titulo} className="rounded-xl border bg-card p-6">
               <Icon className="mb-4 size-6 text-brand-text" aria-hidden="true" />
               <h3 className="text-lg font-semibold">{titulo}</h3>
               <p className="mb-4 text-sm text-muted-foreground">{texto}</p>
@@ -168,7 +167,7 @@ export function LandingPage() {
                   </li>
                 ))}
               </ul>
-            </Reveal>
+            </div>
           ))}
         </div>
       </Section>
@@ -177,16 +176,16 @@ export function LandingPage() {
       <Section id="recursos" eyebrow="Recursos" title="O que já funciona hoje">
         <ul className="grid gap-4 sm:grid-cols-2 lg:grid-cols-3">
           {RECURSOS_DISPONIVEIS.map((r) => (
-            <Reveal as="li" key={r.id} className="rounded-xl border bg-card p-5">
+            <li key={r.id} className="rounded-xl border bg-card p-5">
               <h3 className="mb-1 flex items-start gap-2 font-semibold">
                 <Check className="mt-1 size-4 shrink-0 text-brand-text" aria-hidden="true" />
                 {r.titulo}
               </h3>
               <p className="pl-6 text-sm text-muted-foreground">{r.texto}</p>
-            </Reveal>
+            </li>
           ))}
         </ul>
-        <Reveal className="mt-8 rounded-xl border border-dashed p-5">
+        <div className="mt-8 rounded-xl border border-dashed p-5">
           <h3 className="mb-3 flex flex-wrap items-center gap-2 font-semibold">
             Em desenvolvimento <EmBreveBadge />
           </h3>
@@ -197,13 +196,13 @@ export function LandingPage() {
               </li>
             ))}
           </ul>
-        </Reveal>
+        </div>
       </Section>
 
       {/* 6. Filhas ilimitadas */}
       <section aria-labelledby="filhas-titulo" className="py-4">
         <Container>
-          <Reveal className="grid items-center gap-6 rounded-2xl bg-brand-solid px-6 py-10 text-white sm:px-10 md:grid-cols-[auto_1fr]">
+          <div className="grid items-center gap-6 rounded-2xl bg-brand-solid px-6 py-10 text-white sm:px-10 md:grid-cols-[auto_1fr]">
             <span className="flex size-14 items-center justify-center rounded-xl bg-white/15">
               <Gift className="size-7" aria-hidden="true" />
             </span>
@@ -216,7 +215,7 @@ export function LandingPage() {
                 próprio acesso para pedir e acompanhar, sem custo.
               </p>
             </div>
-          </Reveal>
+          </div>
         </Container>
       </section>
 
@@ -246,7 +245,7 @@ export function LandingPage() {
       {/* 9. CTA final */}
       <section aria-labelledby="cta-final-titulo" className="py-20">
         <Container>
-          <Reveal className="mx-auto max-w-2xl space-y-5 text-center">
+          <div className="mx-auto max-w-2xl space-y-5 text-center">
             <Users className="mx-auto size-8 text-brand-text" aria-hidden="true" />
             <h2 id="cta-final-titulo" className="text-3xl font-semibold tracking-tight text-balance">
               Organize os pedidos de firewall dos seus clientes
@@ -261,7 +260,7 @@ export function LandingPage() {
                 Fale com a gente
               </CtaLink>
             </div>
-          </Reveal>
+          </div>
         </Container>
       </section>
     </>

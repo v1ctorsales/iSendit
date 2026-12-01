@@ -199,7 +199,12 @@ function Celula({ valor }) {
 /** Tabela comparativa completa. Rola na horizontal dentro do bloco no celular. */
 export function Comparativo({ periodo }) {
   return (
-    <div className="relative overflow-x-auto rounded-xl border" tabIndex={0} role="region" aria-label="Comparativo dos planos">
+    <div
+      className="relative overflow-x-auto rounded-xl border"
+      tabIndex={0}
+      role="region"
+      aria-label="Comparativo dos planos"
+    >
       <table className="w-full min-w-[720px] border-collapse text-sm">
         <caption className="sr-only">Comparativo dos planos do iSendIt</caption>
         <thead>

@@ -1,5 +1,5 @@
-import { Suspense } from 'react';
-import { Routes, Route, Navigate } from 'react-router-dom';
+import { Suspense, lazy } from 'react';
+import { Routes, Route, Navigate, useLocation } from 'react-router-dom';
 import {
   AjudaPage,
   AppShell,
@@ -19,7 +19,11 @@ import {
 import { useAuth } from './contexts/AuthContext';
 import { ProtectedRoute, PublicOnlyRoute } from './components/auth/protected-route';
 import { FullPageSpinner } from './components/layout/full-page-spinner';
-import { Toaster } from './components/ui/sonner';
+
+// Toasts só existem no app (login, reset e telas logadas). Fora das páginas públicas,
+// para a landing não baixar nem avaliar o sonner.
+const Toaster = lazy(() => import('./components/ui/sonner').then((m) => ({ default: m.Toaster })));
+const ROTAS_PUBLICAS = new Set(['/', '/como-funciona', '/precos', '/contato']);
 
 /** Suspense por página: dentro do AppShell, só o conteúdo mostra o carregando (o menu fica). */
 const ConteudoCarregando = () => (
@@ -37,6 +41,8 @@ function Home() {
 }
 
 function App() {
+  const { pathname } = useLocation();
+  const comToasts = !ROTAS_PUBLICAS.has(pathname);
   return (
     <>
       <Suspense fallback={<FullPageSpinner />}>
@@ -79,7 +85,11 @@ function App() {
         </Routes>
       </Suspense>
       {/* Embaixo para não cobrir o cabeçalho e o botão fechar dos painéis laterais */}
-      <Toaster position="bottom-right" richColors closeButton />
+      {comToasts && (
+        <Suspense fallback={null}>
+          <Toaster position="bottom-right" richColors closeButton />
+        </Suspense>
+      )}
     </>
   );
 }

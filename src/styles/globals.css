@@ -190,19 +190,3 @@
     cursor: pointer;
   }
 }
-
-/*
- * Entrada discreta das seções do site público (<Reveal>). Só anima com movimento permitido:
- * com prefers-reduced-motion, o conteúdo aparece direto.
- */
-@media (prefers-reduced-motion: no-preference) {
-  [data-reveal='pending'] {
-    opacity: 0;
-    transform: translateY(16px);
-  }
-  [data-reveal] {
-    transition:
-      opacity 0.5s ease-out,
-      transform 0.5s ease-out;
-  }
-}

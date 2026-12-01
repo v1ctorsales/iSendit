@@ -212,9 +212,7 @@ export function AppShell() {
   return (
     <div className="min-h-svh bg-background text-foreground">
       {/* Barra superior (celular) */}
-      <header
-        className="sticky top-0 z-40 flex h-14 items-center justify-between gap-2 border-b bg-sidebar px-3 md:hidden"
-      >
+      <header className="sticky top-0 z-40 flex h-14 items-center justify-between gap-2 border-b bg-sidebar px-3 md:hidden">
         <Link
           to="/tarefas"
           className="rounded-md outline-none focus-visible:ring-[3px] focus-visible:ring-ring/50"
