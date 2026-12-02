@@ -1,7 +1,6 @@
 import { useMemo, useReducer, useState } from 'react';
 import { Boxes, FileText, Globe, MapPin, Network } from 'lucide-react';
 import { toast } from 'sonner';
-import { useAuth } from '@/contexts/AuthContext';
 import { PageContainer, PageHeader } from '@/components/layout/page-header';
 import { ChipsInput } from '@/components/forms/chips-input';
 import { mergeTokens } from '@/components/forms/chips';
@@ -14,8 +13,8 @@ import { Label } from '@/components/ui/label';
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from '@/components/ui/select';
 import { Textarea } from '@/components/ui/textarea';
 import { ToggleGroup, ToggleGroupItem } from '@/components/ui/toggle-group';
-import { useLocalidades, useObjetos } from '@/features/rede/hooks';
-import { postJson } from '@/lib/api';
+import { useLocalidades, useObjetos, usePrefetchLocalidade } from '@/features/rede/hooks';
+import { useCriarObjeto } from '@/features/tarefas/mutations';
 import { isFqdn, parseCidr, prefixToMask } from '@/lib/net';
 
 const FORM_ID = 'form-objeto';
@@ -74,9 +73,10 @@ function ipEMascara(form) {
 }
 
 export function EnviarObjetoPage() {
-  const { uuid, empresaPai } = useAuth();
   const [form, dispatch] = useReducer(reducer, INITIAL);
-  const [submitting, setSubmitting] = useState(false);
+  const { mutateAsync: criarObjeto, isPending: submitting } = useCriarObjeto();
+  // Só o grupo usa a lista de objetos (membros); IP e FQDN não buscam nada da localidade.
+  const prefetchLocalidade = usePrefetchLocalidade({ interfaces: false });
   const [showErrors, setShowErrors] = useState(false);
   const [touched, setTouched] = useState({});
   const set = (field) => (value) => dispatch({ type: 'set', field, value });
@@ -100,12 +100,22 @@ export function EnviarObjetoPage() {
   if (form.tipo === 'ip') {
     if (!form.ip.trim()) problems.push(['obj-ip', 'IP', 'Informe o IP ou a subnet.']);
     else if (!endereco)
-      problems.push(['obj-ip', 'IP válido', 'IP inválido. Use 10.0.0.1 ou 10.0.0.0/24 (octetos de 0 a 255, máscara de /0 a /32).', true]);
+      problems.push([
+        'obj-ip',
+        'IP válido',
+        'IP inválido. Use 10.0.0.1 ou 10.0.0.0/24 (octetos de 0 a 255, máscara de /0 a /32).',
+        true,
+      ]);
   }
   if (form.tipo === 'fqdn') {
     if (!form.fqdn.trim()) problems.push(['obj-fqdn', 'FQDN', 'Informe o FQDN.']);
     else if (!isFqdn(form.fqdn))
-      problems.push(['obj-fqdn', 'FQDN válido', 'FQDN inválido. Ex.: www.exemplo.com.br ou *.exemplo.com (rótulos de até 63 caracteres, total até 253).', true]);
+      problems.push([
+        'obj-fqdn',
+        'FQDN válido',
+        'FQDN inválido. Ex.: www.exemplo.com.br ou *.exemplo.com (rótulos de até 63 caracteres, total até 253).',
+        true,
+      ]);
   }
   if (form.tipo === 'addressGroup' && !membrosFinal.length)
     problems.push(['obj-membros', 'membros', 'Escolha ao menos um objeto da localidade.']);
@@ -134,35 +144,29 @@ export function EnviarObjetoPage() {
       return;
     }
 
-    // Mesmas chaves e formatos do Form antigo: masc sempre "/N" (o backend faz masc.replace
-    // para qualquer tipo), membros "a, b", empresa_destino_uuid = empresaPai.
+    // Mesmas chaves e formatos do Form antigo (membros "a, b"). A máscara só vai para IP;
+    // a empresa e a Pai vêm do token no servidor.
     const tipo = form.tipo;
     const payload = {
-      uuid,
       formType: tipo,
       nomeObj: form.nomeObj,
       ip: tipo === 'ip' ? endereco.ip : '',
-      masc: tipo === 'ip' ? endereco.masc : form.masc,
+      masc: tipo === 'ip' ? endereco.masc : '',
       desc: form.desc,
       obs: form.obs,
       fqdn: tipo === 'fqdn' ? form.fqdn.trim() : '',
       membros: tipo === 'addressGroup' ? membrosFinal.join(', ') : '',
       localidade: form.localidade,
-      empresa_destino_uuid: empresaPai,
-      status: 'aberto',
     };
 
-    setSubmitting(true);
     try {
-      await postJson('/api/sendFormData', payload, 'Erro ao enviar o objeto.');
+      await criarObjeto(payload);
       toast.success('Objeto enviado!', { description: `${TIPO_LABEL[tipo]} ${form.nomeObj}` });
       dispatch({ type: 'reset' });
       setShowErrors(false);
       setTouched({});
     } catch (err) {
       toast.error(err.message || 'Erro ao enviar o objeto.');
-    } finally {
-      setSubmitting(false);
     }
   };
 
@@ -207,7 +211,11 @@ export function EnviarObjetoPage() {
                 label="Localidade"
                 required
                 error={errorFor('obj-localidade')}
-                help={!localidades.loading && !localidades.data.length ? 'Nenhuma localidade cadastrada pela empresa Pai.' : undefined}
+                help={
+                  !localidades.loading && !localidades.data.length
+                    ? 'Nenhuma localidade cadastrada pela empresa Pai.'
+                    : undefined
+                }
               >
                 <LocalidadeSelect
                   id="obj-localidade"
@@ -215,6 +223,7 @@ export function EnviarObjetoPage() {
                   loading={localidades.loading}
                   value={form.localidade}
                   onChange={(value) => dispatch({ type: 'localidade', value })}
+                  onHighlight={form.tipo === 'addressGroup' ? prefetchLocalidade : undefined}
                   invalid={Boolean(errorFor('obj-localidade'))}
                   aria-describedby={described('obj-localidade')}
                 />
@@ -227,6 +236,7 @@ export function EnviarObjetoPage() {
               <Input
                 id="obj-nome"
                 value={form.nomeObj}
+                maxLength={79}
                 onChange={(e) => set('nomeObj')(e.target.value)}
                 placeholder={form.tipo === 'addressGroup' ? 'Ex.: GRP-SERVIDORES' : 'Ex.: SRV-WEB-01'}
                 autoComplete="off"
@@ -367,7 +377,11 @@ export function EnviarObjetoPage() {
                 aria-describedby={described('obj-desc', true)}
               />
             </FormField>
-            <FormField id="obj-obs" label="Observação" help="Mensagem para quem vai criar o objeto. Não vai para o script.">
+            <FormField
+              id="obj-obs"
+              label="Observação"
+              help="Mensagem para quem vai criar o objeto. Não vai para o script."
+            >
               <Textarea
                 id="obj-obs"
                 value={form.obs}

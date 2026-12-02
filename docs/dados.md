@@ -1,6 +1,23 @@
 # Modelo de dados (Supabase / Postgres)
 
-**Não há migrations, SQL ou tipos no repositório.** O schema abaixo foi inferido de todos os `select`/`insert`/`update` do código. Antes de migrar, confirme no painel do Supabase (tipos reais, constraints, RLS, índices).
+> **Schema real: `docs/schema-atual.md`** (lido do banco, com o que as migrations da fase 2 mudaram). Este arquivo é o
+> modelo inferido do código antigo, mantido como referência; as seções "Matriz CRUD" e "Problemas de integridade" foram
+> atualizadas para a API nova.
+
+## Migrations (`supabase/migrations/`)
+
+SQL versionado, aplicado à mão no SQL Editor do Supabase, na ordem. Toda migration precisa ser compatível com o código
+que está no ar (só índices, colunas novas nullable ou com default, funções novas, constraints `NOT VALID`), e cada
+constraint/índice único vem com a consulta que confere os dados antes.
+
+| # | Arquivo | Conteúdo | Aplicada |
+|---|---|---|---|
+| 001 | `001_indices.sql` | índices das listas de tarefas, de `(empresa, localidade)` em interfaces/objetos, de `empresas.email` e `"empresaPai_uuid"` | 02/12/2026 |
+| 002 | `002_integridade.sql` | `UNIQUE (empresa, nome)` em localidades; `CHECK NOT VALID` em `tasks.status` e `tasks.type` | 02/12/2026 |
+| 003 | `003_colunas.sql` | `tasks.script_formato`, `objetos.origem`, `objetos.tarefa_id` (FK `on delete set null`) | 02/12/2026 |
+| 004 | `004_funcoes.sql` | `renomear_localidade`, `excluir_localidade`, `importar_config`, `contar_tarefas` | 02/12/2026 |
+
+Depois do deploy: `supabase/sql/pos-deploy-rls.sql` (liga o RLS sem policies).
 
 ## Tabelas
 
@@ -51,30 +68,35 @@ Inclui zonas importadas. O alias fica embutido no nome; deveria ser coluna próp
 ### `objetos` (inventário de address / addrgrp por localidade)
 | `id` | `nome` | `info` text (linha FortiOS: `set subnet 10.0.0.0 255.255.255.0`, `set fqdn x`, `set member a, b`, `set macaddr …`, `set start-ip … set end-ip …`) | `tipo` (`'origem/destino'` ou null) | `localidade` text (nome) | `empresa` uuid (pai) |
 
-## Matriz CRUD (quem toca o quê)
+## Matriz CRUD (API nova, fase 2)
 
-| Rota | empresas | tasks | localidades | interfaces | objetos |
+| Endpoint / ação | empresas | tasks | localidades | interfaces | objetos |
 |---|---|---|---|---|---|
-| handleAccount | R, U(senha) | | | | |
-| sendFormFW | R | W | | | |
-| sendFormData | R | W | | | R, W |
-| getTasks / getTasksDestinataria | | R | | | |
-| updateOrDeleteTask | | U, D | | | |
-| getEmpresaInfo | R | | | | |
-| getInterfaceOuLocalidade GET | | | R | R | |
-| getInterfaceOuLocalidade POST (import) | | | | D, W | D, W |
-| sendNewInterfaceOuLocalidade | | | W | W | |
-| updateInterfaceOuLocalidade | | | R, U | R, U | |
-| deleteInterfaceOuLocalidade | | | D | D | |
-| handleObjects | | | | | R |
+| `account` login, forgotPassword, me | R | | | | |
+| `account` setNewPassword | R, U(senha) | | | | |
+| `tasks` list | | R (+ `contar_tarefas`) | | | |
+| `tasks` get | | R | | | |
+| `tasks` createRegra | R | W | | | |
+| `tasks` createObjeto | R | W | | | R, W (`origem = 'tarefa'`) |
+| `tasks` updateStatus | | U | | | D (se `cancelado`) |
+| `tasks` delete | | D | | | (`tarefa_id` vira null) |
+| `localidades` list, create | | | R, W | | |
+| `localidades` rename (`renomear_localidade`) | | U(localidade) | U | U | U |
+| `localidades` delete (`excluir_localidade`) | | | D | D | D |
+| `localidades` import (`importar_config`) | | R | R | D, W | D, W |
+| `interfaces` list, create, rename, delete | | | | R, W, U, D | |
+| `objetos` list | | | | | R |
 
 ## Problemas de integridade
-- As relações por **nome** fazem renomear uma localidade deixar interfaces, objetos e tarefas órfãos. Apagar uma localidade deixa os objetos órfãos.
+- As relações continuam por **nome** (sem FK de localidade), mas renomear e excluir uma localidade agora atualizam ou apagam
+  tudo numa transação (B7). Renomes feitos pelo código antigo antes da fase 2 deixaram 3 interfaces órfãs, que ficam até um
+  rename para aquele nome ou uma limpeza manual.
 - `empresa` em localidades/interfaces/objetos é sempre a **pai**. A filha só lê via `empresaPai`.
-- Um objeto criado por tarefa entra em `objetos` **antes** de ser aplicado no firewall e **não sai** se a tarefa for cancelada. O próximo import sobrescreve tudo.
-- `set member` tem dois formatos (`"a, b"` com aspas vindo do form, `a, b` vindo do import).
-- Sem enum/check para status e tipo. Sem índices conhecidos.
-- **RLS:** como o servidor usa a anon key, ou o RLS está desligado (e então **qualquer pessoa com a anon key lê `empresas.senha`** direto da API REST do Supabase), ou há policies permissivas. Verificar com prioridade.
+- Um objeto criado por tarefa entra em `objetos` na abertura (`origem = 'tarefa'`, `tarefa_id`), sai se a tarefa for cancelada
+  e sobrevive ao import enquanto a tarefa estiver aberta ou em andamento (B14).
+- `set member` nas tarefas novas segue o formato do import (`a, b`). As linhas antigas criadas por tarefa ainda têm `"a, b"` até o próximo import.
+- Status e tipo com `CHECK NOT VALID`. `tasks.script` em HTML (`script_formato = 'html'`) nas antigas e em texto puro nas novas.
+- RLS: desligado até o deploy da API nova (`docs/schema-atual.md`, S9).
 
 ## Proposta de schema alvo (referência)
 ```

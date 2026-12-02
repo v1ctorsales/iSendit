@@ -2,6 +2,7 @@ import { useEffect, useState } from 'react';
 import { Link, Outlet, useLocation, useMatch } from 'react-router-dom';
 import { LogOut, Menu, PanelLeftClose, PanelLeftOpen } from 'lucide-react';
 import { useAuth } from '@/contexts/AuthContext';
+import { useMe } from '@/features/conta/queries';
 import { Button } from '@/components/ui/button';
 import { Sheet, SheetContent, SheetDescription, SheetTitle } from '@/components/ui/sheet';
 import { Tooltip, TooltipContent, TooltipTrigger } from '@/components/ui/tooltip';
@@ -190,6 +191,9 @@ function SidebarNav({ mode, collapsed = false, onToggleCollapsed, onNavigate }) 
  * - Desktop (≥ lg): sidebar de 240px, recolhível para 64px (preferência no localStorage).
  */
 export function AppShell() {
+  // Valida a sessão do localStorage em segundo plano (o app já abriu): um 401 aqui dispara
+  // `auth:expired` e o AuthContext faz logout. Os dados ficam em cache para a aba Informações.
+  useMe();
   const [collapsed, setCollapsed] = useState(readCollapsed);
   const [mobileOpen, setMobileOpen] = useState(false);
   const location = useLocation();

@@ -1,7 +1,6 @@
 import { useMemo, useReducer, useState } from 'react';
 import { ArrowDownToLine, ArrowUpFromLine, Ban, Check, FileText, MapPin, Network, ShieldCheck } from 'lucide-react';
 import { toast } from 'sonner';
-import { useAuth } from '@/contexts/AuthContext';
 import { PageContainer, PageHeader } from '@/components/layout/page-header';
 import { ChipsInput } from '@/components/forms/chips-input';
 import { finalTokens } from '@/components/forms/chips';
@@ -16,8 +15,8 @@ import { Label } from '@/components/ui/label';
 import { Switch } from '@/components/ui/switch';
 import { Textarea } from '@/components/ui/textarea';
 import { ToggleGroup, ToggleGroupItem } from '@/components/ui/toggle-group';
-import { useInterfaces, useLocalidades, useObjetos } from '@/features/rede/hooks';
-import { postJson } from '@/lib/api';
+import { useInterfaces, useLocalidades, useObjetos, usePrefetchLocalidade } from '@/features/rede/hooks';
+import { useCriarRegra } from '@/features/tarefas/mutations';
 
 const FORM_ID = 'form-regra';
 const toUpper = (t) => t.toUpperCase();
@@ -85,9 +84,9 @@ function missingFields(form, lists) {
 const plural = (n, um, varios) => `${n} ${n === 1 ? um : varios}`;
 
 export function EnviarRegraPage() {
-  const { uuid, empresaPai } = useAuth();
   const [form, dispatch] = useReducer(reducer, INITIAL);
-  const [submitting, setSubmitting] = useState(false);
+  const { mutateAsync: criarRegra, isPending: submitting } = useCriarRegra();
+  const prefetchLocalidade = usePrefetchLocalidade();
   const [showErrors, setShowErrors] = useState(false);
   const set = (field) => (value) => dispatch({ type: 'set', field, value });
 
@@ -127,11 +126,8 @@ export function EnviarRegraPage() {
       return;
     }
 
-    // Mesmo payload do FormRegraFW antigo (chaves, ordem e formatos).
+    // Mesmas chaves e formatos do FormRegraFW antigo. A empresa e a Pai vêm do token no servidor.
     const payload = {
-      uuid,
-      empresaPai,
-      regrafw: 'regrafw',
       nomeRegra: form.nomeRegra,
       porta: lists.portas.join(','),
       interfaceOrigem: form.interfaceOrigem,
@@ -145,19 +141,15 @@ export function EnviarRegraPage() {
       action: form.action,
       localidade: form.localidade,
       nat: form.nat,
-      status: 'aberto',
     };
 
-    setSubmitting(true);
     try {
-      await postJson('/api/sendFormFW', payload, 'Erro ao enviar a regra.');
+      await criarRegra(payload);
       toast.success('Regra de firewall enviada!', { description: form.nomeRegra });
       dispatch({ type: 'reset' });
       setShowErrors(false);
     } catch (err) {
       toast.error(err.message || 'Erro ao enviar a regra.');
-    } finally {
-      setSubmitting(false);
     }
   };
 
@@ -188,7 +180,11 @@ export function EnviarRegraPage() {
                 label="Localidade"
                 required
                 error={errorFor('regra-localidade', 'Escolha a localidade.')}
-                help={!localidades.loading && !localidades.data.length ? 'Nenhuma localidade cadastrada pela empresa Pai.' : undefined}
+                help={
+                  !localidades.loading && !localidades.data.length
+                    ? 'Nenhuma localidade cadastrada pela empresa Pai.'
+                    : undefined
+                }
                 className="sm:max-w-md"
               >
                 <LocalidadeSelect
@@ -197,6 +193,7 @@ export function EnviarRegraPage() {
                   loading={localidades.loading}
                   value={form.localidade}
                   onChange={(value) => dispatch({ type: 'localidade', value })}
+                  onHighlight={prefetchLocalidade}
                   invalid={Boolean(errorFor('regra-localidade', true))}
                   aria-describedby={fieldIds('regra-localidade', { error: errorFor('regra-localidade', true) })}
                 />
@@ -259,12 +256,7 @@ export function EnviarRegraPage() {
                   })}
                 />
               </FormField>
-              <FormField
-                id="regra-users"
-                label="Usuários"
-                labelFor={false}
-                help="Opcional. Vira set users."
-              >
+              <FormField id="regra-users" label="Usuários" labelFor={false} help="Opcional. Vira set users.">
                 <ChipsInput
                   id="regra-users"
                   label="Usuários"
@@ -276,12 +268,7 @@ export function EnviarRegraPage() {
                   aria-describedby={fieldIds('regra-users', { help: true })}
                 />
               </FormField>
-              <FormField
-                id="regra-grupos"
-                label="Grupos"
-                labelFor={false}
-                help="Opcional. Vira set groups."
-              >
+              <FormField id="regra-grupos" label="Grupos" labelFor={false} help="Opcional. Vira set groups.">
                 <ChipsInput
                   id="regra-grupos"
                   label="Grupos"
@@ -428,6 +415,7 @@ export function EnviarRegraPage() {
               <Input
                 id="regra-nome"
                 value={form.nomeRegra}
+                maxLength={35}
                 onChange={(e) => set('nomeRegra')(e.target.value)}
                 placeholder="Ex.: LAN-para-SRV-WEB"
                 autoComplete="off"

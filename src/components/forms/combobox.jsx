@@ -8,6 +8,7 @@ import { cn } from '@/lib/utils';
 /**
  * Seleção única com busca (Popover + Command).
  * options: [{ value, label, description? }]. `value` é o que vai para o estado; `label` é exibido.
+ * `onHighlight(value)`: opção destacada pelo mouse ou pelas setas (ex.: prefetch dos dados dela).
  */
 export function Combobox({
   id,
@@ -21,9 +22,23 @@ export function Combobox({
   disabled = false,
   invalid = false,
   'aria-describedby': describedBy,
+  onHighlight,
 }) {
   const [open, setOpen] = useState(false);
   const current = options.find((o) => o.value === value);
+  // O cmdk só avisa a opção destacada quando o valor dele é controlado. O valor do cmdk vem sem os
+  // espaços das pontas, então a opção é achada de volta pelo valor aparado.
+  const [destacada, setDestacada] = useState('');
+  const highlightProps = onHighlight
+    ? {
+        value: destacada,
+        onValueChange: (v) => {
+          setDestacada(v);
+          const opcao = options.find((o) => o.value === v || o.value.trim() === v);
+          if (opcao) onHighlight(opcao.value);
+        },
+      }
+    : {};
 
   return (
     <Popover open={open} onOpenChange={setOpen}>
@@ -63,6 +78,7 @@ export function Combobox({
       </PopoverTrigger>
       <PopoverContent align="start" className="w-(--radix-popover-trigger-width) min-w-[12rem] p-0">
         <Command
+          {...highlightProps}
           filter={(itemValue, search, keywords) => {
             const haystack = [itemValue, ...(keywords || [])].join(' ').toLowerCase();
             return haystack.includes(search.trim().toLowerCase()) ? 1 : 0;

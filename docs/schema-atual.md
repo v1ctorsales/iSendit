@@ -1,0 +1,162 @@
+# Schema atual do Supabase (produção)
+
+Tabelas e colunas lidas em 02/12/2026 pela descrição OpenAPI do PostgREST (`/rest/v1/`, só leitura, com a
+service role). RLS, índices, constraints e policies vieram das consultas no SQL Editor, rodadas no mesmo dia.
+Use este arquivo, e não o schema inferido de `docs/dados.md`, em tudo que tocar o banco.
+
+> **Depois da fase 2**: as migrations `supabase/migrations/001` a `004` foram aplicadas em 02/12/2026. O que elas
+> mudaram está na seção "Depois da fase 2", no fim deste arquivo. As seções de RLS, índices e constraints abaixo são o
+> estado de **antes** delas.
+
+## Tabelas e colunas
+
+Todas as tabelas têm `id bigint` (PK) e `created_at timestamptz default now()`.
+
+### `empresas`
+| Coluna | Tipo | Obrigatória | Default |
+|---|---|---|---|
+| `id` | bigint (PK) | sim | |
+| `created_at` | timestamptz | sim | `now()` |
+| `nome` | text | | |
+| `uuid` | uuid | | `gen_random_uuid()` |
+| `email` | text | | |
+| `empresaPai_uuid` | **text** | | |
+| `senha` | text (hash bcrypt) | sim | |
+| `destinataria` | boolean | | |
+| `isDemo` | boolean | sim | `false` |
+
+### `tasks`
+| Coluna | Tipo |
+|---|---|
+| `id` | bigint (PK) |
+| `created_at` | timestamptz, `now()` |
+| `autor` | text |
+| `nome` | text |
+| `ip` | text |
+| `mascara` | **smallint** |
+| `descricao` | text |
+| `type` | text |
+| `empresa_origem` / `empresa_destino` | text |
+| `membros` | text |
+| `fqdn` | text |
+| `interface_origem` / `interface_destino` | text |
+| `objeto_origem` / `objeto_destino` | text |
+| `acao` | **boolean** (o código grava 1/0) |
+| `porta` | text |
+| `localidade` | text |
+| `empresa_origem_uuid` | **uuid** |
+| `empresa_destino_uuid` | **text** |
+| `observacao` | text |
+| `nat` | **boolean** (o código grava 1/0) |
+| `script` | text (HTML) |
+| `status` | text |
+| `user` | text |
+| `grupo` | text |
+
+### `localidades`
+`id`, `created_at`, `nome text`, `empresa text` (uuid da Pai em texto).
+
+### `interfaces`
+`id`, `created_at`, `nome text`, `localidade text` (nome), `empresa text`.
+
+### `objetos`
+`id`, `created_at`, `nome text`, `tipo text`, `info text`, `localidade text` (nome), `empresa text`.
+
+## Diferenças em relação a `docs/dados.md`
+- `empresas` tem `id bigint` como PK e `isDemo boolean`; o `uuid` é uma coluna comum com default.
+- `empresaPai_uuid`, `empresa_destino_uuid` e `empresa` (localidades, interfaces, objetos) são **text**; só `empresa_origem_uuid` é `uuid`.
+- `tasks.mascara` é `smallint`: para objetos que não são IP o valor deve ser `null` (não `''`).
+- `tasks.acao` e `tasks.nat` são `boolean`.
+
+## RLS (consultado em 02/12/2026)
+
+| Tabela | RLS ligado |
+|---|---|
+| `tasks` | não |
+| `interfaces` | não |
+| `localidades` | não |
+| `empresas` | não |
+| `objetos` | não |
+
+São só essas 5 tabelas em `public`. Com o RLS desligado, **qualquer pessoa com a anon key lê e escreve
+todas elas pela API REST do Supabase, inclusive `empresas.senha`** (S9 confirmado). O
+`supabase/sql/pos-deploy-rls.sql` liga o RLS nas 5, depois do deploy da API nova.
+
+## Índices (consultado em 02/12/2026)
+
+| Tabela | Índice | Definição |
+|---|---|---|
+| `tasks` | `tasks_pkey` | unique `(id)` |
+| `interfaces` | `interfaces_pkey` | unique `(id)` |
+| `localidades` | `localidades_pkey` | unique `(id)` |
+| `empresas` | `empresas_pkey` | unique `(id)` |
+| `empresas` | `empresas_uuid_key` | unique `(uuid)` |
+| `objetos` | `objetos_pkey` | unique `(id)` |
+| `objetos` | `objetos_unq_nome_empresa_localidade` | unique `(nome, empresa, localidade)` |
+
+Observações:
+- `objetos` tem unicidade real por `(nome, empresa, localidade)`. Ela garante no banco o 409 de
+  `createObjeto`, mas também faz o import falhar inteiro (depois de já ter apagado os dados da
+  localidade) se o config tiver dois objetos com o mesmo nome, por exemplo um `address` e um `addrgrp`.
+  Isso já acontecia antes e é o B12 (import sem transação), da fase 2.
+- Não há índice em `empresas.email` (login), `empresas."empresaPai_uuid"` (filhas),
+  `tasks.empresa_origem_uuid`/`empresa_destino_uuid` (listas) nem em `(empresa, localidade)` de
+  `localidades`/`interfaces`/`objetos`. Todas essas consultas varrem a tabela inteira: candidato da fase 2.
+- `localidades` e `interfaces` não têm unicidade no banco: a checagem de duplicidade é só no código.
+- `empresas.email` não é único no banco: o login recusa e-mail duplicado (trata como inválido).
+
+## Constraints (consultado em 02/12/2026)
+
+| Tabela | Constraint | Definição |
+|---|---|---|
+| `empresas` | `empresas_pkey` | `PRIMARY KEY (id)` |
+| `empresas` | `empresas_uuid_key` | `UNIQUE (uuid)` |
+| `interfaces` | `interfaces_pkey` | `PRIMARY KEY (id)` |
+| `localidades` | `localidades_pkey` | `PRIMARY KEY (id)` |
+| `objetos` | `objetos_pkey` | `PRIMARY KEY (id)` |
+| `objetos` | `objetos_unq_nome_empresa_localidade` | `UNIQUE (nome, empresa, localidade)` |
+| `tasks` | `tasks_pkey` | `PRIMARY KEY (id)` |
+
+Observações:
+- **Nenhuma foreign key.** As relações (`empresaPai_uuid`, `empresa_*_uuid`, `empresa`, `localidade`) são
+  texto solto, sem integridade no banco: apagar ou renomear deixa órfãos (B7). Proposta na fase 2.
+- **Nenhum CHECK:** `tasks.status` e `tasks.type` aceitam qualquer texto. Na API nova, o status é validado no
+  código (`updateStatus`).
+- Os índices únicos da seção anterior são exatamente essas PKs/UNIQUEs (não há índice avulso).
+
+## Policies (consultado em 02/12/2026)
+
+Nenhuma (`pg_policies` vazio em `public`). Ao ligar o RLS com `supabase/sql/pos-deploy-rls.sql`, a anon key
+perde todo o acesso, e só a service role (servidor) continua lendo e escrevendo.
+
+## Depois da fase 2 (migrations aplicadas em 02/12/2026)
+
+Todas compatíveis com o código antigo (só índices, colunas novas com default, constraints e funções novas).
+
+**001 `indices`**: `tasks_destino_created_idx (empresa_destino_uuid, created_at desc, id desc)`,
+`tasks_origem_created_idx (empresa_origem_uuid, created_at desc, id desc)`, `interfaces_empresa_localidade_idx`,
+`objetos_empresa_localidade_idx`, `empresas_email_idx`, `empresas_pai_idx ("empresaPai_uuid")`.
+
+**002 `integridade`**: `localidades_empresa_nome_key UNIQUE (empresa, nome)` (também serve de índice para
+`localidades where empresa = ?`); `tasks_status_check` e `tasks_type_check` (`NOT VALID`: valem para linhas novas e alteradas;
+as 8 tarefas existentes já passavam).
+
+**003 `colunas`**:
+
+| Tabela | Coluna | Tipo | Default | Uso |
+|---|---|---|---|---|
+| `tasks` | `script_formato` | text not null, check `html`/`texto` | `'html'` | as antigas (e as do código antigo) são HTML; a API nova grava `'texto'` |
+| `objetos` | `origem` | text not null, check `import`/`tarefa` | `'import'` | `'tarefa'` = criado por `createObjeto` |
+| `objetos` | `tarefa_id` | bigint null, FK `tasks(id) on delete set null` | | tarefa que criou o objeto (índice parcial `objetos_tarefa_id_idx`) |
+
+**004 `funcoes`** (todas `security invoker`, `search_path = public`, `execute` só para `service_role`; anon recebe 401):
+
+| Função | Faz | Erros |
+|---|---|---|
+| `renomear_localidade(p_empresa uuid, p_antigo text, p_novo text) → jsonb` | renomeia a localidade, `interfaces.localidade`, `objetos.localidade` e `tasks.localidade` (da Pai) numa transação; devolve as contagens | `IS409` nome novo já existe, `IS404` antigo não existe |
+| `excluir_localidade(p_empresa uuid, p_nome text) → jsonb` | apaga interfaces, objetos e a localidade; as tarefas ficam | |
+| `importar_config(p_empresa uuid, p_localidade text, p_interfaces jsonb, p_objetos jsonb) → jsonb` | troca interfaces e objetos de import da localidade numa transação, mantendo os objetos de tarefas `aberto`/`em_andamento` | `IS404` localidade não é da empresa |
+| `contar_tarefas(p_empresa uuid, p_papel text) → table(status, total)` | contagem por status (Pai por destino, Filha por origem) | |
+
+Continuam valendo: RLS desligado até o deploy (`supabase/sql/pos-deploy-rls.sql`), relações por nome (sem FK de localidade:
+o renomear e o excluir agora as mantêm em dia), `empresas.email` sem UNIQUE.

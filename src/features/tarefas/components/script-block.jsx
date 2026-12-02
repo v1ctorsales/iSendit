@@ -21,13 +21,25 @@ function HighlightedLine({ line }) {
     const [token, str, space] = match;
     const key = match.index;
     if (str !== undefined) {
-      parts.push(<span key={key} className={COR_STRING}>{token}</span>);
+      parts.push(
+        <span key={key} className={COR_STRING}>
+          {token}
+        </span>
+      );
       firstWord = false;
     } else if (space !== undefined) {
       parts.push(token);
     } else {
       const isKeyword = firstWord && KEYWORDS.has(token.toLowerCase());
-      parts.push(isKeyword ? <span key={key} className={COR_KEYWORD}>{token}</span> : token);
+      parts.push(
+        isKeyword ? (
+          <span key={key} className={COR_KEYWORD}>
+            {token}
+          </span>
+        ) : (
+          token
+        )
+      );
       firstWord = false;
     }
   }
@@ -38,9 +50,16 @@ function HighlightedLine({ line }) {
  * Script FortiOS: bloco escuro com rolagem horizontal própria e Copiar fixo no canto.
  * O destaque é feito aqui em JSX a partir do texto puro (nunca com o HTML do banco).
  * O que é copiado é exatamente o texto exibido.
+ *
+ * `formato` vem de tasks.script_formato: 'html' (tarefas antigas) passa por scriptToText; 'texto'
+ * (tarefas novas, já com os valores escapados para o FortiOS) é exibido como está, sem interpretar
+ * nada como HTML.
  */
-export function ScriptBlock({ script }) {
-  const text = useMemo(() => scriptToText(script), [script]);
+export function ScriptBlock({ script, formato = 'html' }) {
+  const text = useMemo(
+    () => (formato === 'texto' ? String(script ?? '').replace(/\r\n?/g, '\n') : scriptToText(script)),
+    [script, formato]
+  );
   const lines = useMemo(() => text.split('\n'), [text]);
   const [copied, setCopied] = useState(false);
   const timer = useRef(null);

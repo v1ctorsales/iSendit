@@ -13,7 +13,7 @@ import {
   DialogTitle,
 } from '@/components/ui/dialog';
 import { ScriptBlock } from '@/features/tarefas/components/script-block';
-import { importarConfig } from '@/features/rede/api';
+import { IMPORT_MAX_BYTES, useImportarConfig } from '@/features/rede/mutations';
 import { cn } from '@/lib/utils';
 import { SCRIPT_EXPORTACAO } from '@/config/fortigate';
 
@@ -44,7 +44,7 @@ function ComoExportar({ defaultOpen = false }) {
             </li>
             <li>Importe o arquivo aqui, na localidade correspondente.</li>
           </ol>
-          <ScriptBlock script={SCRIPT_EXPORTACAO} />
+          <ScriptBlock script={SCRIPT_EXPORTACAO} formato="texto" />
         </AccordionContent>
       </AccordionItem>
     </Accordion>
@@ -87,13 +87,14 @@ function ListaResumo({ titulo, itens }) {
  * Importação do config de uma localidade.
  * Fases: escolher arquivo → importar (loading) → resumo.
  */
-export function ImportarDialog({ localidade, empresa, open, onOpenChange }) {
+export function ImportarDialog({ localidade, open, onOpenChange }) {
   const inputId = useId();
   const [file, setFile] = useState(null);
   const [fileError, setFileError] = useState('');
   const [dragging, setDragging] = useState(false);
   const [importing, setImporting] = useState(false);
   const [error, setError] = useState('');
+  const { mutateAsync: importarConfig } = useImportarConfig();
   const [result, setResult] = useState(null);
 
   // Estado limpo a cada abertura (ajuste durante o render, sem efeito).
@@ -123,6 +124,13 @@ export function ImportarDialog({ localidade, empresa, open, onOpenChange }) {
       setFileError('O arquivo está vazio.');
       return;
     }
+    if (candidate.size > IMPORT_MAX_BYTES) {
+      setFile(null);
+      setFileError(
+        `"${candidate.name}" tem ${formatBytes(candidate.size)}; o limite é 4 MB. Exporte só as seções do passo a passo abaixo.`
+      );
+      return;
+    }
     setFileError('');
     setFile(candidate);
   };
@@ -139,7 +147,7 @@ export function ImportarDialog({ localidade, empresa, open, onOpenChange }) {
     setImporting(true);
     setError('');
     try {
-      const summary = await importarConfig({ file, localidade, empresa });
+      const summary = await importarConfig({ file, localidade });
       setResult(summary);
       toast.success(`Config importado em ${localidade}.`);
     } catch (err) {

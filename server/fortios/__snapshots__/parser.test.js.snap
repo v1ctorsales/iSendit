@@ -1,0 +1,65 @@
+// Vitest Snapshot v1, https://vitest.dev/guide/snapshot.html
+
+exports[`parseFortigateConfig > saída completa 1`] = `
+{
+  "interfaces": [
+    "ZONA_LAN",
+    "ZONA_DMZ",
+    "port1 (alias: WAN1)",
+    "port2 (alias: WAN2)",
+    "LAN",
+    "ssl.root (alias: SSL VPN interface)",
+  ],
+  "objetos": [
+    {
+      "info": "set subnet 10.20.0.15 255.255.255.255",
+      "nome": "SRV_ERP",
+      "tipo": "origem/destino",
+    },
+    {
+      "info": "set subnet 10.30.0.0 255.255.255.0",
+      "nome": "REDE_FILIAL_RJ",
+      "tipo": "origem/destino",
+    },
+    {
+      "info": "set fqdn "portal.exemplo.com.br"",
+      "nome": "SITE_PORTAL",
+      "tipo": "origem/destino",
+    },
+    {
+      "info": "set start-ip 10.20.0.100 set end-ip 10.20.0.200",
+      "nome": "FAIXA_DHCP",
+      "tipo": "origem/destino",
+    },
+    {
+      "info": "set macaddr "aa:bb:cc:dd:ee:ff"",
+      "nome": "NOTEBOOK_TI",
+      "tipo": "origem/destino",
+    },
+    {
+      "info": null,
+      "nome": "SEM_INFO",
+      "tipo": "origem/destino",
+    },
+    {
+      "info": "set member SRV_ERP, SITE_PORTAL",
+      "nome": "GRP_SERVIDORES",
+      "tipo": "origem/destino",
+    },
+    {
+      "info": "set member REDE_FILIAL_RJ, FAIXA_DHCP, SRV_ERP, NOTEBOOK_TI",
+      "nome": "GRP_GRANDE",
+      "tipo": "origem/destino",
+    },
+    {
+      "info": "set member SRV_ERP",
+      "nome": "GRP_DEPOIS_DO_VAZIO",
+      "tipo": "origem/destino",
+    },
+  ],
+  "zonas": [
+    "ZONA_LAN",
+    "ZONA_DMZ",
+  ],
+}
+`;

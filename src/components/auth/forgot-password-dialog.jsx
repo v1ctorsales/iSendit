@@ -11,8 +11,9 @@ import {
 } from '@/components/ui/dialog';
 import { Input } from '@/components/ui/input';
 import { Label } from '@/components/ui/label';
+import { useEsqueciSenha } from '@/features/conta/mutations';
 
-/** "Esqueci minha senha": mesma chamada de antes, resultado mostrado no próprio Dialog. */
+/** "Esqueci minha senha": account/forgotPassword, resultado mostrado no próprio Dialog. */
 export function ForgotPasswordDialog({ open, onOpenChange, defaultEmail = '' }) {
   const [email, setEmail] = useState(defaultEmail);
   const [status, setStatus] = useState('idle'); // idle | sending | success | error
@@ -31,6 +32,8 @@ export function ForgotPasswordDialog({ open, onOpenChange, defaultEmail = '' }) 
 
   const handleOpenChange = (next) => onOpenChange(next);
 
+  const { mutateAsync: esqueciSenha } = useEsqueciSenha();
+
   const handleSubmit = async (e) => {
     e.preventDefault();
     if (!email.trim()) return;
@@ -38,21 +41,15 @@ export function ForgotPasswordDialog({ open, onOpenChange, defaultEmail = '' }) 
     setErrorMessage('');
 
     try {
-      const response = await fetch('/api/handleAccount', {
-        method: 'POST',
-        headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({ action: 'forgetPassword', email: email.trim() }),
-      });
-      if (response.ok) {
-        setStatus('success');
-      } else {
-        setStatus('error');
-        setErrorMessage('Não foi possível enviar as instruções de recuperação.');
-      }
+      await esqueciSenha(email.trim());
+      setStatus('success');
     } catch (error) {
-      console.error('Erro ao solicitar recuperação de senha:', error);
       setStatus('error');
-      setErrorMessage('Ocorreu um erro ao enviar o e-mail de recuperação. Verifique sua conexão.');
+      setErrorMessage(
+        error.status === 0
+          ? 'Ocorreu um erro ao enviar o e-mail de recuperação. Verifique sua conexão.'
+          : error.message || 'Não foi possível enviar as instruções de recuperação.'
+      );
     }
   };
 

@@ -1,216 +1,215 @@
-# API (`/api/*.js`): mapa completo
+# API (`/api`): mapa completo
 
-Cada arquivo em `/api` é uma **Vercel Serverless Function** (Node). A rota é `/api/<nomeDoArquivo>`.
-Todos seguem o mesmo esqueleto:
+Reescrito na **backend fase 1** e atualizado na **fase 2** (dados, integridade e performance). A versão anterior
+(12 funções sem autenticação) está no histórico do git.
 
-```js
-import { createClient } from '@supabase/supabase-js';
-const supabase = createClient(process.env.NEXT_PUBLIC_SUPABASE_URL, process.env.NEXT_PUBLIC_SUPABASE_ANON_KEY);
-export default async function nome(req, res) {
-  if (req.method === 'POST') { ... } else { res.status(405).json({ message: 'Método não permitido' }); }
-}
+## Estrutura
+
+- **`/api`**: 5 Vercel Serverless Functions, uma por recurso (o plano Hobby aceita até 12 arquivos; sobram 7).
+  Cada arquivo só liga as ações ao `defineEndpoint`.
+- **`/server`**: código compartilhado (fica fora de `/api`, então não vira função).
+- **`supabase/migrations/`**: SQL versionado (índices, constraints, colunas, funções). Aplicado à mão no SQL Editor;
+  ver `docs/dados.md`. `supabase/sql/pos-deploy-rls.sql` só depois do deploy.
+
+```
+api/
+  account.js       login | forgotPassword | validateResetToken (alias validateToken) | setNewPassword | me
+  tasks.js         list | get | createRegra | createObjeto | updateStatus | delete
+  localidades.js   list | create | rename | delete | import
+  interfaces.js    list | create | rename | delete
+  objetos.js       list
+server/
+  env.js           variáveis de ambiente (validadas no carregamento)
+  supabase.js      cliente único com a service role + falhaNoBanco()
+  http.js          HttpError + defineEndpoint({ actions })
+  auth.js          tokens de sessão (8h) e de reset (30 min, uso único)
+  empresa.js       empresaDona(sessao)
+  mailer.js        transporter do Gmail, enviarEmail() com await, escapeHtml()
+  segundo-plano.js emSegundoPlano(promessa): waitUntil da Vercel, ou await onde não houver
+  validar.js       helpers zod (texto, textoOpcional com { linha }, chave, taskId, STATUS, CONTROLE)
+  net.js           cidrToMask
+  fortios/script.js   buildPolicyScript, buildObjetoScript (texto puro), escapeFortiValue, separarLista, cleanAlias
+  fortios/parser.js   parseFortigateConfig(texto) → { zonas, interfaces, objetos }
+  fortios/__fixtures__/script-html-legado.js   gerador HTML antigo, congelado, só para o teste de equivalência
+  actions/account.js, actions/tasks.js, actions/rede.js   as ações de cada endpoint
+  test/            Supabase falso em memória (com as 4 funções SQL em JS) e helper para chamar handlers
 ```
 
-Regras que valem para **todas** as rotas hoje:
-- **Nenhuma** verifica o JWT, sessão ou papel. O tenant vem do body ou da query (`uuid`, `empresa`, `empresaPai`).
-- Não há validação de schema. Os campos são desestruturados direto de `req.body`.
-- O cliente Supabase é recriado em cada arquivo, sempre com a **anon key**.
-- Erros vão para `console.error` e voltam como `{ message }` (às vezes com `error: error.message` ou `detalhes`, o que vaza detalhes internos).
-- Corpo JSON, exceto o import (multipart).
+## Contrato comum (`defineEndpoint`)
 
-Legenda das tabelas: **R** = lê, **W** = insere, **U** = atualiza, **D** = apaga.
+- Só `POST` (405 nos outros) com `Content-Type: application/json` (415). Toda resposta tem `Cache-Control: no-store`.
+- Corpo: `{ "type": "<ação>", ...campos }`. `type` desconhecido: 400 `Ação desconhecida`.
+- Ações autenticadas exigem `Authorization: Bearer <token de sessão>`. Sem token, token expirado, inválido ou de formato antigo (sem `purpose`): **401**.
+- `papeis` da ação: papel da sessão fora da lista = **403**.
+- Entrada validada com **zod**. Erro = 400 com a primeira mensagem (pt-BR). Só os campos do schema chegam à ação: `uuid`, `empresa`, `empresaPai`, `destinataria`, `empresa_destino_uuid`, `status` etc. **são descartados**. O tenant sempre vem do token.
+- Erros esperados: `{ message, code }` com o status. Erro inesperado: 500 `{ message: 'Erro interno', code: 'interno', requestId }`, logado como `[api] <type> falhou (req <id>): <nome>: <mensagem interna>`. A mensagem do Supabase nunca vai para o cliente.
+- Variável de ambiente faltando: 500 `Servidor sem configuração` (e o log `[env]` lista os nomes).
+
+### Sessão (`server/auth.js`)
+
+| | Token de sessão | Token de reset |
+|---|---|---|
+| Payload | `{ sub: uuid, papel: 'pai'\|'filha', pai: uuid\|null, purpose: 'session' }` | `{ sub: uuid, purpose: 'reset' }` |
+| Segredo | `JWT_SECRET` | `JWT_SECRET + hash atual da senha` |
+| Validade | 8h | 30 min, e morre quando a senha muda (uso único) |
+
+Um token de um tipo nunca é aceito no lugar do outro (assinaturas e `purpose` diferentes). Corrige S6.
+
+`empresaDona(sessao)`: `sub` para Pai, `pai` para Filha (dona de localidades, interfaces e objetos). Filha sem Pai = 403.
+
+### Códigos (`code`) usados
+
+`metodo` 405 · `content_type` 415 · `json_invalido` 400 · `acao_desconhecida` 400 · `validacao` 400 · `sem_token` 401 · `sessao_invalida` 401 · `papel` 403 · `sem_pai` 403 · `login_invalido` 401 · `reset_invalido` 400 · `nao_encontrada` 404 · `duplicado` 409 · `arquivo_grande` 413 · `vazio` 400 · `configuracao` 500 · `interno` 500.
+
+Erros das funções SQL: o SQLSTATE `IS404` vira 404 `nao_encontrada`, e `IS409` ou `23505` (UNIQUE) viram 409 `duplicado`.
+Qualquer outro erro do banco vira 500 sem detalhe.
 
 ---
 
-## Índice
+## `POST /api/account`
 
-| Rota | Método | Ações | Tabelas | Chamado por |
+| `type` | Papéis | Entrada | Saída | Erros |
 |---|---|---|---|---|
-| `handleAccount` | POST | `login`, `forgetPassword`, `validateToken`, `setNewPassword` | empresas R/U | `AuthContext.login`, `PageLogin.handleForgotPassword`, `ResetPassword` |
-| `sendFormFW` | POST | cria tarefa de regra + e-mail | empresas R, tasks W | `FormRegraFW.sendFormDataComponent` |
-| `sendFormData` | POST | cria tarefa de objeto + objeto + e-mail | empresas R, objetos R/W, tasks W | `Form.sendFormDataComponent` (a interna) |
-| `getTasks` | POST | lista/detalhe das tarefas **enviadas** | tasks R | `PageSeeAllTasks` |
-| `getTasksDestinataria` | POST | lista/detalhe das tarefas **recebidas** | tasks R | `PageSeeAllTasksRecebidas` |
-| `updateOrDeleteTask` | POST | `update` (status) / `delete` | tasks U/D | `PageSeeAllTasksRecebidas.handleStatusChange` (só `update`) |
-| `getEmpresaInfo` | POST | dados da empresa, pai e filhas | empresas R | `Informacoes` |
-| `getInterfaceOuLocalidade` | GET | lista localidades ou interfaces | localidades R, interfaces R | `Form`, `FormRegraFW`, `EditableInterfaces`, `EditableLocalidades`, `ImportarDados` |
-| `getInterfaceOuLocalidade` | POST multipart | **importa config FortiGate** | interfaces D/W, objetos D/W | `ImportarDados.handleEditClick` |
-| `sendNewInterfaceOuLocalidade` | POST | cria localidade/interface | localidades W, interfaces W | `EditableLocalidades.handleAddClick`, `EditableInterfaces.handleAddClick` |
-| `updateInterfaceOuLocalidade` | POST | renomeia localidade/interface | localidades R/U, interfaces R/U | `EditableLocalidades.handleSaveClick`, `EditableInterfaces.handleSaveClick` |
-| `deleteInterfaceOuLocalidade` | POST | apaga localidade (+ interfaces) / interface | localidades D, interfaces D | `EditableLocalidades.handleDeleteClick`, `EditableInterfaces.handleDeleteClick` |
-| `handleObjects` | GET | lista objetos de uma localidade | objetos R | `Form` (membros do address group), `FormRegraFW` (origem/destino) |
-| ~~`getLastImportDate`~~ | GET | **não existe** | (nenhuma) | `ImportarDados` (falha em silêncio) |
+| `login` | público | `{ username, password }` (username = e-mail) | `{ success: true, token, uuid, destinataria, empresaPai_uuid, nome }` | 401 `Usuário ou senha incorretos` (mesma mensagem para e-mail e senha; compara com um hash falso quando o e-mail não existe) |
+| `forgotPassword` | público | `{ email }` | sempre 200 `{ message }` genérica, **mesmo se o e-mail falhar** (a falha só vai para o log) | 400 validação |
+| `validateResetToken` / `validateToken` | público | `{ token }` | `{ valid: boolean }` | |
+| `setNewPassword` | público | `{ token, newPassword }` (6 a 200 caracteres, a mesma regra do front) | `{ message }` | 400 `reset_invalido` (inválido, expirado, já usado ou token de login) |
+| `me` | pai, filha | (nada) | `{ uuid, nome, email, papel, pai: { nome, email } \| null, filhas: [{ nome, email }] }` (filhas só para Pai) | 404 se a empresa sumiu |
 
----
+O e-mail de recuperação leva `${NEXT_PUBLIC_BASE_URL}/reset-password?token=…`.
 
-## `api/handleAccount.js` (168 linhas)
+## `POST /api/tasks`
 
-Handler único `handleAccount(req, res)` (l.21), que despacha pelo campo `action` do body. Desestrutura `{ action, email, token, newPassword, username, password }` **antes** de checar o método.
-
-Módulo: `JWT_SECRET`, `BASE_URL = NEXT_PUBLIC_BASE_URL`, `EMAIL`/`EMAIL_PW` (as variáveis se chamam `supabaseEmail`/`supabaseEmailPw`, mas são do Gmail).
-
-| `action` (linha) | Entrada | O que faz | Saída |
+| `type` | Papéis | Entrada | Saída |
 |---|---|---|---|
-| `validateToken` (l.28) | `token` | `jwt.verify(token, JWT_SECRET)` | 200 `{valid:true}` / 400 `{valid:false}` |
-| `forgetPassword` (l.38) | `email` | Busca `empresas.email`. Se não existe, responde 200 com mensagem genérica (bom: não enumera). Se existe, assina `jwt.sign({email}, JWT_SECRET, {expiresIn:'30m'})` e envia e-mail (Gmail via nodemailer) com o link `${BASE_URL}/reset-password?token=...`. | 200 / 500 se o e-mail falhar (aí enumera) |
-| `setNewPassword` (l.80) | `token`, `newPassword` | Verifica o JWT, pega `decoded.email`, confere se existe, faz `bcrypt.hash(newPassword, 10)` e um `update empresas.senha` | 200 / 400 / 500 |
-| `login` (l.115) | `username` (= e-mail), `password` | `select uuid,email,destinataria,senha,empresaPai_uuid` por e-mail, `bcrypt.compare`, depois `jwt.sign({userId,email,destinataria,empresaPai}, 1h)` | 200 `{success, token, uuid, destinataria, empresaPai_uuid}` / 401 / 500 |
-| (outra) | | | 400 `Ação desconhecida` |
+| `list` | pai, filha | `{ status?, busca?, cursor?, limite? }` | `{ tasks, nextCursor, counts? }` (detalhes abaixo). Sem tarefas: `tasks: []` (B3). |
+| `get` | pai, filha | `{ taskId }` | `{ task }` com as colunas do detalhe. A Pai recebe também `script` e `script_formato`; a Filha não recebe nenhum dos dois, nem `autor` ou os uuids. De outra empresa: 404. |
+| `createRegra` | filha | `{ nomeRegra, porta, interfaceOrigem, interfaceDestino, objetoorigem, objetodestino, objetouser?, objetogrupo?, desc?, obs?, action: accept\|deny, localidade, nat?: enable\|disable }` (listas como `"a,b"`) | `{ message, taskId }` |
+| `createObjeto` | filha | `{ formType: ip\|fqdn\|addressGroup, nomeObj, localidade, ip?, masc?, fqdn?, membros?, desc?, obs? }`. `ip` + `masc` (`/0`-`/32`) obrigatórios só para `ip`; `fqdn` para `fqdn`; `membros` (`"a, b"`) para `addressGroup`. | `{ message, taskId }`; 409 se já existe objeto com o nome na localidade |
+| `updateStatus` | pai | `{ taskId, status: aberto\|em_andamento\|concluido\|cancelado }` | `{ message, task: { id, status } }`; 404 se não for da Pai (S2). `cancelado` também remove o objeto criado pela tarefa (abaixo). |
+| `delete` | pai | `{ taskId }` | `{ message }`; 404 se não for da Pai. O front não usa. |
 
-Problemas específicos:
-- `console.log` do usuário consultado (**inclui o hash `senha`**) e do **JWT gerado**.
-- O token de reset e o de login usam o mesmo segredo, e nenhum dos dois tem claim de propósito. Um JWT de login tem `email`, então **serve como token de reset**.
-- O token de reset é reutilizável até expirar. `newPassword` não é validado no servidor.
-- `sendMail` é usado com callback (`return transporter.sendMail(opts, cb)`), um padrão frágil em serverless.
-- Não há rate limit nem lockout.
+### `list`: paginação, filtros e contagens (B19)
 
----
+- Ordem `created_at desc, id desc`. Pai: `empresa_destino_uuid = sub`; Filha: `empresa_origem_uuid = sub`.
+- Colunas: Pai `id, created_at, type, nome, localidade, status, empresa_origem`; Filha sem `empresa_origem`. **Nunca `script`.**
+- `limite`: padrão 20, de 1 a 50 (400 fora disso).
+- `status`: um dos 4 status (400 se outro).
+- `busca`: até 100 caracteres, sem quebra de linha. `ilike` em `nome`, `localidade` e, só para a Pai, `empresa_origem`.
+  `%`, `_` e `\` são escapados (a busca é literal). O valor vai entre aspas no filtro do PostgREST, então aspas,
+  vírgulas e parênteses não quebram a consulta. Exceção conhecida: o PostgREST trata `*` como curinga no `ilike`.
+- **Keyset**: `nextCursor` é o base64url de `created_at|id` da última tarefa da página, ou `null` na última página.
+  A página seguinte manda o mesmo `status`/`busca`/`limite` + `cursor`. Cursor malformado: 400. Empates de
+  `created_at` são desempatados pelo `id` (nenhuma tarefa é pulada ou repetida).
+- `counts` (`{ aberto, em_andamento, concluido, cancelado, total }`, via `contar_tarefas`) vem **só na primeira página**
+  (sem `cursor`) e ignora `status`/`busca`: é para os chips de filtro. Página e contagem rodam em paralelo.
 
-## `api/sendFormFW.js` (211 linhas): cria tarefa de REGRA
+### Criação (regra e objeto)
 
-Handler `sendFormFW(req, res)` (l.13).
+- Filha e Pai lidas **do banco numa consulta só** (`in('uuid', [sub, pai])`); o destino nunca vem do body (S4). Filha sem
+  Pai: 403. Se a Pai do banco não for a do token (o vínculo mudou depois do login): 401 `sessao_invalida`, e o front pede login de novo.
+- `createObjeto` checa a duplicidade do nome em paralelo com a busca das empresas.
+- `status = 'aberto'`, `autor` = e-mail da Filha logada.
+- **Script em texto puro** (`server/fortios/script.js`), gravado com `script_formato = 'texto'`. É o mesmo texto que o admin
+  copiava antes (teste de equivalência contra o gerador HTML legado), com estas diferenças de propósito:
+  - todo valor entre aspas passa por `escapeFortiValue` (`\` → `\\`, `"` → `\"`): um nome `a"b` gera `set name "a\"b"` (S8);
+  - itens vazios de lista são descartados;
+  - o script de addrgrp não começa mais com uma linha em branco.
+- **Validação dos campos que vão para o script** (400 com mensagem): sem quebra de linha nem caractere de controle
+  (`"O nome da regra não pode ter quebra de linha nem caracteres de controle."`). A observação pode ter várias linhas (só vai para o e-mail e a tarefa).
+- Limites do FortiOS 7.x: nome de policy até **35** caracteres; nome de address/addrgrp até **79**; comentário de address até **255**
+  (o de policy aceita 1023; aqui fica em 1000). O front limita os campos de nome (`maxLength`).
+- Regra: `nat` e `acao` gravados como 1/0; `desc` opcional (B8); interfaces sem o sufixo de alias.
+- Objeto: `mascara` (smallint) só para IP, `null` nos outros tipos (B9). `membros` gravado normalizado (`a, b`).
+- **Objeto no inventário (B14):** entra em `objetos` da Pai já na abertura (para aparecer no autocomplete), com
+  `origem = 'tarefa'` e `tarefa_id`. O `info` segue o formato do import (`set member a, b`, `set fqdn "x"`, `set subnet ip máscara`).
+  - `updateStatus` para `cancelado` apaga os objetos com aquele `tarefa_id` (da mesma Pai).
+  - Voltar de `cancelado` para outro status **não recria** o objeto. Ele volta com o próximo import (se foi aplicado no firewall) ou com uma nova tarefa.
+  - O import mantém os objetos de tarefas `aberto`/`em_andamento` e apaga os de tarefas concluídas ou canceladas (o import é a verdade do firewall).
+- **E-mail fora do caminho crítico (B11):** a tarefa é gravada, a resposta sai e o e-mail é enviado com `waitUntil` de `@vercel/functions`
+  (`server/segundo-plano.js`; onde não há `waitUntil`, como testes e Node puro, a função espera o envio). Falha no e-mail só vai para o log
+  (`[tasks] createRegra: tarefa gravada, mas o e-mail falhou (EAUTH)`); o usuário sempre vê sucesso. O e-mail leva o script num `<pre>` com `escapeHtml`.
 
-**Body** (enviado por `FormRegraFW`):
-`{ uuid, empresaPai, regrafw:"regrafw", nomeRegra, porta, interfaceOrigem, interfaceDestino, objetoorigem, objetodestino, objetouser, objetogrupo, desc, obs, action:"accept"|"deny", localidade, nat:"enable"|"disable", status:"aberto" }`.
-Os campos de lista chegam como **string separada por vírgula**.
+## `POST /api/localidades`
 
-Funções internas:
-- `cleanAlias(str)` (l.17): remove o sufixo ` (alias: X)` do nome da interface.
-- `formatMultipleValues(value)` (l.68): `"a,b"` vira `<span style='color:#FFB86C'>"a"</span> <span ...>"b"</span>`.
+| `type` | Papéis | Entrada | Saída |
+|---|---|---|---|
+| `list` | pai, filha | (nada) | `[{ nome }]` de `empresaDona` |
+| `create` | pai | `{ nome }` | `{ success, message }`; 409 se já existe (UNIQUE `(empresa, nome)` no banco) |
+| `rename` | pai | `{ oldName, newName }` | `{ message, interfaces, objetos, tarefas }` (quantas linhas mudaram); 409 se `newName` existe; 404 se `oldName` não existe |
+| `delete` | pai | `{ nome }` | `{ success, message, localidades, interfaces, objetos }` |
+| `import` | pai | `{ localidade, conteudo }` (texto do arquivo, até 4 MB) | `{ success, message, interfaces: string[], objetos: string[], objetosDeTarefaMantidos }` |
 
-Passos:
-1. Valida apenas `localidade` (400).
-2. `natBinary = nat === 'enable' ? 1 : 0`.
-3. Lê `empresas` (nome, empresaPai_uuid) da filha `uuid`. Se houver pai, lê `empresas` (nome, email) da pai.
-4. Monta `firewallScript` (l.79-110) **em HTML** (`&nbsp;` para indentar, `<span>` para cor):
-   ```
-   config firewall policy
-       edit 0
-       set name "<nomeRegra>"
-       set srcintf "<ifaceOrigem>"
-       set dstintf "<ifaceDestino>"
-       set action "accept|deny"
-       set srcaddr "<o1>" "<o2>"
-       set dstaddr "<d1>"
-       set schedule "always"
-       set service "<P1>" "<P2>"
-       [set groups ...]   se objetogrupo
-       [set users ...]    se objetouser
-       [set nat "enable|disable"]  só se action === accept
-       [set comment "<desc>"]      se desc
-   next
-   end
-   ```
-5. `insert tasks` com: `status, autor:'victor@teste.com' (FIXO), nome, descricao, observacao, type:regrafw, porta, nat(0/1), interface_origem, interface_destino, objeto_origem, objeto_destino, user, grupo, acao(1/0), localidade, empresa_origem, empresa_destino, empresa_origem_uuid:uuid, empresa_destino_uuid:empresaPai (DO BODY), script`.
-6. Envia e-mail para `empresaPaiEmail` com o script num `<pre>` e uma lista de campos (tudo interpolado sem escape).
-7. 200 só depois do e-mail. Se o e-mail falhar, retorna 500, **mas a tarefa já foi gravada**.
+- `rename` chama `renomear_localidade` (uma transação): a localidade, as interfaces, os objetos e as tarefas recebidas pela Pai
+  passam para o nome novo (B7). Interfaces/objetos órfãos que já tinham o nome novo (de renomes do código antigo) são apagados antes.
+- `delete` chama `excluir_localidade` (uma transação): interfaces, **objetos** e a localidade. As tarefas ficam (histórico com o nome).
 
-Bugs: `desc.trim()` quebra se `desc` for `undefined` (l.103); o destino vem do cliente; nenhum valor é escapado (aspas ou quebra de linha injetam comandos no script; HTML injeta no e-mail e no modal); o mesmo transporter e a mesma busca filha→pai estão duplicados em `sendFormData`.
+`import`:
+- 413 acima de 4 MB (o corpo de uma função na Vercel aceita 4,5 MB). O front confere antes de enviar.
+- `parseFortigateConfig` (ver abaixo). Nada reconhecível: 400, e nada é apagado.
+- **Uma ida ao banco, numa transação** (`importar_config`, B12): confere que a localidade é da empresa logada (404 se não: S3),
+  apaga interfaces e objetos de import, mantém os objetos de tarefas abertas, insere tudo com `jsonb_array_elements`.
+  Se qualquer passo falhar, nada muda (testado ao vivo: um erro depois dos deletes deixou a localidade intacta).
 
----
+### Parser (`server/fortios/parser.js`, B13)
 
-## `api/sendFormData.js` (283 linhas): cria tarefa de OBJETO
+Um método só para `config system zone`, `config system interface`, `config firewall address` e `config firewall addrgrp`:
+a seção começa na linha que é exatamente o cabeçalho e termina no `end` do mesmo nível (sub-blocos aninhados são contados).
+Só `edit`/`next`/`end`/`config` em linha própria contam como estrutura, e uma string entre aspas que atravessa linhas é uma linha só:
+"end"/"next" em nomes (`backend-srv`) ou comentários não cortam nada. Nomes aceitam `\"` e `\\`. Interfaces e objetos são
+deduplicados por nome (vale o primeiro). Diferenças em relação à fase 1, todas de propósito e testadas:
+- zone e addrgrp não são mais cortados no primeiro "end" do texto. Antes, um addrgrp com membro `backend-srv` fazia a seção inteira sumir,
+  e uma zona `backend` sumia e os membros viravam interfaces;
+- `config firewall address6`/`addrgrp6` não se confundem com `address`/`addrgrp`;
+- `edit` dentro de sub-blocos de uma interface não vira interface, e só os `set` do próprio item contam;
+- seções repetidas (vários VDOMs) são todas lidas.
 
-Handler `sendFormData(req, res)` (l.13).
+O snapshot do config de exemplo da fase 1 não mudou.
 
-**Body** (de `Form`): `{ uuid, formType:"ip"|"fqdn"|"addressGroup", nomeObj, ip, masc:"/24", desc, obs, fqdn, membros:"a, b", localidade, empresa_destino_uuid (ignorado), status:"aberto" }`.
+## `POST /api/interfaces`
 
-Funções internas:
-- `cidrToMask(cidr)` (l.24): `"/24"` vira `"255.255.255.0"`. Retorna `null` fora de 0-32.
+| `type` | Papéis | Entrada | Saída |
+|---|---|---|---|
+| `list` | pai, filha | `{ localidade }` | `[{ nome, created_at }]` de `empresaDona` (sem `any`/`virtual-wan-link`; o front acrescenta) |
+| `create` | pai | `{ localidade, nome }` | `{ success, message }`; 409 se já existe na localidade |
+| `rename` | pai | `{ localidade, oldName, newName }` | `{ message }`; 409 duplicado, 404 se não existe |
+| `delete` | pai | `{ localidade, nome }` | `{ success, message }` |
 
-Passos:
-1. 400 se faltar `uuid`.
-2. Lê a filha (nome, empresaPai_uuid) e a pai (nome, email). Aqui o destino vem do banco, não do body (melhor que `sendFormFW`).
-3. **Checa duplicidade** em `objetos` (`localidade`, `empresa = empresaPai_uuid`, `nome`) com `maybeSingle()`. Se existe, 409 `Já existe um objeto com esse nome nesta localidade`. A mensagem do caminho de erro (l.80) está trocada: diz "já existe" quando é erro de consulta.
-4. Monta o `script` em HTML:
-   - `fqdn`: `config firewall address / edit "n" / set type fqdn / set fqdn "x" / [set comment] / next / end`
-   - `addressGroup`: `config firewall addrgrp / edit "n" / set member "a" "b" / [set comment] / next / end` (começa com `\n`)
-   - `ip`: `config firewall address / edit "n" / set subnet "ip/prefixo" / [set comment] / next / end`
-5. `masc.replace('/', '')` roda **para qualquer tipo** (quebra se `masc` vier vazio).
-6. `insert tasks` (`autor` fixo `'victor@teste.com'`, `mascara` sem `/`, `empresa_destino_uuid` vindo do banco).
-7. **Insere também em `objetos`** (empresa = pai), para o objeto aparecer no autocomplete **antes de ser aplicado**:
-   - ip: `info = "set subnet <ip> <mascaraDecimal>"`
-   - fqdn: `info = 'set fqdn "<fqdn>"'`
-   - addressGroup: `info = 'set member "<a, b>"'`, `tipo = 'origem/destino'`. **Formato diferente** do import, que grava `set member a, b`.
-   - Erros aqui são só logados.
-8. Envia o e-mail e responde 200 no callback.
+## `POST /api/objetos`
 
----
-
-## `api/getTasks.js` (58 linhas): tarefas ENVIADAS (filha)
-
-`getTasks(req, res)` (l.8). Body `{ uuid, taskId? }`.
-- Sem `taskId`: `select id, created_at, type, nome, localidade, status where empresa_origem_uuid = uuid order created_at desc limit 10`, respondendo `{ tasks }`.
-- Com `taskId`: `select * where id = taskId and empresa_origem_uuid = uuid single`, respondendo `{ task }`. Inclui `script` (o front apaga antes de exibir).
-- Lista vazia vira **404**, que o front trata como erro. Erro de banco vira 500 com `error.message`.
-
-## `api/getTasksDestinataria.js` (58 linhas): tarefas RECEBIDAS (pai)
-
-Igual a `getTasks`, mas filtrando por `empresa_destino_uuid`. A lista inclui `descricao, observacao, empresa_origem`. Os mesmos 404 e `limit 10`.
-
-## `api/updateOrDeleteTask.js` (52 linhas)
-
-`updateOrDeleteTask(req, res)` (l.7). Body `{ type:'update'|'delete', status?, taskId }`.
-- `update`: `update tasks set status where id = taskId`.
-- `delete`: `delete tasks where id = taskId` (o front não usa).
-- **Não recebe nem verifica a empresa.** Qualquer um muda ou apaga qualquer tarefa. O `status` não é validado contra a lista permitida.
-
-## `api/getEmpresaInfo.js` (96 linhas)
-
-`getEmpresaInfo(req, res)` (l.8). Body `{ uuid, destinataria }`. **O papel vem do cliente.**
-- `destinataria === true` (pai): filhas (`nome, email where empresaPai_uuid = uuid`) e a própria pai. Retorna `{ paiNome, paiEmail, empresasFilhas }`.
-- `destinataria === false` (filha): filha (`empresaPai_uuid, nome, email`) e, se houver, a pai. Retorna `{ nome, email, paiNome, paiEmail }`.
-- Outro valor: 400.
+| `type` | Papéis | Entrada | Saída |
+|---|---|---|---|
+| `list` | pai, filha | `{ localidade }` | `[{ nome, info }]` de `empresaDona` (autocomplete) |
 
 ---
 
-## `api/getInterfaceOuLocalidade.js` (489 linhas): listagem **e** importação
+## Validação de nomes
 
-`export const config = { api: { bodyParser: false } }` (necessário para o `formidable`, e afeta também o GET).
+- Nomes **novos** (`create`, `newName`, campos de tarefa) passam por `trim`.
+- Nomes usados para **achar** um registro (`localidade`, `oldName`, `nome` no delete) não passam por `trim` (`chave()` em `server/validar.js`): precisam bater com o banco mesmo com espaços legados.
+- Campos que vão para o script FortiOS: `texto(..., { linha: true })` recusa quebra de linha e caracteres de controle.
+- Tamanhos máximos: nome de policy 35, nome de objeto 79, outros nomes 200, listas 4000, descrição 1000 (regra) ou 255 (objeto), observação 4000, e-mail 254, senha 200, FQDN 255, busca 100.
 
-### GET (l.440): listagem
-Query `?type=localidades|interfaces&empresa=<uuid>[&localidade=<nome>]`.
-- `localidades`: `select nome from localidades where empresa`.
-- `interfaces`: `select nome, created_at from interfaces where localidade and empresa` (400 sem `localidade`).
-- Retorna o array cru.
+## Front
 
-### POST (l.17): importação de config FortiGate
-Multipart: `action=import`, `localidade`, `empresa`, `file` (.txt). Todo o processamento roda **dentro do callback** `form.parse(req, async (err, fields, files) => {...})`. A checagem de `action` vem **antes** de checar `err`.
+`src/lib/api.js`: `api(endpoint, type, payload, { fallback, auth = true, signal })`, o único `fetch` do front. Manda o `Bearer` do `localStorage.authToken`; em 401 de chamada autenticada dispara `auth:expired`, e o `AuthContext` faz logout e mostra "Sua sessão expirou. Entre novamente.". Chamada autenticada sem token no storage (sessão já encerrada) nem vai ao servidor: lança 401 `sem_token` local, sem disparar o evento de novo. Erros lançam `Error` com `message`, `status` e `code`.
 
-Pipeline (o texto é normalizado para `\n`):
-1. **Zonas** (l.52): regex `/config system zone([\s\S]*?)end/`. Cada `edit "X"` vira zona. As interfaces em `set interface "a" "b"` entram em `interfacesToExclude` (membros de zona não são importados).
-2. **Interfaces**: `extractInterfaceBlock(content)` (l.80) é uma máquina de estados que acha `config system interface` e conta a profundidade de `config`/`end` aninhados (sub-blocos `config ipv6`, etc.). Ela é chamada **duas vezes** (l.106 e l.111, com shadowing de `sectionContent`). Depois, um laço por linhas: `edit "nome"` … `next` → `processInterfaceBlock(name, block)` (l.122). Se houver `set alias "Y"`, o nome final é `"nome (alias: Y)"`. Os membros de zona são ignorados.
-3. **Objetos address** (l.168): regex `/config firewall address([\s\S]*?)\nend\s*(?:\n|$)/`, e em cada `edit "n" … next` lê todos os `set k v` num map. `info` recebe, por prioridade: `set subnet …`, `set start-ip … [set end-ip …]`, `set macaddr …`, `set fqdn …` (senão fica `null`). `tipo = 'origem/destino'`.
-4. **Objetos addrgrp** (l.223): regex `/config firewall addrgrp([\s\S]*?)end/`, mais um laço por linhas com `pushCurrentBlock()` (l.236), que junta os `set member` de várias linhas e extrai os nomes entre aspas, gerando `info = "set member a, b, c"`. Sem membros, o objeto é ignorado (`objetosInvalidos`).
-5. Se não achou nada: 400.
-6. **Apaga** `interfaces` e `objetos` de (`empresa`, `localidade`). Depois **insere** as interfaces (zonas + interfaces) em lotes de 50 com `setTimeout(150ms)` e os objetos num único insert. **Sem transação**: uma falha no meio deixa a localidade vazia.
-7. Retorna 200 `{ success, message, interfaces:[nomes], objetos:[nomes] }`.
+As telas não chamam `api()` direto: tudo passa pelo TanStack Query (`queries.js`/`mutations.js` de cada feature; ver `docs/frontend.md`, "Camada de dados").
+A backend fase 3 não mudou nenhum contrato da API.
 
-Fragilidades do parser:
-- As regex lazy `...([\s\S]*?)end` de zona e addrgrp **param no primeiro "end" do texto**, inclusive dentro de nomes (`"backend"`, `"frontend-srv"`) e comentários, truncando a seção. O regex de address (`\nend`) é mais seguro, e o de `edit…next` dele também pode casar `next` dentro de nomes.
-- Ignora VDOMs, `config firewall service custom/group` (o script de ajuda manda exportar, mas nada é importado), `addrgrp6`/`address6`, `iprange` sem `start-ip`, `wildcard-fqdn`, `geography`.
-- Dezenas de `console.log` (incluindo o conteúdo do arquivo e cada objeto).
+`ScriptBlock` recebe `formato` (`tasks.script_formato`): `'html'` passa por `scriptToText` (tarefas antigas), `'texto'` é exibido e copiado como está.
+A lista de tarefas usa `tasks.list` paginada (`useInfiniteQuery` sobre `nextCursor`), com filtro de status e busca no servidor e os chips pelas `counts`.
 
-**Candidato número 1 a virar módulo puro testável** (`parseFortigateConfig(text) → { zones, interfaces, objetos }`).
+## Testes (`npm test`)
 
----
+Vitest, ambiente `node`, só `server/**/*.test.js`, variáveis falsas em `vitest.config.mjs`:
+- `fortios/script.test.js`: snapshots do gerador HTML legado (congelado), **equivalência** `buildPolicyScript(dto) === scriptToText(HTML legado)` em todos os casos, escape (S8).
+- `fortios/parser.test.js`: snapshot do config de exemplo (inalterado desde a fase 1) e os casos do B13 (`backend-srv`, "end"/"next" em nomes e comentários de várias linhas, aspas escapadas, `set member` em várias linhas, iprange, seções ausentes, address6, sub-blocos, VDOMs, CRLF).
+- `auth.test.js`: sessão x reset, expiração, reset morre após troca de senha.
+- `http.test.js`: 405, 415, 400, 401, 403, 409, 500 sem vazar detalhe, `no-store`.
+- `segundo-plano.test.js`: com `waitUntil` a resposta não espera o e-mail; sem ele, espera.
+- `actions/endpoints.test.js`: os 5 endpoints com Supabase falso: isolamento entre duas Pais, papéis, S2-S8, B3, B7-B9, B12, B14, B19 (paginação sem pular nem repetir, busca literal, contagens), uma consulta de empresas, e-mail escapado.
 
-## `api/sendNewInterfaceOuLocalidade.js` (45 linhas)
-Body `{ type:'localidades'|'interfaces', nome, localidade?, empresa }`.
-- `localidades`: `insert localidades {nome, empresa}`.
-- `interfaces`: `insert interfaces {nome, localidade, empresa}`.
-- Sem checagem de duplicidade (o update tem). A mensagem sai como "Interfaces criada com sucesso".
-
-## `api/updateInterfaceOuLocalidade.js` (85 linhas)
-Handler exportado como `updateItem`. Body `{ type, oldName, newName, localidade?, empresa }`.
-- `interfaces`: 409 se `newName` já existe na localidade, senão `update interfaces set nome=newName where nome=oldName and localidade and empresa`.
-- `localidades`: 409 se já existe, senão `update localidades set nome` **apenas**. As linhas de `interfaces.localidade`, `objetos.localidade` e `tasks.localidade` ficam com o nome antigo (**órfãs**).
-- Sem `try/catch` geral.
-
-## `api/deleteInterfaceOuLocalidade.js` (67 linhas)
-Body `{ type, nome, localidade?, empresa }`.
-- `interfaces`: `delete interfaces match {nome, localidade, empresa}`.
-- `localidades`: `delete interfaces match {localidade:nome, empresa}`, depois `delete localidades match {nome, empresa}`. **Não apaga os `objetos`** da localidade.
-
-## `api/handleObjects.js` (44 linhas)
-GET `?empresa=<uuid>&localidade=<nome>`, que faz `select nome, info from objetos where empresa and localidade`. Usado pelos autocompletes.
+As funções SQL são reimplementadas em JS no Supabase falso. As de verdade foram testadas ao vivo (conta Pai, localidade de teste
+apagada no fim): paginação com timestamps reais, busca com aspas e vírgulas, UNIQUE, `renomear_localidade`, `excluir_localidade`,
+`importar_config` (inclusive a falha no meio sem perder dados). Roteiro manual no fim da fase 2 (`docs/problemas-e-plano.md`).

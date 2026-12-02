@@ -1,4 +1,80 @@
-# Frontend (`src/`): mapa arquivo por arquivo
+# Frontend (`src/`)
+
+> **Estado atual (backend fase 3).** A primeira seção abaixo, "Camada de dados", descreve o front de hoje (Vite, shadcn/ui,
+> `src/features`, TanStack Query). O resto do arquivo, a partir de "Mapa antigo", é o mapa do front **antes** da
+> refatoração (CRA, `src/components/*.jsx`), mantido como referência histórica.
+
+## Camada de dados (TanStack Query)
+
+Regra: **dados do servidor só via TanStack Query.** Nenhum componente chama `fetch` nem `api()` direto; o `AuthContext`
+guarda só a sessão. O único `fetch` é o de `src/lib/api.js`.
+
+| Arquivo | O que tem |
+|---|---|
+| `src/lib/api.js` | `api(endpoint, type, payload, { fallback, auth, signal })`: POST com `Bearer`, erros com `status`/`code`, 401 dispara `auth:expired` |
+| `src/lib/query-client.js` | `queryClient` único: `staleTime` 30 s, `refetchOnWindowFocus`, `retry` só para rede (status 0) e 5xx, até 2 vezes (4xx nunca repete), mutations sem retry |
+| `src/lib/query-keys.js` | `chaves`: a fábrica de chaves (abaixo) |
+| `src/App.jsx` | `QueryClientProvider`; devtools só em dev (`import.meta.env.DEV` + `lazy`, fora do bundle de produção) |
+| `src/contexts/AuthContext.jsx` | sessão (`isAuthenticated`, `role`, `uuid`), `login`, `logout`. Login e logout fazem `queryClient.clear()` antes de mudar a sessão e navegar |
+| `src/features/conta/queries.js` | `useMe()` (`account/me`, 5 min) |
+| `src/features/rede/hooks.js` | `useLocalidades`, `useInterfacesCadastradas`, `useInterfaces` (+ `any`, `virtual-wan-link`), `useObjetos` (5 min), `usePrefetchLocalidade` |
+| `src/features/rede/mutations.js` | `useCriarItem(type)`, `useRenomearItem(type)`, `useExcluirItem(type)` (`type` = `localidades` ou `interfaces`), `useImportarConfig`, `IMPORT_MAX_BYTES` |
+| `src/features/tarefas/queries.js` | `useTarefas({ status, busca })` (`useInfiniteQuery`), `useTarefa(id, resumo)`, `usePrefetchTarefa` |
+| `src/features/tarefas/mutations.js` | `useAtualizarStatus` (otimista), `useCriarRegra`, `useCriarObjeto` |
+
+### Chaves
+
+Toda chave começa com `['empresa', uuid da empresa logada]`. Outra conta = outras chaves, e o logout ainda limpa o cache inteiro:
+nenhum dado da conta anterior aparece, nem por um instante.
+
+| Chave | Dados | staleTime |
+|---|---|---|
+| `['empresa', uuid, 'me']` | `account/me` normalizado (`{ propria, filhas, pai }`) | 5 min |
+| `['empresa', uuid, 'tarefas', { status, busca }]` | páginas de `tasks.list` (`{ tasks, nextCursor, counts? }`) | 30 s |
+| `['empresa', uuid, 'tarefa', id]` | `tasks.get` | 30 s |
+| `['empresa', uuid, 'localidades']` | `[{ nome }]` | 5 min |
+| `['empresa', uuid, 'interfaces', localidade]` | `[{ nome, created_at }]` (sem as extras) | 5 min |
+| `['empresa', uuid, 'objetos', localidade]` | `[{ nome, info }]` | 5 min |
+
+Prefixos para invalidar em grupo: `chaves.tarefas(uuid)` (todas as listas, filtros e páginas), `chaves.tarefa(uuid)`
+(todos os detalhes), `chaves.interfaces(uuid)`, `chaves.objetos(uuid)`. Para a Filha, `uuid` é o dela, mesmo que os dados
+de rede sejam da Pai (o servidor decide pelo token).
+
+### Invalidação
+
+| Escrita | Atualiza na hora (`setQueryData`) | Invalida |
+|---|---|---|
+| criar localidade | entra na lista | localidades |
+| renomear localidade | nome trocado na lista | localidades; interfaces e objetos do nome antigo e do novo; todas as listas e detalhes de tarefa (`tasks.localidade` muda) |
+| excluir localidade | sai da lista | localidades; interfaces e objetos dela; tarefas |
+| criar / renomear / excluir interface | na lista da localidade | interfaces da localidade |
+| importar config | | interfaces e objetos da localidade |
+| mudar status (Pai) | **otimista**: a linha em todas as listas em cache, as contagens dos chips e o detalhe; rollback + toast se falhar | todas as listas (contagens refeitas no servidor) e o detalhe; `cancelado` também invalida os objetos (o objeto da tarefa sai do inventário) |
+| criar regra (Filha) | | listas de tarefas |
+| criar objeto (Filha) | | listas de tarefas; objetos da localidade |
+
+### Comportamentos
+
+- **Sessão:** o app abre na hora com a sessão do `localStorage`. O `AppShell` chama `useMe()`, que valida o token em
+  segundo plano; um 401 dispara `auth:expired` → `logout()` (cancela e limpa o cache, apaga o storage, vai para /login com o aviso).
+  A aba Informações usa o mesmo `useMe()` (sem nova requisição).
+- **Tarefas:** filtro de status e busca são do servidor. A busca tem debounce de 300 ms; `placeholderData: keepPreviousData`
+  mantém a lista anterior (esmaecida, `aria-busy`) até a nova chegar. Os chips usam `counts` da primeira página.
+  "Carregar mais" (tabela e cards) busca a próxima página pelo `nextCursor`. Abaixo da lista, "Mostrando 20 de 57 tarefas."
+  (com busca, "N tarefas encontradas", porque as contagens não consideram a busca).
+- **Pai:** a lista volta sozinha a cada 60 s, só com a aba visível e só enquanto há uma página carregada (depois de
+  "Carregar mais", refazer todas as páginas a cada minuto não vale a pena; o foco na janela e "Atualizar" continuam).
+- **Detalhe:** passar o mouse ou focar uma linha faz `prefetch` do detalhe. O painel abre com a linha da lista como
+  `placeholderData` (cabeçalho na hora, campos em skeleton) e completa quando o detalhe chega; com o prefetch, abre completo.
+- **Formulários de regra e objeto:** trocar de localidade e voltar não refaz a requisição enquanto o cache estiver fresco.
+  Destacar uma localidade no seletor (mouse ou setas) faz `prefetch` das interfaces e objetos dela (no formulário de objeto,
+  só dos objetos e só na aba Grupo). `Combobox` aceita `onHighlight(value)` para isso.
+- **Telas de rede:** os hooks mantêm a interface antiga (`data`, `loading`, `error` em texto, `reload`). Uma falha numa
+  atualização em segundo plano mantém os dados na tela; o erro só aparece sem dados.
+
+---
+
+# Mapa antigo (antes da refatoração do front)
 
 React 18 + CRA, JavaScript, React Router v6, um `AuthContext`. Não há camada de serviços: cada componente faz o próprio `fetch('/api/...')`.
 

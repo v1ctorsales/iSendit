@@ -1,0 +1,30 @@
+/**
+ * Fábrica única das chaves do TanStack Query. Toda chave começa com ['empresa', uuid da empresa logada]:
+ * trocar de conta muda todas as chaves, então nenhum dado da conta anterior aparece (e o logout ainda
+ * limpa o cache inteiro).
+ *
+ * Prefixos (para invalidar em grupo):
+ *   tarefas(uuid)            todas as listas de tarefas (todos os filtros, todas as páginas, com as contagens)
+ *   tarefa(uuid)             todos os detalhes de tarefa
+ *   interfaces(uuid)         interfaces de todas as localidades
+ *   objetos(uuid)            objetos de todas as localidades
+ */
+const raiz = (uuid) => ['empresa', uuid ?? null];
+
+// Exceção: o reset de senha é público (sem empresa logada); a chave é o próprio token do link.
+
+export const chaves = {
+  empresa: raiz,
+  reset: (token) => ['publico', 'reset', token],
+  me: (uuid) => [...raiz(uuid), 'me'],
+
+  tarefas: (uuid) => [...raiz(uuid), 'tarefas'],
+  listaTarefas: (uuid, { status = null, busca = '' } = {}) => [...raiz(uuid), 'tarefas', { status, busca }],
+  tarefa: (uuid, id) => (id === undefined ? [...raiz(uuid), 'tarefa'] : [...raiz(uuid), 'tarefa', Number(id)]),
+
+  localidades: (uuid) => [...raiz(uuid), 'localidades'],
+  interfaces: (uuid, localidade) =>
+    localidade === undefined ? [...raiz(uuid), 'interfaces'] : [...raiz(uuid), 'interfaces', localidade],
+  objetos: (uuid, localidade) =>
+    localidade === undefined ? [...raiz(uuid), 'objetos'] : [...raiz(uuid), 'objetos', localidade],
+};

@@ -69,6 +69,3 @@ export const TIPOS = {
 export function getTipo(value) {
   return TIPOS[value] ?? { value, label: value || 'Desconhecido', icon: Box, cor: 'text-muted-foreground' };
 }
-
-/** Quantas tarefas a API devolve (limit 10 em getTasks/getTasksDestinataria). */
-export const LIMITE_TAREFAS = 10;

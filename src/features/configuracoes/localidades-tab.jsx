@@ -3,41 +3,35 @@ import { MapPin } from 'lucide-react';
 import { toast } from 'sonner';
 import { EditableList } from '@/components/editable-list';
 import { FormSection } from '@/components/forms/form-layout';
-import { useEmpresaDona, useLocalidades } from '@/features/rede/hooks';
-import { criarItem, excluirItem, renomearItem } from '@/features/rede/api';
+import { useLocalidades } from '@/features/rede/hooks';
+import { useCriarItem, useExcluirItem, useRenomearItem } from '@/features/rede/mutations';
 
 const TYPE = 'localidades';
 
 export function LocalidadesTab() {
-  const empresa = useEmpresaDona();
-  const { data, loading, error, reload, mutate } = useLocalidades();
+  const { data, loading, error, reload } = useLocalidades();
   const nomes = useMemo(() => data.map((l) => l.nome), [data]);
+  const { mutateAsync: criar } = useCriarItem(TYPE);
+  const { mutateAsync: renomear } = useRenomearItem(TYPE);
+  const { mutateAsync: excluir } = useExcluirItem(TYPE);
 
   const onAdd = useCallback(
     async (nome) => {
-      await criarItem({ type: TYPE, nome, empresa });
-      mutate((list) => [...list, { nome }]);
+      await criar({ nome });
       toast.success(`Localidade "${nome}" adicionada.`);
     },
-    [empresa, mutate]
+    [criar]
   );
 
   const onRename = useCallback(
     async (oldName, newName) => {
-      await renomearItem({ type: TYPE, oldName, newName, empresa });
-      mutate((list) => list.map((l) => (l.nome === oldName ? { ...l, nome: newName } : l)));
+      await renomear({ oldName, newName });
       toast.success(`Localidade renomeada para "${newName}".`);
     },
-    [empresa, mutate]
+    [renomear]
   );
 
-  const onDelete = useCallback(
-    async (nome) => {
-      await excluirItem({ type: TYPE, nome, empresa });
-      mutate((list) => list.filter((l) => l.nome !== nome));
-    },
-    [empresa, mutate]
-  );
+  const onDelete = useCallback((nome) => excluir({ nome }), [excluir]);
 
   return (
     <FormSection
@@ -58,7 +52,7 @@ export function LocalidadesTab() {
         itemNoun="localidade"
         emptyText="Nenhuma localidade cadastrada. Adicione a primeira acima."
         deleteDescription={(nome) =>
-          `A localidade "${nome}" será apagada e as interfaces desta localidade também serão apagadas. Esta ação não pode ser desfeita.`
+          `A localidade "${nome}" será apagada junto com as interfaces e os objetos desta localidade (as tarefas continuam no histórico). Esta ação não pode ser desfeita.`
         }
       />
     </FormSection>

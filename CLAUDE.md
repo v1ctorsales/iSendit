@@ -32,22 +32,23 @@ Login = empresa: não existem usuários individuais. Não há cadastro self-serv
 Pai importa o config → Filha escolhe localidade, interfaces e objetos (autocomplete) → API gera o script, grava em `tasks` (`aberto`) e manda e-mail para a pai → Pai copia, aplica e muda o status (`em_andamento`, `concluido`, `cancelado`). Os detalhes de cada passo estão em `docs/fluxos.md`.
 
 ## 2. Stack em uma linha
-React 18 (CRA, JS) + React Router 6 + MUI 7 (só Autocomplete, TextField, Chip, Tooltip) + CSS global + SweetAlert2 + react-toastify no front; **Vercel Serverless Functions** em `/api` com `@supabase/supabase-js` (anon key), `bcryptjs`, `jsonwebtoken`, `nodemailer` (Gmail) e `formidable` no back; **Supabase Postgres**. Sem testes, sem TypeScript, sem CI. Detalhes em `docs/estilos-assets-deps.md`.
+React 18 (Vite, JS) + React Router 6 + Tailwind 4 + shadcn/ui (Radix) + sonner + **TanStack Query 5** (dados do servidor, cache e mutations) no front; **Vercel Serverless Functions** em `/api` com `@supabase/supabase-js` (service role, só no servidor), `bcryptjs`, `jsonwebtoken`, `nodemailer` (Gmail, enviado depois da resposta com `waitUntil` de `@vercel/functions`) e `zod` no back (código compartilhado em `/server`, testes com Vitest); **Supabase Postgres** (migrations em `supabase/migrations/`, funções SQL para as operações transacionais). Sem TypeScript, sem CI. Detalhes em `docs/estilos-assets-deps.md`.
 
 ## 3. Mapa de arquivos (resumo; o detalhe função a função está em `docs/api.md` e `docs/frontend.md`)
 
 ```
-api/
-  handleAccount.js              login | forgetPassword | validateToken | setNewPassword
-  sendFormFW.js                 cria tarefa de REGRA, gera script "config firewall policy", e-mail
-  sendFormData.js               cria tarefa de OBJETO (ip|fqdn|addressGroup), insere em objetos, e-mail
-  getTasks.js                   tarefas enviadas (filha): lista 10 / detalhe
-  getTasksDestinataria.js       tarefas recebidas (pai): lista 10 / detalhe
-  updateOrDeleteTask.js         muda status / apaga (sem checar dono)
-  getEmpresaInfo.js             dados da empresa + pai/filhas
-  getInterfaceOuLocalidade.js   GET lista localidades/interfaces; POST = IMPORTA config FortiGate (parser)
-  sendNewInterfaceOuLocalidade.js / updateInterfaceOuLocalidade.js / deleteInterfaceOuLocalidade.js   CRUD
-  handleObjects.js              GET objetos da localidade (autocomplete)
+api/                            5 funções (backend fase 1), uma por recurso, POST { type, ... }
+  account.js                    login | forgotPassword | validateResetToken | setNewPassword | me
+  tasks.js                      list | get | createRegra | createObjeto | updateStatus | delete
+  localidades.js                list | create | rename | delete | import (config FortiGate em JSON)
+  interfaces.js                 list | create | rename | delete
+  objetos.js                    list
+server/                         código compartilhado (fora de /api: não vira função)
+  http.js (defineEndpoint), auth.js (sessão 8h / reset), env.js, supabase.js (service role),
+  mailer.js, segundo-plano.js (waitUntil), empresa.js, validar.js (zod), net.js,
+  fortios/{script,parser}.js (script em texto puro e escapado), actions/*.js
+supabase/migrations/            001 índices, 002 integridade, 003 colunas, 004 funções (aplicadas em 02/12/2026)
+supabase/sql/pos-deploy-rls.sql liga o RLS: só depois do deploy
 src/
   index.js, App.js (rotas + guarda), router.jsx (wrappers; /tarefas escolhe a página pelo papel)
   contexts/AuthContext.js       sessão (localStorage), login(), logout() (nunca chamado)
@@ -63,29 +64,38 @@ src/
   App.css (1083 l., global), ShootingStars.css, index.css, img/ (GIFs pesados)
 ```
 
+> O mapa de `src/` acima é de antes da refatoração do front; o atual está no próprio código (`src/features`, `src/components`).
+> Camada de dados do front (TanStack Query: `src/lib/query-client.js`, `src/lib/query-keys.js`, `queries.js`/`mutations.js` em `src/features/{conta,rede,tarefas}`): `docs/frontend.md`, "Camada de dados". Deploy: `docs/deploy-backend.md`.
+
 ## 4. Contratos que a refatoração NÃO pode quebrar sem migração
-- **Formato dos scripts FortiOS** (exemplos completos em `docs/api.md` → `sendFormFW` / `sendFormData`). Ao mudar o gerador, compare com um snapshot.
+- **Formato dos scripts FortiOS**: texto puro gerado por `server/fortios/script.js`, igual linha a linha ao que o admin copiava antes (teste de equivalência contra o gerador HTML legado congelado em `server/fortios/__fixtures__/`), com os valores escapados. Ao mudar o gerador, rode os testes e explique cada snapshot que mudar.
 - **Parser de import** (zonas, interfaces com alias, `firewall address`, `firewall addrgrp`) e a regra "membros de zona não viram interface".
 - Interfaces extras sempre oferecidas: `any`, `virtual-wan-link`. Objetos com `set macaddr` não aparecem como destino.
 - Portas e serviços em MAIÚSCULAS. `set nat` só quando a ação é `accept`. `edit 0` na policy.
-- Valores gravados: status `aberto | em_andamento | concluido | cancelado`; tipos `regrafw | ip | fqdn | addressGroup`. As tarefas antigas têm `script` em HTML.
+- Valores gravados: status `aberto | em_andamento | concluido | cancelado`; tipos `regrafw | ip | fqdn | addressGroup`. `tasks.script_formato`: `'html'` nas tarefas antigas (e nas que o código antigo ainda grava), `'texto'` nas novas; o front só passa por `scriptToText` as `'html'`.
 - UI e mensagens em **pt-BR**.
 
 ## 5. Top 10 do que está errado (lista completa com arquivo:linha em `docs/problemas-e-plano.md`)
-1. **APIs sem autenticação**: o JWT nunca é verificado e o tenant vem do cliente (IDOR total).
-2. `updateOrDeleteTask` altera ou apaga qualquer tarefa só pelo id; o import sobrescreve o inventário de qualquer empresa.
-3. Token de login aceito como token de reset; logs de hash de senha e JWT.
-4. **XSS e injeção de comandos FortiOS** (nada é escapado).
+1. ~~**APIs sem autenticação**~~ (resolvido no backend fase 1: token verificado, tenant do token).
+2. ~~`updateOrDeleteTask` altera ou apaga qualquer tarefa; o import sobrescreve qualquer empresa~~ (resolvido no backend fase 1).
+3. ~~Token de login aceito como token de reset; logs de hash de senha e JWT~~ (resolvido no backend fase 1).
+4. ~~**XSS e injeção de comandos FortiOS**~~ (resolvido no backend fase 2: script em texto, `escapeFortiValue`, quebra de linha recusada).
 5. **Logout não existe**; refresh numa rota protegida manda para /login.
 6. **Zero responsividade** (media query vazia, larguras fixas de 490-600px, sidebar fixa de 20%).
-7. Relações por nome em texto: renomear ou apagar uma localidade deixa órfãos.
+7. Relações por nome em texto (ainda sem FK). ~~Renomear ou apagar uma localidade deixa órfãos~~ (resolvido no backend fase 2: `renomear_localidade`/`excluir_localidade` numa transação).
 8. Componentes gigantes e copiados (Form com 3 forms iguais, duas páginas de tarefas duplicadas, 5 cópias de "buscar localidades").
 9. `ImportarDados` chama uma rota inexistente; NAT sempre exibido como "Desabilitar"; o copiar script perde a indentação; o modal de status perde os listeners.
 10. Código, assets e deps mortos; dados fixos no código (`autor: 'victor@teste.com'`, preços, contatos, lorem ipsum).
 
 ## 6. Como trabalhar neste repo
-- Rodar: `npm install`, depois `vercel dev` (o `npm start` sozinho não serve `/api`). Env vars: `NEXT_PUBLIC_SUPABASE_URL`, `NEXT_PUBLIC_SUPABASE_ANON_KEY`, `JWT_SECRET`, `EMAIL`, `EMAIL_PW`, `NEXT_PUBLIC_BASE_URL`.
-- Não há schema no repo: confirme as tabelas no Supabase antes de migrar (`docs/dados.md` tem o schema inferido e uma proposta).
+- Rodar: `npm install`, depois `vercel dev` (o `npm run dev` sozinho não serve `/api`). Env vars em `.env.example`: `NEXT_PUBLIC_SUPABASE_URL` (ou `SUPABASE_URL`), `SUPABASE_SERVICE_ROLE_KEY`, `JWT_SECRET`, `EMAIL`, `EMAIL_PW`, `NEXT_PUBLIC_BASE_URL`. O `vercel dev` lê as variáveis do ambiente Development do projeto na Vercel, não do `.env.local`.
+- Testes: `npm test` (Vitest, `server/**/*.test.js`). Os snapshots de `server/fortios` são o contrato do formato dos scripts e do parser.
+- Schema real do banco: `docs/schema-atual.md` (use-o, não o inferido de `docs/dados.md`).
+- **Banco = produção.** Migrations novas em `supabase/migrations/NNN_nome.sql`, compatíveis com o código no ar (só índices, colunas nullable ou com default, funções novas, constraints `NOT VALID`), com a consulta que confere os dados antes de cada constraint/índice único. Quem aplica é o Victor, no SQL Editor; não dependa de uma migration antes da confirmação. Funções SQL: `security invoker`, `set search_path = public`, `execute` só para `service_role`; erros de negócio com SQLSTATE próprio (`IS404`, `IS409`) traduzidos no servidor.
+- **API:** no máximo 12 arquivos em `/api` (Vercel Hobby). Um endpoint por recurso com `type` no body, sempre via `defineEndpoint` (`server/http.js`); código compartilhado em `/server`. Toda ação declara `papeis` e um schema zod. Detalhes em `docs/api.md`.
+- O tenant **sempre** vem do token (`sessao.sub`, `empresaDona(sessao)`), nunca do body. O servidor usa a service role (ignora RLS): o isolamento é responsabilidade do código.
+- Nunca devolver `error.message` do Supabase ao cliente (use `falhaNoBanco`); logs só com `console.error` resumido.
 - Siga a ordem de `docs/problemas-e-plano.md`: **Fase 0** (extrair gerador e parser e testar) → **Fase 1** (auth e RLS) → Fase 2 (backend e dados) → Fase 3 (frontend responsivo) → Fase 4 (limpeza).
-- Nunca confiar em `uuid`/`empresa`/`empresaPai`/`destinataria` vindos do cliente. Nunca logar token, senha ou hash. Sempre escapar os valores no script e no HTML.
+- Nunca confiar em `uuid`/`empresa`/`empresaPai`/`destinataria` vindos do cliente. Nunca logar token, senha, hash ou conteúdo de arquivo importado. Sempre escapar os valores no HTML (`escapeHtml` nos e-mails) e no script FortiOS (`escapeFortiValue`; campos de script validados com `texto(..., { linha: true })`).
+- **Front: dados do servidor só via TanStack Query.** Nada de `fetch`/`api()` em componente nem dado de servidor em contexto (o `AuthContext` é só sessão). Leituras em `queries.js` e escritas em `mutations.js` da feature, chaves sempre de `chaves` (`src/lib/query-keys.js`, começando por `['empresa', uuid]`), e toda mutation invalida exatamente o que mudou no servidor (tabela em `docs/frontend.md`). O único `fetch` é o de `src/lib/api.js`.
 - Commits em pt-BR no estilo existente (`feat: …`, `fix: …`).

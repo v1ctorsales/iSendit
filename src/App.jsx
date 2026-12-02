@@ -1,5 +1,7 @@
 import { Suspense, lazy } from 'react';
 import { Routes, Route, Navigate, useLocation } from 'react-router-dom';
+import { QueryClientProvider } from '@tanstack/react-query';
+import { queryClient } from './lib/query-client';
 import {
   AjudaPage,
   AppShell,
@@ -23,6 +25,11 @@ import { FullPageSpinner } from './components/layout/full-page-spinner';
 // Toasts só existem no app (login, reset e telas logadas). Fora das páginas públicas,
 // para a landing não baixar nem avaliar o sonner.
 const Toaster = lazy(() => import('./components/ui/sonner').then((m) => ({ default: m.Toaster })));
+// Devtools do TanStack Query só no `npm run dev`: no build de produção `import.meta.env.DEV` é false,
+// o import some e o pacote não entra no bundle.
+const QueryDevtools = import.meta.env.DEV
+  ? lazy(() => import('@tanstack/react-query-devtools').then((m) => ({ default: m.ReactQueryDevtools })))
+  : null;
 const ROTAS_PUBLICAS = new Set(['/', '/como-funciona', '/precos', '/contato']);
 
 /** Suspense por página: dentro do AppShell, só o conteúdo mostra o carregando (o menu fica). */
@@ -44,7 +51,7 @@ function App() {
   const { pathname } = useLocation();
   const comToasts = !ROTAS_PUBLICAS.has(pathname);
   return (
-    <>
+    <QueryClientProvider client={queryClient}>
       <Suspense fallback={<FullPageSpinner />}>
         <Routes>
           {/* Site público */}
@@ -90,7 +97,12 @@ function App() {
           <Toaster position="bottom-right" richColors closeButton />
         </Suspense>
       )}
-    </>
+      {QueryDevtools && (
+        <Suspense fallback={null}>
+          <QueryDevtools buttonPosition="bottom-left" />
+        </Suspense>
+      )}
+    </QueryClientProvider>
   );
 }
 

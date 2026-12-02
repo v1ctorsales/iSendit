@@ -1,0 +1,105 @@
+FGT-MATRIZ # config system console
+FGT-MATRIZ (console) # set output standard
+FGT-MATRIZ (console) # end
+FGT-MATRIZ # show system zone
+config system zone
+    edit "ZONA_LAN"
+        set interface "port3" "port4"
+    next
+    edit "ZONA_DMZ"
+        set intrazone allow
+        set interface "port5"
+    next
+end
+FGT-MATRIZ # show system interface
+config system interface
+    edit "port1"
+        set vdom "root"
+        set ip 200.200.200.2 255.255.255.248
+        set allowaccess ping https ssh
+        set type physical
+        set alias "WAN1"
+        set role wan
+        config ipv6
+            set ip6-mode static
+        end
+    next
+    edit "port2"
+        set vdom "root"
+        set type physical
+        set alias "WAN2"
+    next
+    edit "port3"
+        set vdom "root"
+        set type physical
+    next
+    edit "port4"
+        set vdom "root"
+        set type physical
+    next
+    edit "port5"
+        set vdom "root"
+        set type physical
+    next
+    edit "LAN"
+        set vdom "root"
+        set ip 10.20.0.1 255.255.255.0
+        set type hard-switch
+    next
+    edit "ssl.root"
+        set vdom "root"
+        set type tunnel
+        set alias "SSL VPN interface"
+    next
+end
+FGT-MATRIZ # show firewall address
+config firewall address
+    edit "SRV_ERP"
+        set uuid 1b2c3d4e-0000-0000-0000-000000000001
+        set subnet 10.20.0.15 255.255.255.255
+    next
+    edit "REDE_FILIAL_RJ"
+        set subnet 10.30.0.0 255.255.255.0
+        set comment "Rede da filial"
+    next
+    edit "SITE_PORTAL"
+        set type fqdn
+        set fqdn "portal.exemplo.com.br"
+    next
+    edit "FAIXA_DHCP"
+        set type iprange
+        set start-ip 10.20.0.100
+        set end-ip 10.20.0.200
+    next
+    edit "NOTEBOOK_TI"
+        set type mac
+        set macaddr "aa:bb:cc:dd:ee:ff"
+    next
+    edit "SEM_INFO"
+        set type geography
+        set country "BR"
+    next
+end
+FGT-MATRIZ # show firewall addrgrp
+config firewall addrgrp
+    edit "GRP_SERVIDORES"
+        set member "SRV_ERP" "SITE_PORTAL"
+    next
+    edit "GRP_GRANDE"
+        set member "REDE_FILIAL_RJ" "FAIXA_DHCP" "SRV_ERP"
+            "NOTEBOOK_TI"
+        set comment "grupo em varias linhas"
+    next
+    edit "GRP_VAZIO"
+        set comment "sem membros"
+    next
+    edit "GRP_DEPOIS_DO_VAZIO"
+        set member "SRV_ERP"
+    next
+end
+FGT-MATRIZ # show firewall service custom
+config firewall service custom
+    edit "HTTPS"
+        set tcp-portrange 443
+    next
+end

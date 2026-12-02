@@ -1,54 +1,10 @@
-import { useCallback, useEffect, useState } from 'react';
 import { Building2, Handshake, Mail, Users } from 'lucide-react';
 import { useAuth } from '@/contexts/AuthContext';
 import { InlineError } from '@/components/forms/form-layout';
 import { Badge } from '@/components/ui/badge';
 import { Card, CardContent, CardDescription, CardHeader, CardTitle } from '@/components/ui/card';
 import { Skeleton } from '@/components/ui/skeleton';
-import { postJson } from '@/lib/api';
-
-/** POST getEmpresaInfo (mesmo body de antes: { uuid, destinataria }) normalizado para a tela. */
-function useEmpresaInfo() {
-  const { uuid, destinataria } = useAuth();
-  const [attempt, setAttempt] = useState(0);
-  // Chave da busca: enquanto o resultado guardado não é desta chave, está carregando.
-  const key = uuid ? `${uuid}|${destinataria}|${attempt}` : null;
-  const [result, setResult] = useState({ key: null, error: null, data: null });
-
-  useEffect(() => {
-    if (!key) return undefined;
-    let cancelled = false;
-    postJson('/api/getEmpresaInfo', { uuid, destinataria }, 'Erro ao buscar as informações da empresa.')
-      .then((data) => {
-        if (cancelled) return;
-        const info = destinataria
-          ? {
-              propria: { nome: data.paiNome, email: data.paiEmail },
-              filhas: Array.isArray(data.empresasFilhas) ? data.empresasFilhas : [],
-            }
-          : {
-              propria: { nome: data.nome, email: data.email },
-              pai: data.paiNome || data.paiEmail ? { nome: data.paiNome, email: data.paiEmail } : null,
-            };
-        setResult({ key, error: null, data: info });
-      })
-      .catch((err) => {
-        if (!cancelled) setResult({ key, error: err.message, data: null });
-      });
-    return () => {
-      cancelled = true;
-    };
-  }, [key, uuid, destinataria]);
-
-  const reload = useCallback(() => setAttempt((n) => n + 1), []);
-  const current = key !== null && result.key === key;
-  return {
-    loading: !current,
-    error: current ? result.error : null,
-    data: current ? result.data : null,
-    reload,
-  };
-}
+import { useMe } from '@/features/conta/queries';
 
 function Campo({ icon: Icon, label, value }) {
   return (
@@ -105,10 +61,14 @@ function CardsSkeleton() {
 
 export function InformacoesTab() {
   const { role } = useAuth();
-  const { loading, error, data, reload } = useEmpresaInfo();
+  const { data, error, refetch } = useMe();
 
-  if (loading) return <CardsSkeleton />;
-  if (error) return <InlineError message={error} onRetry={reload} />;
+  // Sem dados ainda: erro (com "Tentar de novo") ou carregando. Com dados, uma falha numa
+  // atualização em segundo plano mantém o que já estava na tela.
+  if (!data) {
+    if (error) return <InlineError message={error.message} onRetry={() => refetch()} />;
+    return <CardsSkeleton />;
+  }
 
   return (
     <div className="grid gap-4">

@@ -3,11 +3,10 @@ import { FileUp, MapPin, Upload } from 'lucide-react';
 import { FormSection, InlineError } from '@/components/forms/form-layout';
 import { Button } from '@/components/ui/button';
 import { Skeleton } from '@/components/ui/skeleton';
-import { useEmpresaDona, useLocalidades } from '@/features/rede/hooks';
+import { useLocalidades } from '@/features/rede/hooks';
 import { ComoExportar, ImportarDialog } from './importar-dialog';
 
 export function ImportarTab() {
-  const empresa = useEmpresaDona();
   const { data, loading, error, reload } = useLocalidades();
   // A localidade fica guardada ao fechar, para o título não sumir durante a animação.
   const [alvo, setAlvo] = useState('');
@@ -64,7 +63,7 @@ export function ImportarTab() {
         </ul>
       )}
 
-      <ImportarDialog localidade={alvo} empresa={empresa} open={open} onOpenChange={setOpen} />
+      <ImportarDialog localidade={alvo} open={open} onOpenChange={setOpen} />
     </FormSection>
   );
 }

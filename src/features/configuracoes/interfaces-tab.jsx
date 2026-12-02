@@ -7,8 +7,8 @@ import { FormField, FormSection, InlineError } from '@/components/forms/form-lay
 import { splitAlias } from '@/lib/interfaces';
 import { LocalidadeSelect } from '@/components/forms/localidade-select';
 import { Badge } from '@/components/ui/badge';
-import { useEmpresaDona, useInterfacesCadastradas, useLocalidades } from '@/features/rede/hooks';
-import { criarItem, excluirItem, renomearItem } from '@/features/rede/api';
+import { useInterfacesCadastradas, useLocalidades } from '@/features/rede/hooks';
+import { useCriarItem, useExcluirItem, useRenomearItem } from '@/features/rede/mutations';
 
 const TYPE = 'interfaces';
 
@@ -27,8 +27,6 @@ function InterfaceLabel({ nome }) {
 }
 
 export function InterfacesTab() {
-  // Mesma empresa para ler e escrever (antes lia com empresaId e escrevia com uuid).
-  const empresa = useEmpresaDona();
   const [params, setParams] = useSearchParams();
   const localidades = useLocalidades();
 
@@ -48,34 +46,28 @@ export function InterfacesTab() {
     );
 
   const interfaces = useInterfacesCadastradas(localidade || null);
-  const { mutate } = interfaces;
   const nomes = useMemo(() => interfaces.data.map((i) => i.nome), [interfaces.data]);
+  const { mutateAsync: criar } = useCriarItem(TYPE);
+  const { mutateAsync: renomear } = useRenomearItem(TYPE);
+  const { mutateAsync: excluir } = useExcluirItem(TYPE);
 
   const onAdd = useCallback(
     async (nome) => {
-      await criarItem({ type: TYPE, nome, localidade, empresa });
-      mutate((list) => [...list, { nome }]);
+      await criar({ nome, localidade });
       toast.success(`Interface "${nome}" adicionada em ${localidade}.`);
     },
-    [empresa, localidade, mutate]
+    [localidade, criar]
   );
 
   const onRename = useCallback(
     async (oldName, newName) => {
-      await renomearItem({ type: TYPE, oldName, newName, localidade, empresa });
-      mutate((list) => list.map((i) => (i.nome === oldName ? { ...i, nome: newName } : i)));
+      await renomear({ oldName, newName, localidade });
       toast.success(`Interface renomeada para "${newName}".`);
     },
-    [empresa, localidade, mutate]
+    [localidade, renomear]
   );
 
-  const onDelete = useCallback(
-    async (nome) => {
-      await excluirItem({ type: TYPE, nome, localidade, empresa });
-      mutate((list) => list.filter((i) => i.nome !== nome));
-    },
-    [empresa, localidade, mutate]
-  );
+  const onDelete = useCallback((nome) => excluir({ nome, localidade }), [localidade, excluir]);
 
   return (
     <FormSection

@@ -1,6 +1,4 @@
-import { useEffect, useState } from 'react';
 import { Building2, CalendarClock, Loader2, MapPin, RotateCw, TriangleAlert } from 'lucide-react';
-import { toast } from 'sonner';
 import { Button } from '@/components/ui/button';
 import { Label } from '@/components/ui/label';
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from '@/components/ui/select';
@@ -8,8 +6,9 @@ import { Sheet, SheetContent, SheetDescription, SheetHeader, SheetTitle } from '
 import { Skeleton } from '@/components/ui/skeleton';
 import { useMediaQuery } from '@/hooks/use-media-query';
 import { cn } from '@/lib/utils';
-import { fetchTaskDetail, updateTaskStatus } from '../api';
-import { getStatus, getTipo, STATUS, STATUS_ORDEM } from '../constants';
+import { useTarefa } from '../queries';
+import { useAtualizarStatus } from '../mutations';
+import { getTipo, STATUS, STATUS_ORDEM } from '../constants';
 import { formatDate, formatKey, formatValue, isAccept, splitList } from '../format';
 import { ScriptBlock } from './script-block';
 import { StatusBadge, TipoIcon } from './status-badge';
@@ -20,6 +19,7 @@ const OCULTOS = new Set([
   'autor',
   'status',
   'script',
+  'script_formato',
   'nome',
   'type',
   'created_at',
@@ -144,22 +144,14 @@ function DetailSkeleton() {
   );
 }
 
-function StatusSelect({ taskId, status, onChanged }) {
-  const [saving, setSaving] = useState(false);
+/** Select de status (Pai). A mudança é otimista: a linha e o painel mudam na hora (ver useAtualizarStatus). */
+function StatusSelect({ taskId, status }) {
+  const atualizar = useAtualizarStatus();
+  const saving = atualizar.isPending && atualizar.variables?.taskId === taskId;
 
-  const handleChange = async (next) => {
+  const handleChange = (next) => {
     if (next === status) return;
-    setSaving(true);
-    try {
-      await updateTaskStatus({ taskId, status: next });
-      onChanged(next);
-      toast.success(`Status alterado para “${getStatus(next).label}”`);
-    } catch (error) {
-      console.error('Erro ao atualizar o status:', error);
-      toast.error(error.message || 'Erro ao atualizar o status da tarefa');
-    } finally {
-      setSaving(false);
-    }
+    atualizar.mutate({ taskId, status: next, anterior: status });
   };
 
   const conhecido = STATUS[status] ? status : undefined;
@@ -199,64 +191,39 @@ function StatusSelect({ taskId, status, onChanged }) {
 
 /**
  * Detalhe da tarefa. Painel lateral de 560px em ≥ md; de baixo e em tela cheia no celular.
- * `task` é o resumo da lista; os detalhes completos são buscados ao abrir.
+ * `task` é o resumo da lista: entra como placeholderData de useTarefa, então o cabeçalho aparece na hora
+ * e os campos (e o script, para a Pai) completam quando o detalhe chega. Com o detalhe em cache (prefetch
+ * ao passar o mouse na linha), abre completo e sem requisição.
  */
-export function TaskDetailSheet({ task, role, uuid, open, onOpenChange, onStatusChanged }) {
+export function TaskDetailSheet({ task, role, open, onOpenChange }) {
   const isDesktop = useMediaQuery('(min-width: 768px)');
   const taskId = task?.id;
-  // Cada abertura (e cada "Tentar de novo") é uma nova busca: `attempt` entra na chave.
-  const [attempt, setAttempt] = useState(0);
-  const [prevOpen, setPrevOpen] = useState(open);
-  if (open !== prevOpen) {
-    setPrevOpen(open);
-    if (open) setAttempt((n) => n + 1);
-  }
-  const key = open && taskId !== undefined && taskId !== null ? `${taskId}#${attempt}` : null;
-  // `result.key` diz a que busca o resultado se refere; enquanto não bate com `key`, está carregando.
-  const [result, setResult] = useState({ key: null, detail: null, error: '' });
+  const detalhe = useTarefa(taskId, task, { enabled: open });
 
-  useEffect(() => {
-    if (!key) return undefined;
-    let cancelled = false;
-    fetchTaskDetail({ role, uuid, taskId })
-      .then((data) => {
-        if (!cancelled) setResult({ key, detail: data, error: '' });
-      })
-      .catch((err) => {
-        console.error('Erro ao buscar detalhes da tarefa:', err);
-        if (!cancelled) setResult({ key, detail: null, error: err.message || 'Erro ao buscar os detalhes da tarefa' });
-      });
-    return () => {
-      cancelled = true;
-    };
-  }, [key, role, uuid, taskId]);
+  const temDetalhe = detalhe.data !== undefined && !detalhe.isPlaceholderData;
+  const state =
+    taskId === undefined || taskId === null
+      ? 'idle'
+      : temDetalhe
+        ? 'ready'
+        : detalhe.isError
+          ? 'error'
+          : 'loading';
+  const error = detalhe.error?.message || 'Erro ao buscar os detalhes da tarefa';
+  const load = () => detalhe.refetch();
 
-  const state = !key ? 'idle' : result.key !== key ? 'loading' : result.error ? 'error' : 'ready';
-  const detail = result.detail;
-  const error = result.error;
-  const load = () => setAttempt((n) => n + 1);
-
-  // Mescla o resumo da lista com o detalhe (o status mais novo fica no resumo também).
-  const merged = { ...(task ?? {}), ...(detail && detail.id === taskId ? detail : {}) };
-  if (task?.status) merged.status = task.status;
+  // Resumo da lista + detalhe. O status otimista está nos dois caches (lista e detalhe).
+  const merged = { ...(task ?? {}), ...(temDetalhe ? detalhe.data : {}) };
 
   const tipo = getTipo(merged.type);
   const isPai = role === 'pai';
   const fields = state === 'ready' ? buildFields(merged) : [];
 
-  const handleStatusChanged = (status) => {
-    setResult((r) => (r.detail ? { ...r, detail: { ...r.detail, status } } : r));
-    onStatusChanged?.(taskId, status);
-  };
-
   return (
     <Sheet open={open} onOpenChange={onOpenChange}>
       <SheetContent
         side={isDesktop ? 'right' : 'bottom'}
-        className={cn(
-          'gap-0 p-0',
-          isDesktop ? 'w-full sm:max-w-[560px]' : 'h-svh max-h-svh'
-        )}
+        className={cn('gap-0 p-0', isDesktop ? 'w-full sm:max-w-[560px]' : 'h-svh max-h-svh')}
       >
         <SheetHeader className="gap-3 border-b p-4 pr-12 sm:p-6 sm:pr-14">
           <div className="flex items-center gap-2 text-xs font-medium text-muted-foreground">
@@ -292,7 +259,7 @@ export function TaskDetailSheet({ task, role, uuid, open, onOpenChange, onStatus
         <div className="flex-1 space-y-6 overflow-y-auto p-4 sm:p-6">
           {isPai && taskId !== undefined && (
             <section aria-label="Alterar status" className="rounded-lg border bg-muted/40 p-3">
-              <StatusSelect taskId={taskId} status={merged.status} onChanged={handleStatusChanged} />
+              <StatusSelect taskId={taskId} status={merged.status} />
             </section>
           )}
 
@@ -333,7 +300,7 @@ export function TaskDetailSheet({ task, role, uuid, open, onOpenChange, onStatus
                   <h3 id="detalhe-script" className="text-sm font-semibold">
                     Script FortiOS
                   </h3>
-                  <ScriptBlock script={merged.script} />
+                  <ScriptBlock script={merged.script} formato={merged.script_formato} />
                 </section>
               )}
             </>

@@ -1,0 +1,87 @@
+import { useCallback } from 'react';
+import { keepPreviousData, useInfiniteQuery, useQuery, useQueryClient } from '@tanstack/react-query';
+import { useAuth } from '@/contexts/AuthContext';
+import { api } from '@/lib/api';
+import { chaves } from '@/lib/query-keys';
+
+/**
+ * Leituras de tarefas (POST /api/tasks). O servidor escolhe recebidas (Pai) ou enviadas (Filha) pelo
+ * papel do token; o front nunca manda uuid.
+ */
+
+/** Pai: a primeira página volta sozinha a cada 60 s (só com a aba visível), para tarefas novas aparecerem. */
+const INTERVALO_PAI = 60_000;
+
+/**
+ * Lista paginada no servidor (keyset): `{ status, busca }` são filtros do servidor. Cada página é
+ * `{ tasks, nextCursor, counts? }`; `counts` (para os chips) vem só na primeira e ignora os filtros.
+ * `placeholderData: keepPreviousData`: ao trocar filtro/busca, a lista anterior fica na tela até a nova chegar.
+ *
+ * O refetch automático da Pai só roda enquanto há uma página carregada: depois de "Carregar mais",
+ * refazer todas as páginas a cada minuto não vale a pena (o foco na janela e o botão Atualizar continuam).
+ */
+export function useTarefas({ status = null, busca = '' } = {}) {
+  const { uuid, role } = useAuth();
+  const filtros = { status: status || null, busca: busca || '' };
+  return useInfiniteQuery({
+    queryKey: chaves.listaTarefas(uuid, filtros),
+    queryFn: ({ pageParam, signal }) =>
+      api(
+        'tasks',
+        'list',
+        {
+          ...(filtros.status ? { status: filtros.status } : {}),
+          ...(filtros.busca ? { busca: filtros.busca } : {}),
+          ...(pageParam ? { cursor: pageParam } : {}),
+        },
+        { fallback: 'Erro ao buscar tarefas', signal }
+      ),
+    initialPageParam: null,
+    getNextPageParam: (ultima) => ultima?.nextCursor ?? undefined,
+    enabled: Boolean(uuid),
+    placeholderData: keepPreviousData,
+    refetchInterval: (query) => (role === 'pai' && (query.state.data?.pages.length ?? 0) <= 1 ? INTERVALO_PAI : false),
+    refetchIntervalInBackground: false,
+  });
+}
+
+const consultaTarefa = (uuid, id) => ({
+  queryKey: chaves.tarefa(uuid, id),
+  queryFn: async ({ signal }) => {
+    const data = await api(
+      'tasks',
+      'get',
+      { taskId: id },
+      { fallback: 'Erro ao buscar os detalhes da tarefa', signal }
+    );
+    if (!data?.task) throw new Error('Tarefa não encontrada');
+    return data.task;
+  },
+});
+
+/**
+ * Detalhe da tarefa. `resumo` (a linha da lista) entra como placeholderData: o painel abre na hora com
+ * nome, status e data, e os campos completos (e o script, para a Pai) chegam depois (`isPlaceholderData`).
+ */
+export function useTarefa(id, resumo, { enabled = true } = {}) {
+  const { uuid } = useAuth();
+  const ativo = enabled && Boolean(uuid) && id !== undefined && id !== null;
+  return useQuery({
+    ...consultaTarefa(uuid, id ?? 0),
+    enabled: ativo,
+    placeholderData: resumo && resumo.id === id ? resumo : undefined,
+  });
+}
+
+/** Prefetch do detalhe ao passar o mouse ou focar uma linha (nada se o cache estiver fresco). */
+export function usePrefetchTarefa() {
+  const { uuid } = useAuth();
+  const queryClient = useQueryClient();
+  return useCallback(
+    (id) => {
+      if (!uuid || id === undefined || id === null) return;
+      queryClient.prefetchQuery(consultaTarefa(uuid, id));
+    },
+    [uuid, queryClient]
+  );
+}

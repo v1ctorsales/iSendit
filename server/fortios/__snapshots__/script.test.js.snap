@@ -1,0 +1,103 @@
+// Vitest Snapshot v1, https://vitest.dev/guide/snapshot.html
+
+exports[`buildObjetoScriptHtml > addressGroup (começa com quebra de linha, como antes) 1`] = `
+"
+config firewall addrgrp
+&nbsp;&nbsp;&nbsp;&nbsp;edit <span style='color: #FFB86C;'>"GRP_SERVIDORES"</span>
+&nbsp;&nbsp;&nbsp;&nbsp;set member <span style='color: #FFB86C;'>"SRV_ERP"</span> <span style='color: #FFB86C;'>"SITE"</span>
+&nbsp;&nbsp;&nbsp;&nbsp;set comment <span style='color: #FFB86C;'>"Servidores"</span>
+next
+end"
+`;
+
+exports[`buildObjetoScriptHtml > fqdn 1`] = `
+"config firewall address
+&nbsp;&nbsp;&nbsp;&nbsp;edit <span style='color: #FFB86C;'>"SITE"</span>
+&nbsp;&nbsp;&nbsp;&nbsp;set type <span style='color: #FFB86C;'>fqdn</span>
+&nbsp;&nbsp;&nbsp;&nbsp;set fqdn <span style='color: #FFB86C;'>"portal.exemplo.com.br"</span>
+next
+end"
+`;
+
+exports[`buildObjetoScriptHtml > ip 1`] = `
+"config firewall address
+&nbsp;&nbsp;&nbsp;&nbsp;edit <span style='color: #FFB86C;'>"SRV_ERP"</span>
+&nbsp;&nbsp;&nbsp;&nbsp;set subnet <span style='color: #FFB86C;'>"10.20.0.15/32"</span>
+next
+end"
+`;
+
+exports[`buildObjetoScriptHtml > ip com comentário 1`] = `
+"config firewall address
+&nbsp;&nbsp;&nbsp;&nbsp;edit <span style='color: #FFB86C;'>"REDE"</span>
+&nbsp;&nbsp;&nbsp;&nbsp;set subnet <span style='color: #FFB86C;'>"10.0.0.0/24"</span>
+&nbsp;&nbsp;&nbsp;&nbsp;set comment <span style='color: #FFB86C;'>"Rede interna"</span>
+next
+end"
+`;
+
+exports[`buildPolicyScriptHtml > accept com NAT 1`] = `
+"config firewall policy
+&nbsp;&nbsp;&nbsp;&nbsp;edit 0
+&nbsp;&nbsp;&nbsp;&nbsp;set name <span style='color: #FFB86C;'>"FILIAL-RJ-PARA-ERP"</span>
+&nbsp;&nbsp;&nbsp;&nbsp;set srcintf <span style='color: #FFB86C;'>"LAN"</span>
+&nbsp;&nbsp;&nbsp;&nbsp;set dstintf <span style='color: #FFB86C;'>"WAN"</span>
+&nbsp;&nbsp;&nbsp;&nbsp;set action <span style='color: #FFB86C;'>"accept"</span>
+&nbsp;&nbsp;&nbsp;&nbsp;set srcaddr <span style='color: #FFB86C;'>"REDE_FILIAL_RJ"</span>
+&nbsp;&nbsp;&nbsp;&nbsp;set dstaddr <span style='color: #FFB86C;'>"SRV_ERP"</span>
+&nbsp;&nbsp;&nbsp;&nbsp;set schedule <span style='color: #FFB86C;'>"always"</span>
+&nbsp;&nbsp;&nbsp;&nbsp;set service <span style='color: #FFB86C;'>"HTTPS"</span>
+&nbsp;&nbsp;&nbsp;&nbsp;set nat <span style='color: #FFB86C;'>"enable"</span>
+next
+end"
+`;
+
+exports[`buildPolicyScriptHtml > accept sem NAT, com comentário e várias portas/objetos 1`] = `
+"config firewall policy
+&nbsp;&nbsp;&nbsp;&nbsp;edit 0
+&nbsp;&nbsp;&nbsp;&nbsp;set name <span style='color: #FFB86C;'>"FILIAL-RJ-PARA-ERP"</span>
+&nbsp;&nbsp;&nbsp;&nbsp;set srcintf <span style='color: #FFB86C;'>"LAN"</span>
+&nbsp;&nbsp;&nbsp;&nbsp;set dstintf <span style='color: #FFB86C;'>"WAN"</span>
+&nbsp;&nbsp;&nbsp;&nbsp;set action <span style='color: #FFB86C;'>"accept"</span>
+&nbsp;&nbsp;&nbsp;&nbsp;set srcaddr <span style='color: #FFB86C;'>"REDE_A"</span> <span style='color: #FFB86C;'>"REDE_B"</span>
+&nbsp;&nbsp;&nbsp;&nbsp;set dstaddr <span style='color: #FFB86C;'>"SRV_ERP"</span>
+&nbsp;&nbsp;&nbsp;&nbsp;set schedule <span style='color: #FFB86C;'>"always"</span>
+&nbsp;&nbsp;&nbsp;&nbsp;set service <span style='color: #FFB86C;'>"HTTPS"</span> <span style='color: #FFB86C;'>"SSH"</span>
+&nbsp;&nbsp;&nbsp;&nbsp;set nat <span style='color: #FFB86C;'>"disable"</span>
+&nbsp;&nbsp;&nbsp;&nbsp;set comment <span style='color: #FFB86C;'>"Acesso da filial"</span>
+next
+end"
+`;
+
+exports[`buildPolicyScriptHtml > com users e grupos 1`] = `
+"config firewall policy
+&nbsp;&nbsp;&nbsp;&nbsp;edit 0
+&nbsp;&nbsp;&nbsp;&nbsp;set name <span style='color: #FFB86C;'>"FILIAL-RJ-PARA-ERP"</span>
+&nbsp;&nbsp;&nbsp;&nbsp;set srcintf <span style='color: #FFB86C;'>"LAN"</span>
+&nbsp;&nbsp;&nbsp;&nbsp;set dstintf <span style='color: #FFB86C;'>"WAN"</span>
+&nbsp;&nbsp;&nbsp;&nbsp;set action <span style='color: #FFB86C;'>"accept"</span>
+&nbsp;&nbsp;&nbsp;&nbsp;set srcaddr <span style='color: #FFB86C;'>"REDE_FILIAL_RJ"</span>
+&nbsp;&nbsp;&nbsp;&nbsp;set dstaddr <span style='color: #FFB86C;'>"SRV_ERP"</span>
+&nbsp;&nbsp;&nbsp;&nbsp;set schedule <span style='color: #FFB86C;'>"always"</span>
+&nbsp;&nbsp;&nbsp;&nbsp;set service <span style='color: #FFB86C;'>"HTTPS"</span>
+&nbsp;&nbsp;&nbsp;&nbsp;set groups <span style='color: #FFB86C;'>"GRP_TI"</span>
+&nbsp;&nbsp;&nbsp;&nbsp;set users <span style='color: #FFB86C;'>"joao"</span> <span style='color: #FFB86C;'>"maria"</span>
+&nbsp;&nbsp;&nbsp;&nbsp;set nat <span style='color: #FFB86C;'>"disable"</span>
+next
+end"
+`;
+
+exports[`buildPolicyScriptHtml > deny não tem set nat 1`] = `
+"config firewall policy
+&nbsp;&nbsp;&nbsp;&nbsp;edit 0
+&nbsp;&nbsp;&nbsp;&nbsp;set name <span style='color: #FFB86C;'>"FILIAL-RJ-PARA-ERP"</span>
+&nbsp;&nbsp;&nbsp;&nbsp;set srcintf <span style='color: #FFB86C;'>"LAN"</span>
+&nbsp;&nbsp;&nbsp;&nbsp;set dstintf <span style='color: #FFB86C;'>"WAN"</span>
+&nbsp;&nbsp;&nbsp;&nbsp;set action <span style='color: #FFB86C;'>"deny"</span>
+&nbsp;&nbsp;&nbsp;&nbsp;set srcaddr <span style='color: #FFB86C;'>"REDE_FILIAL_RJ"</span>
+&nbsp;&nbsp;&nbsp;&nbsp;set dstaddr <span style='color: #FFB86C;'>"SRV_ERP"</span>
+&nbsp;&nbsp;&nbsp;&nbsp;set schedule <span style='color: #FFB86C;'>"always"</span>
+&nbsp;&nbsp;&nbsp;&nbsp;set service <span style='color: #FFB86C;'>"HTTPS"</span>
+next
+end"
+`;

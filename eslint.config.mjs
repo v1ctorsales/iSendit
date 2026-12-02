@@ -39,10 +39,10 @@ export default [
     rules: { 'react-refresh/only-export-components': 'off' },
   },
 
-  // API (Vercel Serverless Functions, Node). Escritas com import/export: a Vercel compila para
-  // CommonJS, então o parser lê como módulo, com os globais do Node e do CommonJS.
+  // API (Vercel Serverless Functions) e código compartilhado do servidor (/server), em Node.
+  // Escritos com import/export: a Vercel compila para CommonJS, então o parser lê como módulo.
   {
-    files: ['api/**/*.js'],
+    files: ['api/**/*.js', 'server/**/*.js', 'scripts/**/*.{js,mjs}'],
     languageOptions: {
       ecmaVersion: 'latest',
       sourceType: 'module',
@@ -50,11 +50,19 @@ export default [
     },
     rules: {
       ...js.configs.recommended.rules,
-      'no-unused-vars': ['warn', { argsIgnorePattern: '^_' }],
+      'no-unused-vars': ['error', { argsIgnorePattern: '^_', varsIgnorePattern: '^_', ignoreRestSiblings: true }],
+      // Só console.error/warn: nada de log de debug (S10).
+      'no-console': ['error', { allow: ['error', 'warn'] }],
     },
   },
 
-  // Configs na raiz (Vite, ESLint)
+  // Scripts de linha de comando: imprimem o resultado no terminal.
+  {
+    files: ['scripts/**/*.{js,mjs}'],
+    rules: { 'no-console': 'off' },
+  },
+
+  // Configs na raiz (Vite, Vitest, ESLint)
   {
     files: ['*.{js,mjs}'],
     languageOptions: { ecmaVersion: 'latest', sourceType: 'module', globals: globals.node },

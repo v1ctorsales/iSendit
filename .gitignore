@@ -36,3 +36,4 @@ docs/baseline/
 
 # prompts pessoais do Victor (não versionar)
 /prompts/
+.env*.local
