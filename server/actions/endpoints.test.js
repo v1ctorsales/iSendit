@@ -15,10 +15,10 @@ vi.mock('../supabase.js', async (original) => {
 });
 vi.mock('../mailer.js', async (original) => ({
   ...(await original()),
-  // Devolve um `info` falso, como o do nodemailer.
+  // Devolve um id falso, como o do Resend.
   enviarEmail: vi.fn(async (msg) => {
     emails.push(msg);
-    return { messageId: '<falso@teste>', accepted: [msg.to], rejected: [], response: '250 2.0.0 OK falso' };
+    return { id: 'falso-id' };
   }),
 }));
 
@@ -324,12 +324,18 @@ describe('tasks', () => {
 
   it('falha no e-mail não vira erro: a tarefa já foi gravada', async () => {
     const { enviarEmail } = await import('../mailer.js');
-    enviarEmail.mockRejectedValueOnce(Object.assign(new Error('smtp'), { code: 'EAUTH' }));
+    enviarEmail.mockRejectedValueOnce(
+      Object.assign(new Error('API key is invalid'), { code: 'validation_error', status: 403 })
+    );
     const log = vi.spyOn(console, 'error').mockImplementation(() => {});
     const r = await chamar(tasks, { body: { type: 'createRegra', ...regra }, token: token.filhaA });
     expect(r).toMatchObject({ status: 200, body: { message: 'Regra de firewall enviada.' } });
     expect(db().linhas('tasks')).toHaveLength(3);
-    expect(log.mock.calls.flat().join(' ')).toContain('EAUTH');
+    expect(log.mock.calls.flat().join(' ')).toContain(
+      '[tasks] createRegra: tarefa gravada, mas o e-mail falhou (validation_error, status 403)'
+    );
+    expect(emails).toHaveLength(0);
+    expect(enviarEmail.mock.calls.at(-1)[0].tipo).toBe('nova_tarefa');
     log.mockRestore();
   });
 
@@ -463,7 +469,8 @@ describe('account', () => {
     expect(text).not.toContain('<');
     const linha = log.mock.calls.flat().join(' ');
     expect(linha).toContain('[account] forgotPassword: enviado para a***@pai');
-    expect(linha).toContain('messageId=<falso@teste> accepted=1 rejected=0 response="250 2.0.0 OK falso"');
+    expect(linha).toContain('[account] forgotPassword: enviado para a***@pai id=falso-id');
+    expect(emails[0].tipo).toBe('reset_senha');
     expect(linha).not.toContain('token=');
     expect(linha).not.toContain('a@pai');
     log.mockRestore();
@@ -491,40 +498,18 @@ describe('account', () => {
     warn.mockRestore();
   });
 
-  it('forgotPassword: falha no envio loga os detalhes do SMTP e responde igual', async () => {
+  it('forgotPassword: falha no envio loga code, status e message do Resend e responde igual', async () => {
     const { enviarEmail } = await import('../mailer.js');
     enviarEmail.mockRejectedValueOnce(
-      Object.assign(new Error('smtp'), {
-        code: 'EENVELOPE',
-        responseCode: 550,
-        command: 'RCPT TO',
-        response: '550 5.1.1 não existe',
-      })
+      Object.assign(new Error('You can only send 100 emails per day'), { code: 'daily_quota_exceeded', status: 429 })
     );
     const erro = vi.spyOn(console, 'error').mockImplementation(() => {});
     const r = await chamar(account, { body: { type: 'forgotPassword', email: 'a@pai' } });
     expect(r.status).toBe(200);
     expect(erro.mock.calls.flat().join(' ')).toContain(
-      '[account] forgotPassword: falha ao enviar para a***@pai code=EENVELOPE responseCode=550 command=RCPT TO response="550 5.1.1 não existe"'
+      '[account] forgotPassword: falha ao enviar para a***@pai code=daily_quota_exceeded status=429 message="You can only send 100 emails per day"'
     );
     erro.mockRestore();
-  });
-
-  it('forgotPassword avisa quando o destinatário é a própria conta remetente', async () => {
-    await db()
-      .from('empresas')
-      .insert([
-        { id: 93, uuid: 'remetente', nome: 'R', email: 'ISendIt@Teste.Local', senha: hash('x'), destinataria: true },
-      ]);
-    const warn = vi.spyOn(console, 'warn').mockImplementation(() => {});
-    const log = vi.spyOn(console, 'log').mockImplementation(() => {});
-    await chamar(account, { body: { type: 'forgotPassword', email: 'ISendIt@Teste.Local' } });
-    expect(warn.mock.calls.flat().join(' ')).toContain(
-      'o destinatário é a própria conta remetente; o Gmail guarda esse e-mail só em Enviados'
-    );
-    expect(emails).toHaveLength(1);
-    warn.mockRestore();
-    log.mockRestore();
   });
 
   it('regiao devolve o país do header da Vercel, sem login', async () => {

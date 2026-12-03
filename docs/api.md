@@ -25,7 +25,7 @@ server/
   i18n.js          mensagens e e-mails em pt-BR e en: msg, bloco, m (marcador zod), traduzir
   auth.js          tokens de sessão (8h) e de reset (30 min, uso único)
   empresa.js       empresaDona(sessao)
-  mailer.js        transporter do Gmail, enviarEmail() com await, escapeHtml()
+  mailer.js        enviarEmail() pela API do Resend (fetch, devolve { id }), escapeHtml()
   segundo-plano.js emSegundoPlano(promessa): waitUntil da Vercel, ou await onde não houver
   validar.js       helpers zod (texto, textoOpcional com { linha }, chave, taskId, STATUS, CONTROLE)
   net.js           cidrToMask
@@ -134,7 +134,7 @@ O e-mail de recuperação leva `${NEXT_PUBLIC_BASE_URL}/reset-password?token=…
   - O import mantém os objetos de tarefas `aberto`/`em_andamento` e apaga os de tarefas concluídas ou canceladas (o import é a verdade do firewall).
 - **E-mail fora do caminho crítico (B11):** a tarefa é gravada, a resposta sai e o e-mail é enviado com `waitUntil` de `@vercel/functions`
   (`server/segundo-plano.js`; onde não há `waitUntil`, como testes e Node puro, a função espera o envio). Falha no e-mail só vai para o log
-  (`[tasks] createRegra: tarefa gravada, mas o e-mail falhou (EAUTH)`); o usuário sempre vê sucesso. O e-mail leva o script num `<pre>` com `escapeHtml`.
+  (`[tasks] createRegra: tarefa gravada, mas o e-mail falhou (validation_error, status 403)`); o usuário sempre vê sucesso. O e-mail leva o script num `<pre>` com `escapeHtml`.
 
 ## `POST /api/localidades`
 

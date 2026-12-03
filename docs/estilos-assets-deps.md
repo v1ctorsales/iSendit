@@ -67,7 +67,7 @@ Cerca de 4 MB de GIF por página. Trocar por SVG/Lottie/WebP ou remover.
 | @supabase/supabase-js | ^2.45.1 | api | |
 | bcryptjs | ^2.4.3 | api | |
 | jsonwebtoken | ^9.0.2 | api | |
-| nodemailer | ^6.9.14 | api | Gmail |
+| ~~nodemailer~~ | | | removido: o e-mail sai pela API HTTP do Resend (`fetch` nativo, `server/mailer.js`), sem dependência |
 | formidable | ^3.5.4 | api (import) | |
 | vercel | ^37.6.0 | CLI | não deveria ser dependência de runtime |
 | node | ^22.9.0 | (nenhum) | **remover**; usar `engines` |
@@ -80,7 +80,7 @@ Scripts: `start`, `build`, `test`, `eject` (CRA padrão). Sem lint/format/typech
 
 ## Configuração e deploy
 - **Vercel**: o front é estático (build do CRA) e `/api/*.js` são as funções. Sem `vercel.json` (rewrites SPA dependem do default da Vercel para CRA).
-- **Env vars** (só no servidor): `NEXT_PUBLIC_SUPABASE_URL`, `NEXT_PUBLIC_SUPABASE_ANON_KEY`, `JWT_SECRET`, `EMAIL`, `EMAIL_PW`, `NEXT_PUBLIC_BASE_URL`. O prefixo `NEXT_PUBLIC_` é enganoso (não é Next; no CRA só `REACT_APP_*` iria para o bundle). Não há `.env.example`.
+- **Env vars** (só no servidor): `NEXT_PUBLIC_SUPABASE_URL`, `NEXT_PUBLIC_SUPABASE_ANON_KEY`, `JWT_SECRET`, `RESEND_API_KEY`, `EMAIL_FROM`, `EMAIL_REPLY_TO` (e-mail pelo Resend; antes `EMAIL`/`EMAIL_PW` do Gmail), `NEXT_PUBLIC_BASE_URL`. O prefixo `NEXT_PUBLIC_` é enganoso (não é Next; no CRA só `REACT_APP_*` iria para o bundle). Não há `.env.example`.
 - `.gitignore` padrão do CRA.
 - **Local**: `npm start` não serve `/api`. É preciso `vercel dev` com as env vars.
 - Sem CI, sem testes, sem Dockerfile.

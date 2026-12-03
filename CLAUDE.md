@@ -32,7 +32,7 @@ Login = empresa: não existem usuários individuais. Não há cadastro self-serv
 Pai importa o config → Filha escolhe localidade, interfaces e objetos (autocomplete) → API gera o script, grava em `tasks` (`aberto`) e manda e-mail para a pai → Pai copia, aplica e muda o status (`em_andamento`, `concluido`, `cancelado`). Os detalhes de cada passo estão em `docs/fluxos.md`.
 
 ## 2. Stack em uma linha
-React 18 (Vite, JS) + React Router 6 + Tailwind 4 + shadcn/ui (Radix) + sonner + **TanStack Query 5** (dados do servidor, cache e mutations) no front; **Vercel Serverless Functions** em `/api` com `@supabase/supabase-js` (service role, só no servidor), `bcryptjs`, `jsonwebtoken`, `nodemailer` (Gmail, enviado depois da resposta com `waitUntil` de `@vercel/functions`) e `zod` no back (código compartilhado em `/server`, testes com Vitest); **Supabase Postgres** (migrations em `supabase/migrations/`, funções SQL para as operações transacionais). Sem TypeScript, sem CI. Detalhes em `docs/estilos-assets-deps.md`.
+React 18 (Vite, JS) + React Router 6 + Tailwind 4 + shadcn/ui (Radix) + sonner + **TanStack Query 5** (dados do servidor, cache e mutations) no front; **Vercel Serverless Functions** em `/api` com `@supabase/supabase-js` (service role, só no servidor), `bcryptjs`, `jsonwebtoken`, e-mail pelo **Resend** (API HTTP via `fetch`, sem SDK; enviado depois da resposta com `waitUntil` de `@vercel/functions`) e `zod` no back (código compartilhado em `/server`, testes com Vitest); **Supabase Postgres** (migrations em `supabase/migrations/`, funções SQL para as operações transacionais). Sem TypeScript, sem CI. Detalhes em `docs/estilos-assets-deps.md`.
 
 ## 3. Mapa de arquivos (resumo; o detalhe função a função está em `docs/api.md` e `docs/frontend.md`)
 
@@ -88,7 +88,7 @@ src/
 10. Código, assets e deps mortos; dados fixos no código (`autor: 'victor@teste.com'`, preços, contatos, lorem ipsum).
 
 ## 6. Como trabalhar neste repo
-- Rodar: `npm install`, depois `vercel dev` (o `npm run dev` sozinho não serve `/api`). Env vars em `.env.example`: `NEXT_PUBLIC_SUPABASE_URL` (ou `SUPABASE_URL`), `SUPABASE_SERVICE_ROLE_KEY`, `JWT_SECRET`, `EMAIL`, `EMAIL_PW`, `NEXT_PUBLIC_BASE_URL`. O `vercel dev` lê as variáveis do ambiente Development do projeto na Vercel, não do `.env.local`.
+- Rodar: `npm install`, depois `vercel dev` (o `npm run dev` sozinho não serve `/api`). Env vars em `.env.example`: `NEXT_PUBLIC_SUPABASE_URL` (ou `SUPABASE_URL`), `SUPABASE_SERVICE_ROLE_KEY`, `JWT_SECRET`, `RESEND_API_KEY`, `EMAIL_FROM`, `EMAIL_REPLY_TO` (as três de e-mail são opcionais), `NEXT_PUBLIC_BASE_URL`. O `vercel dev` lê as variáveis do ambiente Development do projeto na Vercel, não do `.env.local`.
 - Testes: `npm test` (Vitest, `server/**/*.test.js`). Os snapshots de `server/fortios` são o contrato do formato dos scripts e do parser.
 - Schema real do banco: `docs/schema-atual.md` (use-o, não o inferido de `docs/dados.md`).
 - **Banco = produção.** Migrations novas em `supabase/migrations/NNN_nome.sql`, compatíveis com o código no ar (só índices, colunas nullable ou com default, funções novas, constraints `NOT VALID`), com a consulta que confere os dados antes de cada constraint/índice único. Quem aplica é o Victor, no SQL Editor; não dependa de uma migration antes da confirmação. Funções SQL: `security invoker`, `set search_path = public`, `execute` só para `service_role`; erros de negócio com SQLSTATE próprio (`IS404`, `IS409`) traduzidos no servidor.

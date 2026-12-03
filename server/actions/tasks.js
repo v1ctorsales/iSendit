@@ -147,8 +147,11 @@ async function filhaEPai(sessao) {
  */
 function avisarPai({ to, subject, html, type }) {
   return emSegundoPlano(
-    enviarEmail({ to, subject, html }).catch((err) => {
-      console.error(`[tasks] ${type}: tarefa gravada, mas o e-mail falhou (${err?.code || err?.name || 'erro'})`);
+    enviarEmail({ to, subject, html, tipo: 'nova_tarefa' }).catch((err) => {
+      const status = err?.status ? `, status ${err.status}` : '';
+      console.error(
+        `[tasks] ${type}: tarefa gravada, mas o e-mail falhou (${err?.code || err?.name || 'erro'}${status})`
+      );
     })
   );
 }

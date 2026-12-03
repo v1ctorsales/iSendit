@@ -4,6 +4,7 @@
  * Falta de variável NÃO lança aqui: no Windows, um erro no carregamento derruba o `vercel dev`
  * inteiro. Em vez disso, os nomes que faltam ficam em `variaveisFaltando`, aparecem no log uma
  * vez e o `defineEndpoint` responde 500 ("Servidor sem configuração") a toda requisição.
+ * As de e-mail são opcionais (`{ opcional: true }`): sem elas, só o envio de e-mail falha.
  */
 
 const DEFINICOES = [
@@ -11,17 +12,21 @@ const DEFINICOES = [
   // Só no servidor. Nunca com prefixo VITE_ (iria para o bundle do front).
   ['SUPABASE_SERVICE_ROLE_KEY'],
   ['JWT_SECRET'],
-  ['EMAIL'],
-  ['EMAIL_PW'],
+  // E-mail (Resend). Opcionais: sem elas o e-mail fica desligado, mas o resto da API funciona.
+  ['RESEND_API_KEY', undefined, { opcional: true }],
+  ['EMAIL_FROM', undefined, { opcional: true }],
+  ['EMAIL_REPLY_TO', undefined, { opcional: true }],
   ['BASE_URL', 'NEXT_PUBLIC_BASE_URL', { soFallback: true }],
 ];
 
 const valores = {};
 const faltando = [];
+const opcionaisFaltando = [];
 
 for (const [nome, fallback, opcoes] of DEFINICOES) {
   const valor = (opcoes?.soFallback ? undefined : process.env[nome]) || (fallback ? process.env[fallback] : undefined);
   if (valor) valores[nome] = valor;
+  else if (opcoes?.opcional) opcionaisFaltando.push(nome);
   else faltando.push(opcoes?.soFallback ? fallback : fallback ? `${nome} (ou ${fallback})` : nome);
 }
 
@@ -30,6 +35,11 @@ export const variaveisFaltando = Object.freeze(faltando);
 
 if (faltando.length) {
   console.error(`[env] Variáveis de ambiente faltando: ${faltando.join(', ')}. Veja o .env.example.`);
+}
+
+const emailFaltando = opcionaisFaltando.filter((nome) => nome === 'RESEND_API_KEY' || nome === 'EMAIL_FROM');
+if (emailFaltando.length) {
+  console.warn(`[env] E-mail desligado: faltam ${emailFaltando.join(', ')}`);
 }
 
 export const env = Object.freeze(valores);

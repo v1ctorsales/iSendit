@@ -11,7 +11,9 @@ Vercel > projeto > Settings > Environment Variables, em **Production** e **Previ
 |---|---|---|
 | `SUPABASE_SERVICE_ROLE_KEY` | Supabase > Project Settings > API Keys > `service_role` (ou a secret key `sb_secret_...`) | **Nova.** Sem ela, toda chamada à API responde 500 "Servidor sem configuração". Nunca com prefixo `VITE_`. |
 | `JWT_SECRET` | o mesmo de hoje | Já existe. |
-| `EMAIL`, `EMAIL_PW` | o Gmail e a senha de app de hoje | Já existem. |
+| `RESEND_API_KEY` | resend.com > API Keys (`re_...`) | **Nova.** E-mail pelo Resend (API HTTP via `fetch`). Opcional: sem ela o e-mail fica desligado (log `[env] E-mail desligado`), mas o login e o resto funcionam. |
+| `EMAIL_FROM` | `iSendIt <nao-responda@isendit.com.br>` | **Nova.** Remetente com nome; o endereço tem que ser do domínio verificado no Resend. Opcional como a anterior. |
+| `EMAIL_REPLY_TO` | ex.: o e-mail de suporte | **Nova, opcional.** Para onde vão as respostas. |
 | `NEXT_PUBLIC_SUPABASE_URL` | a URL do projeto | Já existe (ou `SUPABASE_URL`). |
 | `NEXT_PUBLIC_BASE_URL` | `https://<domínio de produção>` | Já existe. Vai no link de redefinição de senha. |
 

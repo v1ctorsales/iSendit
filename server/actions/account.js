@@ -124,29 +124,21 @@ export const accountActions = {
       }
 
       const destino = mascararEmail(empresa.email);
-      if (String(empresa.email).trim().toLowerCase() === String(env.EMAIL).trim().toLowerCase()) {
-        console.warn(
-          `[account] forgotPassword: o destinatário é a própria conta remetente; o Gmail guarda esse e-mail só em Enviados (${destino})`
-        );
-      }
-
       const token = assinarReset({ uuid: empresa.uuid, senhaHash: empresa.senha });
       const link = `${env.BASE_URL}/reset-password?token=${encodeURIComponent(token)}`;
       try {
         const info = await enviarEmail({
           to: empresa.email,
           ...emailDeReset(idiomaSalvo(empresa.idioma) ?? idioma, link),
+          tipo: 'reset_senha',
         });
-        // Sucesso também vai para o log (sem token nem link): é o que mostra se o Gmail aceitou a mensagem.
+        // Sucesso também vai para o log (sem token nem link): o id acha o e-mail no painel do Resend.
         // eslint-disable-next-line no-console
-        console.log(
-          `[account] forgotPassword: enviado para ${destino} messageId=${info?.messageId} ` +
-            `accepted=${info?.accepted?.length ?? 0} rejected=${info?.rejected?.length ?? 0} response="${info?.response ?? ''}"`
-        );
+        console.log(`[account] forgotPassword: enviado para ${destino} id=${info?.id}`);
       } catch (err) {
         console.error(
-          `[account] forgotPassword: falha ao enviar para ${destino} code=${err?.code} responseCode=${err?.responseCode} ` +
-            `command=${err?.command} response="${err?.response ?? ''}"`
+          `[account] forgotPassword: falha ao enviar para ${destino} code=${err?.code} status=${err?.status} ` +
+            `message="${err?.message ?? ''}"`
         );
       }
       return { message: t('conta.esqueci') };
