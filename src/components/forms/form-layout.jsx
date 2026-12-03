@@ -1,5 +1,6 @@
 import { Card, CardContent, CardDescription, CardHeader, CardTitle } from '@/components/ui/card';
 import { Label } from '@/components/ui/label';
+import { useI18n } from '@/i18n';
 import { cn } from '@/lib/utils';
 
 /** Bloco do formulário: Card com título, descrição curta e grade responsiva (1 coluna; 2 a partir de sm se `columns=2`). */
@@ -13,9 +14,7 @@ export function FormSection({ title, description, icon: Icon, columns = 1, class
         </CardTitle>
         {description && <CardDescription>{description}</CardDescription>}
       </CardHeader>
-      <CardContent
-        className={cn('grid gap-4 px-4 sm:px-6', columns === 2 && 'sm:grid-cols-2', contentClassName)}
-      >
+      <CardContent className={cn('grid gap-4 px-4 sm:px-6', columns === 2 && 'sm:grid-cols-2', contentClassName)}>
         {children}
       </CardContent>
     </Card>
@@ -35,7 +34,11 @@ export function FormField({ id, label, required, help, error, labelFor = true, c
       {labelFor ? (
         <Label htmlFor={id}>
           {label}
-          {required && <span className="text-destructive" aria-hidden="true">*</span>}
+          {required && (
+            <span className="text-destructive" aria-hidden="true">
+              *
+            </span>
+          )}
         </Label>
       ) : (
         <Label asChild>
@@ -62,8 +65,12 @@ export function FormField({ id, label, required, help, error, labelFor = true, c
 
 /** Erro de carregamento dentro do bloco (nunca a página inteira), com "Tentar de novo". */
 export function InlineError({ message, onRetry }) {
+  const { t } = useI18n();
   return (
-    <div role="alert" className="flex flex-wrap items-center gap-2 rounded-md border border-destructive/30 bg-destructive/5 px-3 py-2 text-sm text-destructive">
+    <div
+      role="alert"
+      className="flex flex-wrap items-center gap-2 rounded-md border border-destructive/30 bg-destructive/5 px-3 py-2 text-sm text-destructive"
+    >
       <span className="min-w-0 flex-1">{message}</span>
       {onRetry && (
         <button
@@ -71,7 +78,7 @@ export function InlineError({ message, onRetry }) {
           onClick={onRetry}
           className="rounded-sm px-1 font-medium underline underline-offset-4 outline-none focus-visible:ring-[3px] focus-visible:ring-ring/50"
         >
-          Tentar de novo
+          {t('app.tentarDeNovo')}
         </button>
       )}
     </div>

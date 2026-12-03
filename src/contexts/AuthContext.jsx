@@ -2,12 +2,26 @@
 import { createContext, useCallback, useContext, useEffect, useState } from 'react';
 import { useNavigate } from 'react-router-dom';
 import { toast } from 'sonner';
+import { useI18n } from '@/i18n';
 import { api, AUTH_EXPIRED_EVENT } from '@/lib/api';
 import { queryClient } from '@/lib/query-client';
 
 const AuthContext = createContext();
 
-const STORAGE_KEYS = ['authToken', 'uuid', 'destinataria', 'empresaPai_uuid'];
+// `idiomaEmpresa`: idioma salvo da empresa (pt-BR | en; ausente = automático). Lido também por src/i18n/regiao.js
+// antes do primeiro render, para o app abrir direto no idioma da empresa.
+const STORAGE_KEYS = ['authToken', 'uuid', 'destinataria', 'empresaPai_uuid', 'idiomaEmpresa'];
+const IDIOMAS_EMPRESA = ['pt-BR', 'en'];
+const idiomaValido = (v) => (IDIOMAS_EMPRESA.includes(v) ? v : null);
+
+function gravarIdiomaEmpresa(idioma) {
+  try {
+    if (idioma) localStorage.setItem('idiomaEmpresa', idioma);
+    else localStorage.removeItem('idiomaEmpresa');
+  } catch {
+    // ignora
+  }
+}
 
 const EMPTY_SESSION = {
   isAuthenticated: false,
@@ -15,6 +29,7 @@ const EMPTY_SESSION = {
   uuid: null,
   destinataria: false,
   empresaPai: null,
+  idioma: null,
 };
 
 /** Lê a sessão do localStorage de forma síncrona (antes do primeiro render). */
@@ -32,6 +47,7 @@ function readStoredSession() {
         uuid,
         destinataria: destinataria === 'true',
         empresaPai: empresaPai && empresaPai !== 'null' && empresaPai !== 'undefined' ? empresaPai : null,
+        idioma: idiomaValido(localStorage.getItem('idiomaEmpresa')),
       };
     }
   } catch {
@@ -54,6 +70,7 @@ function clearStoredSession() {
  */
 export const AuthProvider = ({ children }) => {
   const navigate = useNavigate();
+  const { t, definirIdiomaDaEmpresa } = useI18n();
   // A sessão é lida na inicialização do estado, então o primeiro render já sabe se há login
   // e o refresh numa rota protegida não redireciona para /login.
   const [session, setSession] = useState(readStoredSession);
@@ -67,7 +84,7 @@ export const AuthProvider = ({ children }) => {
         'account',
         'login',
         { username, password },
-        { auth: false, fallback: 'Erro ao fazer login' }
+        { auth: false, fallback: 'comum.erros.generico' }
       );
       // Cache limpo antes de a nova sessão existir: nada de outra conta pode aparecer.
       queryClient.clear();
@@ -77,16 +94,26 @@ export const AuthProvider = ({ children }) => {
         uuid: data.uuid,
         destinataria: data.destinataria === true,
         empresaPai: data.empresaPai_uuid ?? null,
+        idioma: idiomaValido(data.idioma),
       });
 
       localStorage.setItem('authToken', data.token);
       localStorage.setItem('uuid', data.uuid);
       localStorage.setItem('destinataria', String(data.destinataria === true));
       localStorage.setItem('empresaPai_uuid', data.empresaPai_uuid ?? '');
+      gravarIdiomaEmpresa(idiomaValido(data.idioma));
+      // A partir daqui vale o idioma da empresa (null = automático: escolha manual ou região).
+      definirIdiomaDaEmpresa(idiomaValido(data.idioma));
 
       return { success: true, uuid: data.uuid, destinataria: data.destinataria, empresaPai: data.empresaPai_uuid };
     } catch (error) {
-      return { success: false, message: error.message || 'Erro ao fazer login' };
+      // code/status deixam a tela de login mostrar o erro no idioma ativo (login_invalido, sem conexão).
+      return {
+        success: false,
+        message: error.message || t('comum.erros.generico'),
+        code: error.code,
+        status: error.status,
+      };
     }
   };
 
@@ -96,19 +123,36 @@ export const AuthProvider = ({ children }) => {
     queryClient.cancelQueries();
     queryClient.clear();
     setSession(EMPTY_SESSION);
+    // Sem login vale a regra do visitante (escolha manual neste navegador, senão a região).
+    definirIdiomaDaEmpresa(null);
     navigate('/login', { replace: true });
-  }, [navigate]);
+  }, [navigate, definirIdiomaDaEmpresa]);
+
+  /**
+   * Idioma salvo da empresa mudou (account/me trouxe outro, ou as Preferências salvaram): guarda com a sessão e
+   * troca o idioma da tela sem recarregar. Resolve com o `t` do idioma que ficou em uso.
+   */
+  const setIdiomaDaEmpresa = useCallback(
+    (valor) => {
+      const idioma = idiomaValido(valor);
+      gravarIdiomaEmpresa(idioma);
+      setSession((s) => (s.isAuthenticated ? { ...s, idioma } : s));
+      return definirIdiomaDaEmpresa(idioma);
+    },
+    [definirIdiomaDaEmpresa]
+  );
 
   // Token recusado pelo servidor (expirou, ou é de antes da API nova): volta para o login.
   useEffect(() => {
     const onExpired = () => {
       if (!localStorage.getItem('authToken')) return;
       logout();
-      toast.error('Sua sessão expirou. Entre novamente.', { id: 'sessao-expirada' });
+      // `t` antes do logout: o aviso sai no idioma em que a pessoa estava.
+      toast.error(t('comum.erros.sessaoExpirada'), { id: 'sessao-expirada' });
     };
     window.addEventListener(AUTH_EXPIRED_EVENT, onExpired);
     return () => window.removeEventListener(AUTH_EXPIRED_EVENT, onExpired);
-  }, [logout]);
+  }, [logout, t]);
 
   const role = session.isAuthenticated ? (session.destinataria ? 'pai' : 'filha') : null;
 
@@ -121,6 +165,8 @@ export const AuthProvider = ({ children }) => {
         logout,
         role,
         uuid: session.uuid,
+        idioma: session.idioma,
+        setIdiomaDaEmpresa,
       }}
     >
       {children}

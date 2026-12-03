@@ -1,8 +1,10 @@
 import { cn } from '@/lib/utils';
-import { getStatus, getTipo } from '../constants';
+import { useI18n } from '@/i18n';
+import { getStatus, getTipo, rotuloTipo } from '../constants';
 
 /** Status da tarefa: ícone + rótulo, cor pelo token --status-*. */
 export function StatusBadge({ status, className }) {
+  const { t } = useI18n();
   const s = getStatus(status);
   const Icon = s.icon;
   return (
@@ -15,27 +17,29 @@ export function StatusBadge({ status, className }) {
       )}
     >
       <Icon className="size-3.5" aria-hidden="true" />
-      {s.label}
+      {t(s.chave)}
     </span>
   );
 }
 
 /** Ícone do tipo de tarefa (regra/objeto). `withLabel` mostra o nome do tipo ao lado. */
 export function TipoIcon({ type, withLabel = false, className }) {
-  const t = getTipo(type);
-  const Icon = t.icon;
+  const { t } = useI18n();
+  const tipo = getTipo(type);
+  const label = rotuloTipo(t, tipo);
+  const Icon = tipo.icon;
   if (!withLabel) {
     return (
-      <span className={cn('inline-flex', className)} title={t.label}>
-        <Icon className={cn('size-4', t.cor)} aria-hidden="true" />
-        <span className="sr-only">{t.label}</span>
+      <span className={cn('inline-flex', className)} title={label}>
+        <Icon className={cn('size-4', tipo.cor)} aria-hidden="true" />
+        <span className="sr-only">{label}</span>
       </span>
     );
   }
   return (
     <span className={cn('inline-flex items-center gap-2', className)}>
-      <Icon className={cn('size-4 shrink-0', t.cor)} aria-hidden="true" />
-      <span>{t.label}</span>
+      <Icon className={cn('size-4 shrink-0', tipo.cor)} aria-hidden="true" />
+      <span>{label}</span>
     </span>
   );
 }

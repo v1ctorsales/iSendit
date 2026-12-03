@@ -5,10 +5,11 @@ import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from '@
 import { Sheet, SheetContent, SheetDescription, SheetHeader, SheetTitle } from '@/components/ui/sheet';
 import { Skeleton } from '@/components/ui/skeleton';
 import { useMediaQuery } from '@/hooks/use-media-query';
+import { useI18n } from '@/i18n';
 import { cn } from '@/lib/utils';
 import { useTarefa } from '../queries';
 import { useAtualizarStatus } from '../mutations';
-import { getTipo, STATUS, STATUS_ORDEM } from '../constants';
+import { getTipo, rotuloTipo, STATUS, STATUS_ORDEM } from '../constants';
 import { formatDate, formatKey, formatValue, isAccept, splitList } from '../format';
 import { ScriptBlock } from './script-block';
 import { StatusBadge, TipoIcon } from './status-badge';
@@ -50,8 +51,11 @@ const ORDEM_OBJETO = ['localidade', 'ip', 'mascara', 'fqdn', 'membros', 'descric
 
 const vazio = (v) => v === null || v === undefined || (typeof v === 'string' && v.trim() === '');
 
-/** Monta a lista de campos { key, label, value, list?, wide? } na ordem certa para o tipo. */
-function buildFields(task) {
+/** Monta a lista de campos { key, label, value, list?, wide? } na ordem certa para o tipo. `i18n` = useI18n(). */
+function buildFields(task, i18n) {
+  const { t } = i18n;
+  const rotulo = (key) => formatKey(key, t);
+  const valor = (key, raw) => formatValue(key, raw, i18n);
   const isRegra = task.type === 'regrafw';
   const ordem = isRegra ? ORDEM_REGRA : ORDEM_OBJETO;
   const usados = new Set();
@@ -68,24 +72,24 @@ function buildFields(task) {
     if (key === 'nat') {
       usados.add('nat');
       // NAT só faz sentido (e só entra no script) quando a ação é accept.
-      if (isRegra && isAccept(task.acao) && !vazio(raw)) push('nat', formatKey('nat'), formatValue('nat', raw));
+      if (isRegra && isAccept(task.acao) && !vazio(raw)) push('nat', rotulo('nat'), valor('nat', raw));
       continue;
     }
     if (key === 'ip' && task.type === 'ip') {
       // IP + máscara num campo só: 10.0.0.0/24
       usados.add('mascara');
-      const mascara = formatValue('mascara', task.mascara);
-      push('ip', 'Endereço', vazio(raw) ? '' : `${raw}${mascara}`, { mono: true });
+      const mascara = valor('mascara', task.mascara);
+      push('ip', t('tarefas.detalhe.endereco'), vazio(raw) ? '' : `${raw}${mascara}`, { mono: true });
       continue;
     }
     if (key === 'mascara' && usados.has('mascara')) continue;
     if (LISTAS.has(key)) {
       usados.add(key);
       const items = splitList(raw);
-      if (items.length) fields.push({ key, label: formatKey(key), value: items, list: true, wide: items.length > 3 });
+      if (items.length) fields.push({ key, label: rotulo(key), value: items, list: true, wide: items.length > 3 });
       continue;
     }
-    push(key, formatKey(key), formatValue(key, raw), {
+    push(key, rotulo(key), valor(key, raw), {
       wide: LARGURA_TOTAL.has(key),
       mono: ['interface_origem', 'interface_destino', 'fqdn', 'ip'].includes(key),
     });
@@ -94,7 +98,7 @@ function buildFields(task) {
   // Qualquer outro campo não previsto vai no fim (sem perder informação).
   for (const [key, raw] of Object.entries(task)) {
     if (OCULTOS.has(key) || usados.has(key) || vazio(raw) || typeof raw === 'object') continue;
-    push(key, formatKey(key), formatValue(key, raw));
+    push(key, rotulo(key), valor(key, raw));
   }
 
   return fields;
@@ -128,9 +132,10 @@ function Field({ field }) {
 }
 
 function DetailSkeleton() {
+  const { t } = useI18n();
   return (
     <div role="status" aria-live="polite" className="space-y-6">
-      <span className="sr-only">Carregando detalhes…</span>
+      <span className="sr-only">{t('tarefas.detalhe.carregando')}</span>
       <div className="grid grid-cols-1 gap-4 sm:grid-cols-2">
         {Array.from({ length: 6 }).map((_, i) => (
           <div key={i} className="space-y-2">
@@ -146,6 +151,7 @@ function DetailSkeleton() {
 
 /** Select de status (Pai). A mudança é otimista: a linha e o painel mudam na hora (ver useAtualizarStatus). */
 function StatusSelect({ taskId, status }) {
+  const { t } = useI18n();
   const atualizar = useAtualizarStatus();
   const saving = atualizar.isPending && atualizar.variables?.taskId === taskId;
 
@@ -159,11 +165,11 @@ function StatusSelect({ taskId, status }) {
   return (
     <div className="flex flex-wrap items-center gap-3">
       <Label htmlFor={`status-${taskId}`} className="text-sm">
-        Status
+        {t('tarefas.detalhe.status')}
       </Label>
       <Select value={conhecido ?? ''} onValueChange={handleChange} disabled={saving}>
         <SelectTrigger id={`status-${taskId}`} className="h-10 min-w-48" aria-busy={saving}>
-          <SelectValue placeholder="Escolha o status" />
+          <SelectValue placeholder={t('tarefas.detalhe.escolhaStatus')} />
         </SelectTrigger>
         <SelectContent position="popper">
           {STATUS_ORDEM.map((value) => {
@@ -173,7 +179,7 @@ function StatusSelect({ taskId, status }) {
               <SelectItem key={value} value={value}>
                 <span className={cn('size-2 rounded-full', s.dot)} aria-hidden="true" />
                 <Icon className="size-4" aria-hidden="true" />
-                {s.label}
+                {t(s.chave)}
               </SelectItem>
             );
           })}
@@ -182,7 +188,7 @@ function StatusSelect({ taskId, status }) {
       {saving && (
         <span className="inline-flex items-center gap-1.5 text-xs text-muted-foreground" role="status">
           <Loader2 className="size-4 animate-spin" aria-hidden="true" />
-          Salvando…
+          {t('tarefas.detalhe.salvando')}
         </span>
       )}
     </div>
@@ -196,20 +202,16 @@ function StatusSelect({ taskId, status }) {
  * ao passar o mouse na linha), abre completo e sem requisição.
  */
 export function TaskDetailSheet({ task, role, open, onOpenChange }) {
+  const i18n = useI18n();
+  const { t, locale } = i18n;
   const isDesktop = useMediaQuery('(min-width: 768px)');
   const taskId = task?.id;
   const detalhe = useTarefa(taskId, task, { enabled: open });
 
   const temDetalhe = detalhe.data !== undefined && !detalhe.isPlaceholderData;
   const state =
-    taskId === undefined || taskId === null
-      ? 'idle'
-      : temDetalhe
-        ? 'ready'
-        : detalhe.isError
-          ? 'error'
-          : 'loading';
-  const error = detalhe.error?.message || 'Erro ao buscar os detalhes da tarefa';
+    taskId === undefined || taskId === null ? 'idle' : temDetalhe ? 'ready' : detalhe.isError ? 'error' : 'loading';
+  const error = detalhe.error?.message || t('app.erros.buscarTarefa');
   const load = () => detalhe.refetch();
 
   // Resumo da lista + detalhe. O status otimista está nos dois caches (lista e detalhe).
@@ -217,7 +219,7 @@ export function TaskDetailSheet({ task, role, open, onOpenChange }) {
 
   const tipo = getTipo(merged.type);
   const isPai = role === 'pai';
-  const fields = state === 'ready' ? buildFields(merged) : [];
+  const fields = state === 'ready' ? buildFields(merged, i18n) : [];
 
   return (
     <Sheet open={open} onOpenChange={onOpenChange}>
@@ -228,16 +230,16 @@ export function TaskDetailSheet({ task, role, open, onOpenChange }) {
         <SheetHeader className="gap-3 border-b p-4 pr-12 sm:p-6 sm:pr-14">
           <div className="flex items-center gap-2 text-xs font-medium text-muted-foreground">
             <TipoIcon type={merged.type} />
-            <span>{tipo.label}</span>
+            <span>{rotuloTipo(t, tipo)}</span>
           </div>
-          <SheetTitle className="text-lg leading-snug break-words">{merged.nome || 'Sem nome'}</SheetTitle>
+          <SheetTitle className="text-lg leading-snug break-words">{merged.nome || t('app.semNome')}</SheetTitle>
           <SheetDescription asChild>
             <div className="flex flex-wrap items-center gap-x-4 gap-y-2 text-sm text-muted-foreground">
               <StatusBadge status={merged.status} />
               {merged.created_at && (
                 <span className="inline-flex items-center gap-1.5">
                   <CalendarClock className="size-4" aria-hidden="true" />
-                  {formatDate(merged.created_at)}
+                  {formatDate(merged.created_at, locale)}
                 </span>
               )}
               {merged.localidade && (
@@ -258,7 +260,7 @@ export function TaskDetailSheet({ task, role, open, onOpenChange }) {
 
         <div className="flex-1 space-y-6 overflow-y-auto p-4 sm:p-6">
           {isPai && taskId !== undefined && (
-            <section aria-label="Alterar status" className="rounded-lg border bg-muted/40 p-3">
+            <section aria-label={t('tarefas.detalhe.alterarStatus')} className="rounded-lg border bg-muted/40 p-3">
               <StatusSelect taskId={taskId} status={merged.status} />
             </section>
           )}
@@ -273,7 +275,7 @@ export function TaskDetailSheet({ task, role, open, onOpenChange }) {
               </p>
               <Button variant="outline" className="h-10" onClick={load}>
                 <RotateCw aria-hidden="true" />
-                Tentar de novo
+                {t('app.tentarDeNovo')}
               </Button>
             </div>
           )}
@@ -282,7 +284,7 @@ export function TaskDetailSheet({ task, role, open, onOpenChange }) {
             <>
               <section aria-labelledby="detalhe-campos">
                 <h3 id="detalhe-campos" className="sr-only">
-                  Campos da tarefa
+                  {t('tarefas.detalhe.campos')}
                 </h3>
                 {fields.length ? (
                   <dl className="m-0 grid grid-cols-1 gap-x-6 gap-y-4 sm:grid-cols-2">
@@ -291,14 +293,14 @@ export function TaskDetailSheet({ task, role, open, onOpenChange }) {
                     ))}
                   </dl>
                 ) : (
-                  <p className="text-sm text-muted-foreground">Nenhum detalhe adicional.</p>
+                  <p className="text-sm text-muted-foreground">{t('tarefas.detalhe.nenhumDetalhe')}</p>
                 )}
               </section>
 
               {isPai && !vazio(merged.script) && (
                 <section aria-labelledby="detalhe-script" className="space-y-2">
                   <h3 id="detalhe-script" className="text-sm font-semibold">
-                    Script FortiOS
+                    {t('tarefas.detalhe.script')}
                   </h3>
                   <ScriptBlock script={merged.script} formato={merged.script_formato} />
                 </section>

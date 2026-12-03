@@ -1,47 +1,25 @@
-/** Formatação dos campos de tarefa para exibição. */
+/**
+ * Formatação dos campos de tarefa para exibição, no idioma ativo.
+ * `t` e `locale` vêm do useI18n(); os valores gravados (0/1, 'accept', status) nunca mudam.
+ */
 
-const DATE_FMT = new Intl.DateTimeFormat('pt-BR', {
-  day: '2-digit',
-  month: '2-digit',
-  year: 'numeric',
-  hour: '2-digit',
-  minute: '2-digit',
-});
+const OPCOES_DATA = { day: '2-digit', month: '2-digit', year: 'numeric', hour: '2-digit', minute: '2-digit' };
+const formatadores = new Map();
 
-/** dd/mm/aaaa hh:mm (com ano). */
-export function formatDate(value) {
+/** Data e hora com ano, no formato do locale (pt-BR: 03/12/2026 14:05; en-US: 12/03/2026 02:05 PM). */
+export function formatDate(value, locale = 'pt-BR') {
   if (!value) return '';
   const date = new Date(value);
   if (Number.isNaN(date.getTime())) return String(value);
-  return DATE_FMT.format(date).replace(',', '');
+  if (!formatadores.has(locale)) formatadores.set(locale, new Intl.DateTimeFormat(locale, OPCOES_DATA));
+  return formatadores.get(locale).format(date).replace(',', '');
 }
 
-const LABELS = {
-  created_at: 'Criado em',
-  type: 'Tipo',
-  nome: 'Nome',
-  localidade: 'Localidade',
-  descricao: 'Descrição',
-  observacao: 'Observação',
-  acao: 'Ação',
-  nat: 'NAT',
-  porta: 'Porta(s)',
-  interface_origem: 'Interface de origem',
-  interface_destino: 'Interface de destino',
-  objeto_origem: 'Objetos de origem',
-  objeto_destino: 'Objetos de destino',
-  user: 'Usuário(s)',
-  grupo: 'Grupo(s)',
-  ip: 'IP',
-  mascara: 'Máscara',
-  fqdn: 'FQDN',
-  membros: 'Membros',
-  empresa_origem: 'Empresa solicitante',
-  script: 'Script',
-};
-
-export function formatKey(key) {
-  if (LABELS[key]) return LABELS[key];
+/** Rótulo de uma coluna da tarefa (`tarefas.rotulos.*`); coluna desconhecida vira "Nome da coluna". */
+export function formatKey(key, t) {
+  const chave = `tarefas.rotulos.${key}`;
+  const rotulo = t(chave);
+  if (rotulo !== chave) return rotulo;
   const text = String(key).replace(/_/g, ' ');
   return text.charAt(0).toUpperCase() + text.slice(1).toLowerCase();
 }
@@ -55,13 +33,13 @@ function isOn(value) {
 }
 
 /** NAT gravado como 0/1 (ou 'enable'/'disable' em dados antigos). Corrige o bug B4. */
-export function formatNat(value) {
-  return isOn(value) ? 'Ativado' : 'Desativado';
+export function formatNat(value, t) {
+  return t(isOn(value) ? 'tarefas.valores.natAtivado' : 'tarefas.valores.natDesativado');
 }
 
 /** Ação gravada como 1 (accept) / 0 (deny). */
-export function formatAcao(value) {
-  return isOn(value) ? 'Permitir (accept)' : 'Negar (deny)';
+export function formatAcao(value, t) {
+  return t(isOn(value) ? 'tarefas.valores.accept' : 'tarefas.valores.deny');
 }
 
 export const isAccept = isOn;
@@ -75,15 +53,16 @@ export function splitList(value) {
     .filter(Boolean);
 }
 
-export function formatValue(key, value) {
+/** `{ t, locale }` do useI18n(). */
+export function formatValue(key, value, { t, locale }) {
   if (value === null || value === undefined || value === '') return '';
   switch (key) {
     case 'created_at':
-      return formatDate(value);
+      return formatDate(value, locale);
     case 'nat':
-      return formatNat(value);
+      return formatNat(value, t);
     case 'acao':
-      return formatAcao(value);
+      return formatAcao(value, t);
     case 'mascara': {
       const m = String(value).replace('/', '');
       return m ? `/${m}` : '';

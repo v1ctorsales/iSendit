@@ -4,6 +4,7 @@ import { enviarEmail, escapeHtml } from '../mailer.js';
 import { cidrToMask } from '../net.js';
 import { buildObjetoScript, buildPolicyScript, cleanAlias, escapeFortiValue, separarLista } from '../fortios/script.js';
 import { emSegundoPlano } from '../segundo-plano.js';
+import { bloco, idiomaValido, m } from '../i18n.js';
 import { falhaNoBanco, supabase } from '../supabase.js';
 import { chave, CONTROLE, STATUS, taskId, texto, textoOpcional } from '../validar.js';
 
@@ -64,7 +65,7 @@ const DATA_ISO = /^\d{4}-\d{2}-\d{2}[T ]\d{2}:\d{2}:\d{2}(\.\d{1,6})?(Z|[+-]\d{2
 function decodificarCursor(cursor) {
   const [criado, id, ...resto] = Buffer.from(cursor, 'base64url').toString('utf8').split('|');
   if (resto.length || !DATA_ISO.test(criado ?? '') || !/^\d{1,18}$/.test(id ?? '')) {
-    throw new HttpError(400, 'Cursor de paginação inválido.', 'validacao');
+    throw new HttpError(400, 'validacao.cursorInvalido', 'validacao');
   }
   return { criado, id };
 }
@@ -90,19 +91,22 @@ async function contarPorStatus(sessao) {
 }
 
 const listaSchema = z.object({
-  status: z.enum(STATUS, { error: 'Status inválido.' }).nullish(),
+  status: z.enum(STATUS, { error: m('validacao.statusInvalido') }).nullish(),
   busca: z
-    .string({ error: 'A busca deve ser um texto.' })
+    .string({ error: m('validacao.buscaTexto') })
     .trim()
-    .max(100, 'A busca deve ter no máximo 100 caracteres.')
-    .refine((v) => !CONTROLE.test(v), 'A busca não pode ter quebra de linha.')
+    .max(100, m('validacao.buscaMax', { max: 100 }))
+    .refine((v) => !CONTROLE.test(v), m('validacao.buscaLinha'))
     .nullish(),
-  cursor: z.string({ error: 'Cursor de paginação inválido.' }).max(200, 'Cursor de paginação inválido.').nullish(),
+  cursor: z
+    .string({ error: m('validacao.cursorInvalido') })
+    .max(200, m('validacao.cursorInvalido'))
+    .nullish(),
   limite: z.coerce
-    .number({ error: 'Limite inválido.' })
-    .int('Limite inválido.')
-    .min(1, 'Limite inválido.')
-    .max(LIMITE_MAXIMO, `O limite máximo é ${LIMITE_MAXIMO}.`)
+    .number({ error: m('validacao.limiteInvalido') })
+    .int(m('validacao.limiteInvalido'))
+    .min(1, m('validacao.limiteInvalido'))
+    .max(LIMITE_MAXIMO, m('validacao.limiteMax', { max: LIMITE_MAXIMO }))
     .nullish()
     .transform((v) => v ?? LIMITE_PADRAO),
 });
@@ -117,19 +121,22 @@ const listaSchema = z.object({
  */
 async function filhaEPai(sessao) {
   const ids = [sessao.sub, sessao.pai].filter(Boolean);
-  const { data, error } = await supabase.from('empresas').select('uuid, nome, email, empresaPai_uuid').in('uuid', ids);
+  const { data, error } = await supabase
+    .from('empresas')
+    .select('uuid, nome, email, empresaPai_uuid, idioma')
+    .in('uuid', ids);
   if (error) throw falhaNoBanco('Erro ao obter as empresas da tarefa', error);
 
   const filha = data?.find((e) => e.uuid === sessao.sub);
-  if (!filha) throw new HttpError(404, 'Empresa não encontrada.', 'nao_encontrada');
+  if (!filha) throw new HttpError(404, 'empresa.naoEncontrada', 'nao_encontrada');
   if (!filha.empresaPai_uuid) {
-    throw new HttpError(403, 'Sua empresa não está vinculada a uma empresa Pai.', 'sem_pai');
+    throw new HttpError(403, 'empresa.semPai', 'sem_pai');
   }
   if (filha.empresaPai_uuid !== sessao.pai) {
-    throw new HttpError(401, 'Os dados da sua empresa mudaram. Entre novamente.', 'sessao_invalida');
+    throw new HttpError(401, 'empresa.dadosMudaram', 'sessao_invalida');
   }
   const pai = data.find((e) => e.uuid === filha.empresaPai_uuid);
-  if (!pai) throw new HttpError(403, 'A empresa Pai vinculada não foi encontrada.', 'sem_pai');
+  if (!pai) throw new HttpError(403, 'empresa.paiNaoEncontrada', 'sem_pai');
 
   return { filha, pai };
 }
@@ -151,60 +158,64 @@ const preScript = (script) =>
     script
   )}</pre>`;
 
-const observacaoHtml = (obs) =>
+const observacaoHtml = (obs, rotulo) =>
   obs && obs.trim() !== ''
     ? `
 <hr />
-<p><strong>Observação:</strong></p>
+<p><strong>${escapeHtml(rotulo)}</strong></p>
 <p style="background-color: #f0f0f0; padding: 10px; white-space: pre-wrap;">${escapeHtml(obs)}</p>`
     : '';
 
-const campo = (rotulo, valor) => `<p><strong>${rotulo}:</strong> "${escapeHtml(valor)}"</p>`;
+const campo = (rotulo, valor) => `<p><strong>${escapeHtml(rotulo)}:</strong> "${escapeHtml(valor)}"</p>`;
+
+/** Textos do e-mail para a Pai, no idioma salvo DA PAI (`empresas.idioma`; null = pt-BR), nunca no da Filha. */
+const textosDoEmail = (pai) => bloco(idiomaValido(pai.idioma), 'email.tarefa');
+const comTipo = (modelo, tipo) => modelo.replace('{tipo}', tipo);
 
 /** Valor que vai para uma linha do script: sem quebra de linha nem caractere de controle (S8). */
 const linha = (rotulo, opts) => texto(rotulo, { ...opts, linha: true });
 const linhaOpcional = (rotulo, opts) => textoOpcional(rotulo, { ...opts, linha: true });
 
 const regraSchema = z.object({
-  nomeRegra: linha('o nome da regra', { max: MAX_NOME_POLICY }),
-  porta: linha('a porta', { max: 4000 }),
-  interfaceOrigem: linha('a interface de origem', { max: 200 }),
-  interfaceDestino: linha('a interface de destino', { max: 200 }),
-  objetoorigem: linha('o objeto de origem', { max: 4000 }),
-  objetodestino: linha('o objeto de destino', { max: 4000 }),
-  objetouser: linhaOpcional('os usuários', { max: 4000 }),
-  objetogrupo: linhaOpcional('os grupos', { max: 4000 }),
-  desc: linhaOpcional('a descrição', { max: 1000 }),
+  nomeRegra: linha('nomeRegra', { max: MAX_NOME_POLICY }),
+  porta: linha('porta', { max: 4000 }),
+  interfaceOrigem: linha('interfaceOrigem', { max: 200 }),
+  interfaceDestino: linha('interfaceDestino', { max: 200 }),
+  objetoorigem: linha('objetoOrigem', { max: 4000 }),
+  objetodestino: linha('objetoDestino', { max: 4000 }),
+  objetouser: linhaOpcional('usuarios', { max: 4000 }),
+  objetogrupo: linhaOpcional('grupos', { max: 4000 }),
+  desc: linhaOpcional('descricao', { max: 1000 }),
   // A observação só vai para o e-mail e a tarefa (nunca para o script): aceita várias linhas.
-  obs: textoOpcional('a observação', { max: 4000 }),
-  action: z.enum(['accept', 'deny'], { error: 'A ação deve ser accept ou deny.' }),
-  localidade: chave('a localidade'),
-  nat: z.enum(['enable', 'disable'], { error: 'O NAT deve ser enable ou disable.' }).default('disable'),
+  obs: textoOpcional('observacao', { max: 4000 }),
+  action: z.enum(['accept', 'deny'], { error: m('validacao.acao') }),
+  localidade: chave('localidade'),
+  nat: z.enum(['enable', 'disable'], { error: m('validacao.nat') }).default('disable'),
 });
 
 const IPV4 = /^(25[0-5]|2[0-4]\d|1\d\d|[1-9]?\d)(\.(25[0-5]|2[0-4]\d|1\d\d|[1-9]?\d)){3}$/;
 
 const objetoSchema = z
   .object({
-    formType: z.enum(['ip', 'fqdn', 'addressGroup'], { error: 'Tipo de objeto inválido.' }),
-    nomeObj: linha('o nome do objeto', { max: MAX_NOME_OBJETO }),
-    ip: textoOpcional('o IP', { max: 15 }),
-    masc: textoOpcional('a máscara', { max: 3 }),
-    fqdn: linhaOpcional('o FQDN', { max: 255 }),
-    membros: linhaOpcional('os membros', { max: 4000 }),
-    desc: linhaOpcional('a descrição', { max: MAX_COMENTARIO_OBJETO }),
-    obs: textoOpcional('a observação', { max: 4000 }),
-    localidade: chave('a localidade'),
+    formType: z.enum(['ip', 'fqdn', 'addressGroup'], { error: m('validacao.tipoObjeto') }),
+    nomeObj: linha('nomeObjeto', { max: MAX_NOME_OBJETO }),
+    ip: textoOpcional('ip', { max: 15 }),
+    masc: textoOpcional('mascara', { max: 3 }),
+    fqdn: linhaOpcional('fqdn', { max: 255 }),
+    membros: linhaOpcional('membros', { max: 4000 }),
+    desc: linhaOpcional('descricao', { max: MAX_COMENTARIO_OBJETO }),
+    obs: textoOpcional('observacao', { max: 4000 }),
+    localidade: chave('localidade'),
   })
   .superRefine((v, ctx) => {
     const erro = (path, message) => ctx.addIssue({ code: 'custom', path: [path], message });
     if (v.formType === 'ip') {
-      if (!IPV4.test(v.ip)) erro('ip', 'Informe um IP válido.');
-      if (!/^\/(3[0-2]|[12]?\d)$/.test(v.masc)) erro('masc', 'Informe a máscara no formato /0 a /32.');
+      if (!IPV4.test(v.ip)) erro('ip', m('validacao.ip'));
+      if (!/^\/(3[0-2]|[12]?\d)$/.test(v.masc)) erro('masc', m('validacao.mascara'));
     }
-    if (v.formType === 'fqdn' && !v.fqdn) erro('fqdn', 'Informe o FQDN.');
+    if (v.formType === 'fqdn' && !v.fqdn) erro('fqdn', m('validacao.fqdn'));
     if (v.formType === 'addressGroup' && separarLista(v.membros).length === 0) {
-      erro('membros', 'Escolha ao menos um membro.');
+      erro('membros', m('validacao.membros'));
     }
   });
 
@@ -270,7 +281,7 @@ export const tasksActions = {
         .eq(colunaDona(sessao.papel), sessao.sub)
         .maybeSingle();
       if (error) throw falhaNoBanco('Erro ao buscar a tarefa', error);
-      if (!data) throw new HttpError(404, 'Tarefa não encontrada', 'nao_encontrada');
+      if (!data) throw new HttpError(404, 'tarefas.naoEncontrada', 'nao_encontrada');
       return { task: data };
     },
   },
@@ -278,7 +289,7 @@ export const tasksActions = {
   createRegra: {
     papeis: ['filha'],
     schema: regraSchema,
-    run: async ({ input, sessao }) => {
+    run: async ({ input, sessao, t }) => {
       const { filha, pai } = await filhaEPai(sessao);
       const interfaceOrigem = cleanAlias(input.interfaceOrigem);
       const interfaceDestino = cleanAlias(input.interfaceDestino);
@@ -318,40 +329,42 @@ export const tasksActions = {
         .single();
       if (error) throw falhaNoBanco('Erro ao salvar a tarefa de regra', error);
 
+      const e = textosDoEmail(pai);
+      const c = e.campos;
       await avisarPai({
         type: 'createRegra',
         to: pai.email,
-        subject: '[ISENDIT] Nova solicitação de regra de Firewall criada',
+        subject: e.assuntoRegra,
         html: `
-        <h2>Script para a criação da regra:</h2>
+        <h2>${escapeHtml(e.scriptRegra)}</h2>
         ${preScript(script)}
-        Mais informações em: <a href="https://www.isendit.com.br" target="_blank" rel="noopener">https://www.isendit.com.br</a><hr />
-        <h2>Informações detalhadas:</h2>
-        ${campo('Localidade', input.localidade)}
-        ${campo('Nome da Regra', input.nomeRegra)}
-        ${campo('Interface Origem', interfaceOrigem)}
-        ${campo('Interface Destino', interfaceDestino)}
-        ${campo('Objeto Origem', input.objetoorigem)}
-        ${campo('Grupo(s)', input.objetogrupo)}
-        ${campo('User(s)', input.objetouser)}
-        ${campo('Objeto Destino', input.objetodestino)}
-        ${campo('Ação', input.action === 'accept' ? 'Aceitar' : 'Recusar')}
-        ${campo('Porta', input.porta)}
-        ${campo('NAT', natBinary === 1 ? 'Ativado' : 'Desativado')}
-        ${campo('Descrição', input.desc)}
-        ${observacaoHtml(input.obs)}
+        ${escapeHtml(e.maisInfo)} <a href="https://www.isendit.com.br" target="_blank" rel="noopener">https://www.isendit.com.br</a><hr />
+        <h2>${escapeHtml(e.detalhes)}</h2>
+        ${campo(c.localidade, input.localidade)}
+        ${campo(c.nomeRegra, input.nomeRegra)}
+        ${campo(c.interfaceOrigem, interfaceOrigem)}
+        ${campo(c.interfaceDestino, interfaceDestino)}
+        ${campo(c.objetoOrigem, input.objetoorigem)}
+        ${campo(c.grupos, input.objetogrupo)}
+        ${campo(c.usuarios, input.objetouser)}
+        ${campo(c.objetoDestino, input.objetodestino)}
+        ${campo(c.acao, input.action === 'accept' ? e.aceitar : e.recusar)}
+        ${campo(c.porta, input.porta)}
+        ${campo(c.nat, natBinary === 1 ? e.natAtivado : e.natDesativado)}
+        ${campo(c.descricao, input.desc)}
+        ${observacaoHtml(input.obs, e.observacao)}
         <hr />
-        <p>Este email foi enviado através da plataforma iSendit</p>`,
+        <p>${escapeHtml(e.rodape)}</p>`,
       });
 
-      return { message: 'Regra de firewall enviada.', taskId: tarefa.id };
+      return { message: t('tarefas.regraEnviada'), taskId: tarefa.id };
     },
   },
 
   createObjeto: {
     papeis: ['filha'],
     schema: objetoSchema,
-    run: async ({ input, sessao }) => {
+    run: async ({ input, sessao, t }) => {
       const { formType, nomeObj, localidade } = input;
       const ehIp = formType === 'ip';
 
@@ -370,7 +383,7 @@ export const tasksActions = {
         return Boolean(data?.length);
       };
       const [{ filha, pai }, jaExiste] = await Promise.all([filhaEPai(sessao), duplicado()]);
-      if (jaExiste) throw new HttpError(409, 'Já existe um objeto com esse nome nesta localidade', 'duplicado');
+      if (jaExiste) throw new HttpError(409, 'tarefas.objetoDuplicado', 'duplicado');
 
       const script = buildObjetoScript(input);
 
@@ -423,27 +436,29 @@ export const tasksActions = {
       }
 
       const label = TIPO_OBJETO_LABEL[formType];
+      const e = textosDoEmail(pai);
+      const c = e.campos;
       await avisarPai({
         type: 'createObjeto',
         to: pai.email,
-        subject: `[ISENDIT] Nova solicitação de configuração de ${label}`,
+        subject: comTipo(e.assuntoObjeto, label),
         html: `
-                    <h2>Script para a criação de ${label}:</h2>
+                    <h2>${escapeHtml(comTipo(e.scriptObjeto, label))}</h2>
                     ${preScript(script)}
                     <hr />
-                    <h2>Informações detalhadas:</h2>
-                    ${observacaoHtml(input.obs)}
-                    ${campo('Localidade', localidade)}
-                    ${campo('Nome do Objeto', nomeObj)}
-                    ${formType === 'fqdn' ? campo('FQDN', input.fqdn) : ''}
-                    ${formType === 'addressGroup' ? campo('Membros', separarLista(input.membros).join(', ')) : ''}
-                    ${ehIp ? `${campo('IP', input.ip)}${campo('Máscara', input.masc)}` : ''}
-                    ${campo('Descrição', input.desc)}
+                    <h2>${escapeHtml(e.detalhes)}</h2>
+                    ${observacaoHtml(input.obs, e.observacao)}
+                    ${campo(c.localidade, localidade)}
+                    ${campo(c.nomeObjeto, nomeObj)}
+                    ${formType === 'fqdn' ? campo(c.fqdn, input.fqdn) : ''}
+                    ${formType === 'addressGroup' ? campo(c.membros, separarLista(input.membros).join(', ')) : ''}
+                    ${ehIp ? `${campo(c.ip, input.ip)}${campo(c.mascara, input.masc)}` : ''}
+                    ${campo(c.descricao, input.desc)}
                     <hr />
-                    <p>Este email foi enviado através da plataforma iSendit</p>`,
+                    <p>${escapeHtml(e.rodape)}</p>`,
       });
 
-      return { message: 'Objeto enviado.', taskId: tarefa.id };
+      return { message: t('tarefas.objetoEnviado'), taskId: tarefa.id };
     },
   },
 
@@ -451,9 +466,9 @@ export const tasksActions = {
     papeis: ['pai'],
     schema: z.object({
       taskId,
-      status: z.enum(STATUS, { error: 'Status inválido.' }),
+      status: z.enum(STATUS, { error: m('validacao.statusInvalido') }),
     }),
-    run: async ({ input, sessao }) => {
+    run: async ({ input, sessao, t }) => {
       const { data, error } = await supabase
         .from('tasks')
         .update({ status: input.status })
@@ -462,7 +477,7 @@ export const tasksActions = {
         .select('id, status');
       if (error) throw falhaNoBanco('Erro ao atualizar a tarefa', error);
       // De outra empresa ou inexistente: mesma resposta (S2).
-      if (!data?.length) throw new HttpError(404, 'Tarefa não encontrada', 'nao_encontrada');
+      if (!data?.length) throw new HttpError(404, 'tarefas.naoEncontrada', 'nao_encontrada');
 
       // B14: cancelar tira do inventário o objeto que a tarefa tinha criado. Voltar de "cancelado"
       // para outro status NÃO recria o objeto (ele só volta com um novo import ou uma nova tarefa).
@@ -476,14 +491,14 @@ export const tasksActions = {
         if (erroObjetos) throw falhaNoBanco('Erro ao remover o objeto da tarefa cancelada', erroObjetos);
       }
 
-      return { message: 'Tarefa atualizada com sucesso', task: data[0] };
+      return { message: t('tarefas.atualizada'), task: data[0] };
     },
   },
 
   delete: {
     papeis: ['pai'],
     schema: z.object({ taskId }),
-    run: async ({ input, sessao }) => {
+    run: async ({ input, sessao, t }) => {
       const { data, error } = await supabase
         .from('tasks')
         .delete()
@@ -491,8 +506,8 @@ export const tasksActions = {
         .eq('empresa_destino_uuid', sessao.sub)
         .select('id');
       if (error) throw falhaNoBanco('Erro ao apagar a tarefa', error);
-      if (!data?.length) throw new HttpError(404, 'Tarefa não encontrada', 'nao_encontrada');
-      return { message: 'Tarefa deletada com sucesso' };
+      if (!data?.length) throw new HttpError(404, 'tarefas.naoEncontrada', 'nao_encontrada');
+      return { message: t('tarefas.apagada') };
     },
   },
 };

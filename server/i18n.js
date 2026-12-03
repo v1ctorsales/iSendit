@@ -1,0 +1,364 @@
+/*
+ * Mensagens do servidor em pt-BR e inglês (docs/i18n.md, "Mensagens do servidor").
+ *
+ * - O idioma da requisição vem do header `X-Idioma` (`pt-BR` | `en`; qualquer outro valor = pt-BR).
+ * - `HttpError(status, 'chave.da.mensagem', code, vars)`: o texto sai do dicionário no idioma da requisição.
+ *   Um texto que não é chave (ex.: testes) passa como está.
+ * - Schemas zod são montados uma vez, no carregamento do módulo, então as mensagens deles são marcadores
+ *   (`m('validacao.informe', { rotulo: 'porta' })`) que o `defineEndpoint` traduz no idioma da requisição.
+ * - `{rotulo}` é a chave de um rótulo (`rotulos.*`, com artigo em pt-BR: "a porta"); `{Rotulo}` é o mesmo
+ *   com a primeira letra maiúscula.
+ * - O `code` de cada erro nunca muda com o idioma: o front decide por ele, não pelo texto.
+ */
+
+export const IDIOMAS = ['pt-BR', 'en'];
+export const IDIOMA_PADRAO = 'pt-BR';
+
+/** Valor do header `X-Idioma` (ou de `empresas.idioma`) → idioma suportado; qualquer outra coisa = pt-BR. */
+export function idiomaValido(valor) {
+  const v = Array.isArray(valor) ? valor[0] : valor;
+  return IDIOMAS.includes(v) ? v : IDIOMA_PADRAO;
+}
+
+export const idiomaDaRequisicao = (req) => idiomaValido(req?.headers?.['x-idioma']);
+
+const MENSAGENS = {
+  'pt-BR': {
+    http: {
+      jsonInvalido: 'O corpo da requisição não é um JSON válido.',
+      jsonObjeto: 'O corpo da requisição deve ser um objeto JSON.',
+      configuracao: 'Servidor sem configuração. Avise o administrador.',
+      metodo: 'Método não permitido',
+      contentType: 'Envie o corpo como application/json.',
+      acaoDesconhecida: 'Ação desconhecida',
+      semToken: 'Faça login para continuar.',
+      sessaoInvalida: 'Sua sessão expirou. Entre novamente.',
+      papel: 'Você não tem permissão para esta ação.',
+      dadosInvalidos: 'Dados inválidos.',
+      interno: 'Erro interno',
+    },
+    empresa: {
+      semPai: 'Sua empresa não está vinculada a uma empresa Pai.',
+      naoEncontrada: 'Empresa não encontrada.',
+      dadosMudaram: 'Os dados da sua empresa mudaram. Entre novamente.',
+      paiNaoEncontrada: 'A empresa Pai vinculada não foi encontrada.',
+    },
+    rotulos: {
+      link: 'o link',
+      email: 'o e-mail',
+      nomeRegra: 'o nome da regra',
+      porta: 'a porta',
+      interfaceOrigem: 'a interface de origem',
+      interfaceDestino: 'a interface de destino',
+      objetoOrigem: 'o objeto de origem',
+      objetoDestino: 'o objeto de destino',
+      usuarios: 'os usuários',
+      grupos: 'os grupos',
+      descricao: 'a descrição',
+      observacao: 'a observação',
+      localidade: 'a localidade',
+      nomeObjeto: 'o nome do objeto',
+      ip: 'o IP',
+      mascara: 'a máscara',
+      fqdn: 'o FQDN',
+      membros: 'os membros',
+      nomeLocalidade: 'o nome da localidade',
+      novoNome: 'o novo nome',
+      nomeInterface: 'o nome da interface',
+    },
+    validacao: {
+      informe: 'Informe {rotulo}.',
+      max: '{Rotulo} deve ter no máximo {max} caracteres.',
+      deveSerTexto: '{Rotulo} deve ser um texto.',
+      umaLinha: '{Rotulo} não pode ter quebra de linha nem caracteres de controle.',
+      tarefaInvalida: 'Tarefa inválida.',
+      statusInvalido: 'Status inválido.',
+      buscaTexto: 'A busca deve ser um texto.',
+      buscaMax: 'A busca deve ter no máximo {max} caracteres.',
+      buscaLinha: 'A busca não pode ter quebra de linha.',
+      cursorInvalido: 'Cursor de paginação inválido.',
+      limiteInvalido: 'Limite inválido.',
+      limiteMax: 'O limite máximo é {max}.',
+      acao: 'A ação deve ser accept ou deny.',
+      nat: 'O NAT deve ser enable ou disable.',
+      tipoObjeto: 'Tipo de objeto inválido.',
+      ip: 'Informe um IP válido.',
+      mascara: 'Informe a máscara no formato /0 a /32.',
+      fqdn: 'Informe o FQDN.',
+      membros: 'Escolha ao menos um membro.',
+      idioma: 'Idioma inválido. Use pt-BR, en ou null (automático).',
+      senhaObrigatoria: 'A senha é obrigatória.',
+      novaSenha: 'Informe a nova senha.',
+      senhaMin: 'A senha deve ter pelo menos {min} caracteres.',
+      senhaMax: 'A senha deve ter no máximo {max} caracteres.',
+      arquivoConteudo: 'Envie o conteúdo do arquivo.',
+      arquivoVazio: 'O arquivo está vazio.',
+    },
+    conta: {
+      loginInvalido: 'Usuário ou senha incorretos',
+      esqueci: 'Se esse email estiver cadastrado, as instruções de recuperação foram enviadas com sucesso!',
+      linkInvalido: 'Link inválido ou expirado. Peça um novo em "Esqueci minha senha".',
+      senhaRedefinida: 'Senha redefinida com sucesso!',
+      preferenciasSalvas: 'Preferências salvas.',
+    },
+    tarefas: {
+      naoEncontrada: 'Tarefa não encontrada',
+      regraEnviada: 'Regra de firewall enviada.',
+      objetoEnviado: 'Objeto enviado.',
+      objetoDuplicado: 'Já existe um objeto com esse nome nesta localidade',
+      atualizada: 'Tarefa atualizada com sucesso',
+      apagada: 'Tarefa deletada com sucesso',
+    },
+    rede: {
+      localidadeNaoEncontrada: 'Localidade não encontrada.',
+      localidadeDuplicada: 'Já existe uma localidade com esse nome',
+      localidadeCriada: 'Localidade criada com sucesso',
+      localidadeAtualizada: 'Localidade atualizada com sucesso',
+      localidadeExcluida: 'Localidade, interfaces e objetos excluídos com sucesso',
+      arquivoGrande: 'O arquivo passa de 4 MB. Exporte só as seções necessárias.',
+      nadaParaImportar: 'Nenhum dado encontrado para importar.',
+      importado: 'Interfaces e objetos importados com sucesso.',
+      interfaceDuplicada: 'Já existe uma interface com esse nome nessa localidade',
+      interfaceCriada: 'Interface criada com sucesso',
+      interfaceAtualizada: 'Interface atualizada com sucesso',
+      interfaceNaoEncontrada: 'Interface não encontrada.',
+      interfaceExcluida: 'Interface excluída com sucesso',
+    },
+    email: {
+      reset: {
+        assunto: 'Recuperação de Senha',
+        intro: 'Você solicitou a recuperação de senha. Clique no link abaixo para resetar sua senha:',
+        link: 'Resetar senha',
+        rodape:
+          'Este link é válido por 30 minutos e só pode ser usado uma vez. Se você não fez essa solicitação, ignore este e-mail.',
+      },
+      tarefa: {
+        assuntoRegra: '[ISENDIT] Nova solicitação de regra de Firewall criada',
+        assuntoObjeto: '[ISENDIT] Nova solicitação de configuração de {tipo}',
+        scriptRegra: 'Script para a criação da regra:',
+        scriptObjeto: 'Script para a criação de {tipo}:',
+        maisInfo: 'Mais informações em:',
+        detalhes: 'Informações detalhadas:',
+        observacao: 'Observação:',
+        rodape: 'Este email foi enviado através da plataforma iSendit',
+        campos: {
+          localidade: 'Localidade',
+          nomeRegra: 'Nome da Regra',
+          interfaceOrigem: 'Interface Origem',
+          interfaceDestino: 'Interface Destino',
+          objetoOrigem: 'Objeto Origem',
+          grupos: 'Grupo(s)',
+          usuarios: 'User(s)',
+          objetoDestino: 'Objeto Destino',
+          acao: 'Ação',
+          porta: 'Porta',
+          nat: 'NAT',
+          descricao: 'Descrição',
+          nomeObjeto: 'Nome do Objeto',
+          fqdn: 'FQDN',
+          membros: 'Membros',
+          ip: 'IP',
+          mascara: 'Máscara',
+        },
+        aceitar: 'Aceitar',
+        recusar: 'Recusar',
+        natAtivado: 'Ativado',
+        natDesativado: 'Desativado',
+      },
+    },
+  },
+
+  en: {
+    http: {
+      jsonInvalido: 'The request body is not valid JSON.',
+      jsonObjeto: 'The request body must be a JSON object.',
+      configuracao: 'The server is not configured. Please contact the administrator.',
+      metodo: 'Method not allowed',
+      contentType: 'Send the body as application/json.',
+      acaoDesconhecida: 'Unknown action',
+      semToken: 'Log in to continue.',
+      sessaoInvalida: 'Your session has expired. Please log in again.',
+      papel: "You don't have permission to do this.",
+      dadosInvalidos: 'Invalid data.',
+      interno: 'Internal error',
+    },
+    empresa: {
+      semPai: 'Your company is not linked to a parent company.',
+      naoEncontrada: 'Company not found.',
+      dadosMudaram: "Your company's details have changed. Please log in again.",
+      paiNaoEncontrada: 'The linked parent company was not found.',
+    },
+    rotulos: {
+      link: 'the link',
+      email: 'the email',
+      nomeRegra: 'the rule name',
+      porta: 'the service',
+      interfaceOrigem: 'the source interface',
+      interfaceDestino: 'the destination interface',
+      objetoOrigem: 'the source object',
+      objetoDestino: 'the destination object',
+      usuarios: 'the users',
+      grupos: 'the groups',
+      descricao: 'the description',
+      observacao: 'the note',
+      localidade: 'the site',
+      nomeObjeto: 'the object name',
+      ip: 'the IP',
+      mascara: 'the mask',
+      fqdn: 'the FQDN',
+      membros: 'the members',
+      nomeLocalidade: 'the site name',
+      novoNome: 'the new name',
+      nomeInterface: 'the interface name',
+    },
+    validacao: {
+      informe: 'Enter {rotulo}.',
+      max: '{Rotulo} must be at most {max} characters.',
+      deveSerTexto: '{Rotulo} must be text.',
+      umaLinha: '{Rotulo} cannot contain line breaks or control characters.',
+      tarefaInvalida: 'Invalid task.',
+      statusInvalido: 'Invalid status.',
+      buscaTexto: 'The search must be text.',
+      buscaMax: 'The search must be at most {max} characters.',
+      buscaLinha: 'The search cannot contain line breaks.',
+      cursorInvalido: 'Invalid pagination cursor.',
+      limiteInvalido: 'Invalid limit.',
+      limiteMax: 'The maximum limit is {max}.',
+      acao: 'The action must be accept or deny.',
+      nat: 'NAT must be enable or disable.',
+      tipoObjeto: 'Invalid object type.',
+      ip: 'Enter a valid IP address.',
+      mascara: 'Enter the mask as /0 to /32.',
+      fqdn: 'Enter the FQDN.',
+      membros: 'Pick at least one member.',
+      idioma: 'Invalid language. Use pt-BR, en or null (automatic).',
+      senhaObrigatoria: 'The password is required.',
+      novaSenha: 'Enter the new password.',
+      senhaMin: 'The password must be at least {min} characters.',
+      senhaMax: 'The password must be at most {max} characters.',
+      arquivoConteudo: 'Send the file content.',
+      arquivoVazio: 'The file is empty.',
+    },
+    conta: {
+      loginInvalido: 'Incorrect email or password',
+      esqueci: 'If this email is registered, the recovery instructions have been sent.',
+      linkInvalido: 'Invalid or expired link. Request a new one under "Forgot password".',
+      senhaRedefinida: 'Password reset successfully!',
+      preferenciasSalvas: 'Preferences saved.',
+    },
+    tarefas: {
+      naoEncontrada: 'Task not found',
+      regraEnviada: 'Firewall rule submitted.',
+      objetoEnviado: 'Address object submitted.',
+      objetoDuplicado: 'An object with this name already exists on this site',
+      atualizada: 'Task updated',
+      apagada: 'Task deleted',
+    },
+    rede: {
+      localidadeNaoEncontrada: 'Site not found.',
+      localidadeDuplicada: 'A site with this name already exists',
+      localidadeCriada: 'Site created',
+      localidadeAtualizada: 'Site updated',
+      localidadeExcluida: 'Site, interfaces and objects deleted',
+      arquivoGrande: 'The file is larger than 4 MB. Export only the sections you need.',
+      nadaParaImportar: 'No data found to import.',
+      importado: 'Interfaces and objects imported.',
+      interfaceDuplicada: 'An interface with this name already exists on this site',
+      interfaceCriada: 'Interface created',
+      interfaceAtualizada: 'Interface updated',
+      interfaceNaoEncontrada: 'Interface not found.',
+      interfaceExcluida: 'Interface deleted',
+    },
+    email: {
+      reset: {
+        assunto: 'Password recovery',
+        intro: 'You asked to recover your password. Click the link below to reset it:',
+        link: 'Reset password',
+        rodape:
+          "This link is valid for 30 minutes and can be used only once. If you didn't ask for this, ignore this email.",
+      },
+      tarefa: {
+        assuntoRegra: '[ISENDIT] New firewall rule request',
+        assuntoObjeto: '[ISENDIT] New {tipo} request',
+        scriptRegra: 'Script to create the rule:',
+        scriptObjeto: 'Script to create the {tipo}:',
+        maisInfo: 'More information at:',
+        detalhes: 'Details:',
+        observacao: 'Note:',
+        rodape: 'This email was sent by the iSendIt platform',
+        campos: {
+          localidade: 'Site',
+          nomeRegra: 'Rule name',
+          interfaceOrigem: 'Source interface',
+          interfaceDestino: 'Destination interface',
+          objetoOrigem: 'Source object',
+          grupos: 'Group(s)',
+          usuarios: 'User(s)',
+          objetoDestino: 'Destination object',
+          acao: 'Action',
+          porta: 'Service',
+          nat: 'NAT',
+          descricao: 'Description',
+          nomeObjeto: 'Object name',
+          fqdn: 'FQDN',
+          membros: 'Members',
+          ip: 'IP',
+          mascara: 'Mask',
+        },
+        aceitar: 'accept',
+        recusar: 'deny',
+        natAtivado: 'Enabled',
+        natDesativado: 'Disabled',
+      },
+    },
+  },
+};
+
+function resolver(dicionario, chave) {
+  return chave
+    .split('.')
+    .reduce((atual, parte) => (atual && typeof atual === 'object' ? atual[parte] : undefined), dicionario);
+}
+
+const maiuscula = (s) => (s ? s.charAt(0).toUpperCase() + s.slice(1) : s);
+
+/** `true` se a chave existe no dicionário pt-BR (a base). */
+export const ehChave = (chave) => typeof resolver(MENSAGENS[IDIOMA_PADRAO], chave) === 'string';
+
+/** Texto da chave no idioma, com `{vars}`. Chave ausente no idioma cai no pt-BR; ausente nos dois, a própria chave. */
+export function msg(idioma, chave, vars = {}) {
+  const dic = MENSAGENS[idiomaValido(idioma)];
+  const modelo = resolver(dic, chave) ?? resolver(MENSAGENS[IDIOMA_PADRAO], chave);
+  if (typeof modelo !== 'string') return chave;
+  const valores = { ...vars };
+  if (typeof vars.rotulo === 'string') {
+    const rotulo = resolver(dic, `rotulos.${vars.rotulo}`) ?? vars.rotulo;
+    valores.rotulo = rotulo;
+    valores.Rotulo = maiuscula(rotulo);
+  }
+  return modelo.replace(/\{(\w+)\}/g, (inteiro, nome) => (nome in valores ? String(valores[nome]) : inteiro));
+}
+
+/** Objeto inteiro de uma área (ex.: rótulos do e-mail), no idioma. */
+export function bloco(idioma, chave) {
+  return resolver(MENSAGENS[idiomaValido(idioma)], chave) ?? resolver(MENSAGENS[IDIOMA_PADRAO], chave);
+}
+
+const MARCADOR = '\u0000i18n:';
+
+/** Mensagem de schema zod: um marcador que o `defineEndpoint` traduz no idioma da requisição. */
+export const m = (chave, vars) => `${MARCADOR}${JSON.stringify([chave, vars ?? {}])}`;
+
+/** Marcador → texto no idioma. Qualquer outro texto passa como está. */
+export function traduzir(idioma, texto) {
+  if (typeof texto !== 'string' || !texto.startsWith(MARCADOR)) return texto;
+  try {
+    const [chave, vars] = JSON.parse(texto.slice(MARCADOR.length));
+    return msg(idioma, chave, vars);
+  } catch {
+    return texto;
+  }
+}
+
+/** Para os testes de paridade entre os idiomas. */
+export const _MENSAGENS = MENSAGENS;

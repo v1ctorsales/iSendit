@@ -2,6 +2,7 @@ import { useEffect, useMemo, useRef, useState } from 'react';
 import { Check, Copy } from 'lucide-react';
 import { toast } from 'sonner';
 import { Button } from '@/components/ui/button';
+import { useI18n } from '@/i18n';
 import { copyText } from '@/lib/clipboard';
 import { scriptToText } from '../script-to-text';
 
@@ -56,6 +57,7 @@ function HighlightedLine({ line }) {
  * nada como HTML.
  */
 export function ScriptBlock({ script, formato = 'html' }) {
+  const { t } = useI18n();
   const text = useMemo(
     () => (formato === 'texto' ? String(script ?? '').replace(/\r\n?/g, '\n') : scriptToText(script)),
     [script, formato]
@@ -72,10 +74,10 @@ export function ScriptBlock({ script, formato = 'html' }) {
       setCopied(true);
       clearTimeout(timer.current);
       timer.current = setTimeout(() => setCopied(false), 2000);
-      toast.success('Script copiado');
+      toast.success(t('tarefas.script.copiadoRotulo'));
     } catch (error) {
       console.error('Erro ao copiar o script:', error);
-      toast.error('Não foi possível copiar o script');
+      toast.error(t('tarefas.script.erroCopiar'));
     }
   };
 
@@ -86,14 +88,14 @@ export function ScriptBlock({ script, formato = 'html' }) {
         size="sm"
         onClick={handleCopy}
         className="absolute top-2 right-2 z-10 h-8 bg-white/10 text-[#F8F8F2] backdrop-blur hover:bg-white/20 focus-visible:ring-[#BD93F9]/60"
-        aria-label={copied ? 'Script copiado' : 'Copiar script'}
+        aria-label={t(copied ? 'tarefas.script.copiadoRotulo' : 'tarefas.script.copiarRotulo')}
       >
         {copied ? <Check aria-hidden="true" /> : <Copy aria-hidden="true" />}
-        {copied ? 'Copiado' : 'Copiar'}
+        {t(copied ? 'tarefas.script.copiado' : 'tarefas.script.copiar')}
       </Button>
       <pre
         tabIndex={0}
-        aria-label="Script FortiOS"
+        aria-label={t('tarefas.script.rotulo')}
         className="m-0 overflow-x-auto p-4 pt-12 font-mono text-[13px] leading-relaxed text-[#F8F8F2] outline-none focus-visible:ring-2 focus-visible:ring-[#BD93F9]/60 focus-visible:ring-inset"
       >
         <code className="font-mono">

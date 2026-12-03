@@ -22,8 +22,27 @@ Técnico, direto e honesto. Falamos com profissionais de rede e segurança: eles
 Regras fixas:
 - Nada de SLA, tempo de resposta, uptime, certificações, depoimentos, logos de clientes ou números que não podemos provar.
 - Recurso que não existe leva o selo **Em breve** (componente `EmBreveBadge`).
-- FortiGate, FortiOS e Fortinet só para descrever compatibilidade. Nunca o logo da Fortinet. O rodapé sempre traz "iSendIt não é afiliado à Fortinet, Inc." (`SITE.avisoFortinet`).
+- FortiGate, FortiOS e Fortinet só para descrever compatibilidade. Nunca o logo da Fortinet. O rodapé sempre traz "iSendIt não é afiliado à Fortinet, Inc." (`comum.site.avisoFortinet` nos dicionários; em inglês, "iSendIt is not affiliated with Fortinet, Inc.").
 - Nomes: **iSendIt** (I maiúsculo no fim), empresa **Pai**, empresa **filha**.
+
+## Tom de voz em inglês
+
+O site público também sai em inglês, para MSPs e times de rede fora do Brasil (textos em `src/i18n/dicionarios/en/`).
+Não é tradução palavra por palavra: escreva como um engenheiro de rede escreveria. As regras fixas valem igual
+(nada de SLA, números inventados ou depoimentos; "Coming soon" nunca vira disponível; o aviso da Fortinet no rodapé).
+
+| Faça | Não faça |
+|---|---|
+| "Firewall change requests that arrive with the script ready." | "Revolutionize your security operations with AI." |
+| "The team that manages the firewall" / "the client or branch that requests the change". "Parent company" e "child company" só onde o papel precisa de nome (Como funciona). | "Parent company" e "child company" no texto de marketing; "mother company", "daughter company". |
+| "FortiOS CLI script", "managed firewall", "location" (localidade). | "Site" para localidade (confunde com o site), "seamless integration". |
+| "Try Pro free for 14 days, no credit card." | "Start your FREE trial NOW!!!" |
+| Frases curtas, voz ativa, "you", inglês americano (color, canceled). | Exclamações, CAIXA ALTA, contrações forçadas ou gírias. |
+
+Exemplos (pt-BR → en):
+1. "Pedidos de regra de firewall que já chegam com o script pronto" → "Firewall change requests that arrive with the script ready".
+2. "Só a empresa Pai paga. Empresas filhas são ilimitadas em todos os planos." → "Only the team that manages the firewall pays. Clients and branches are unlimited on every plan."
+3. "O iSendIt não se conecta ao FortiGate: quem aplica é sempre o seu time." → "iSendIt never connects to the FortiGate: your team always applies the change."
 
 ## Logo
 
@@ -75,6 +94,6 @@ Branco sobre `#AD49E1` fica em 4,4:1 (abaixo de AA para texto pequeno): por isso
 ## Como mostrar o produto
 
 - Use **componentes reais** (como o `PedidoMockup` do hero), não prints borrados nem telas inventadas.
-- Scripts de exemplo seguem **exatamente** o formato gerado hoje (`docs/api.md` → `sendFormFW` / `sendFormData`): `edit 0`, portas em maiúsculas, `set nat` só com `accept`. Os exemplos ficam em `src/features/site/exemplos.js`.
+- Scripts de exemplo seguem **exatamente** o formato gerado hoje (`docs/api.md` → `createRegra` / `createObjeto`): `edit 0`, portas em maiúsculas, `set nat` só com `accept`. Os exemplos ficam em `src/features/site/exemplos.js`.
 - Dados de exemplo fictícios e neutros (`FILIAL-RJ-PARA-ERP`, `SRV_ERP`, `LAN`, `WAN`). Nunca nomes de clientes reais.
 - Animações só de entrada (fade/slide curto) e desligadas com `prefers-reduced-motion`.

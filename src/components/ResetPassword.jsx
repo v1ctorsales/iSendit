@@ -8,26 +8,29 @@ import { Button, buttonVariants } from '@/components/ui/button';
 import { Input } from '@/components/ui/input';
 import { Label } from '@/components/ui/label';
 import { Skeleton } from '@/components/ui/skeleton';
+import { useI18n } from '@/i18n';
 import { cn } from '@/lib/utils';
 
 const MIN_LENGTH = 6;
 const REDIRECT_MS = 2000;
 
 function Regra({ ok, children }) {
+  const { t } = useI18n();
   return (
     <li className={cn('flex items-center gap-2 text-sm', ok ? 'text-success' : 'text-muted-foreground')}>
       {ok ? <Check className="size-4" aria-hidden="true" /> : <Circle className="size-4" aria-hidden="true" />}
       <span>{children}</span>
-      <span className="sr-only">{ok ? '(atendida)' : '(pendente)'}</span>
+      <span className="sr-only">{ok ? t('auth.reset.atendida') : t('auth.reset.pendente')}</span>
     </li>
   );
 }
 
 function LinkLogin({ variant = 'outline' }) {
+  const { t } = useI18n();
   return (
     <Link to="/login" className={cn(buttonVariants({ variant }), 'h-10 w-full')}>
       <ArrowLeft aria-hidden="true" />
-      Voltar para o login
+      {t('auth.reset.voltarLogin')}
     </Link>
   );
 }
@@ -35,6 +38,8 @@ function LinkLogin({ variant = 'outline' }) {
 const ResetPassword = () => {
   const [searchParams] = useSearchParams();
   const navigate = useNavigate();
+  const { t } = useI18n();
+  const r = (chave, vars) => t(`auth.reset.${chave}`, vars);
   const token = searchParams.get('token');
 
   const validacao = useValidarReset(token);
@@ -61,17 +66,24 @@ const ResetPassword = () => {
 
   const handleSubmit = async (e) => {
     e.preventDefault();
-    if (!temTamanho) return toast.error(`A senha deve ter pelo menos ${MIN_LENGTH} caracteres.`);
-    if (!saoIguais) return toast.error('As senhas não coincidem.');
+    if (!temTamanho) return toast.error(r('erroTamanho', { n: MIN_LENGTH }));
+    if (!saoIguais) return toast.error(r('erroIguais'));
 
     setIsSubmitting(true);
     try {
       await gravarSenha({ token, newPassword: password });
       setDone(true);
-      toast.success('Senha redefinida com sucesso!');
+      toast.success(r('sucesso'));
       redirectTimer.current = setTimeout(() => navigate('/login', { replace: true }), REDIRECT_MS);
     } catch (error) {
-      toast.error(error.message || 'Ocorreu um erro ao redefinir a senha.');
+      // Erros conhecidos no idioma ativo; os de validação do servidor ainda vêm em pt-BR (fase 2).
+      const mensagem =
+        error.code === 'reset_invalido'
+          ? r('invalidoToast')
+          : error.status === 0
+            ? t('comum.erros.conexao')
+            : error.message || r('erroPadrao');
+      toast.error(mensagem);
       setIsSubmitting(false);
     }
   };
@@ -81,7 +93,7 @@ const ResetPassword = () => {
   if (tokenStatus === 'validating') {
     conteudo = (
       <div role="status" aria-live="polite" className="space-y-5">
-        <span className="sr-only">Validando o link…</span>
+        <span className="sr-only">{r('validando')}</span>
         <Skeleton className="h-4 w-24" />
         <Skeleton className="h-10 w-full" />
         <Skeleton className="h-4 w-32" />
@@ -95,10 +107,8 @@ const ResetPassword = () => {
         <div role="alert" className="flex items-start gap-3 rounded-md bg-destructive/10 p-4 text-sm text-destructive">
           <TriangleAlert className="mt-0.5 size-5 shrink-0" aria-hidden="true" />
           <div className="space-y-1">
-            <p className="font-medium">Link inválido ou expirado</p>
-            <p className="text-foreground/80">
-              Solicite um novo link em “Esqueci minha senha”, na tela de login. O link vale por 30 minutos.
-            </p>
+            <p className="font-medium">{r('invalidoTitulo')}</p>
+            <p className="text-foreground/80">{r('invalidoTexto')}</p>
           </div>
         </div>
         <LinkLogin variant="default" />
@@ -110,8 +120,8 @@ const ResetPassword = () => {
         <div role="status" className="flex items-start gap-3 rounded-md bg-success/10 p-4 text-sm">
           <CheckCircle2 className="mt-0.5 size-5 shrink-0 text-success" aria-hidden="true" />
           <div className="space-y-1">
-            <p className="font-medium">Senha redefinida</p>
-            <p className="text-muted-foreground">Levando você para o login…</p>
+            <p className="font-medium">{r('redefinida')}</p>
+            <p className="text-muted-foreground">{r('levando')}</p>
           </div>
         </div>
         <LinkLogin />
@@ -121,7 +131,7 @@ const ResetPassword = () => {
     conteudo = (
       <form onSubmit={handleSubmit} className="space-y-5" noValidate>
         <div className="space-y-2">
-          <Label htmlFor="reset-senha">Nova senha</Label>
+          <Label htmlFor="reset-senha">{r('novaSenha')}</Label>
           <Input
             id="reset-senha"
             type="password"
@@ -136,7 +146,7 @@ const ResetPassword = () => {
           />
         </div>
         <div className="space-y-2">
-          <Label htmlFor="reset-confirmar">Confirme a senha</Label>
+          <Label htmlFor="reset-confirmar">{r('confirmar')}</Label>
           <Input
             id="reset-confirmar"
             type="password"
@@ -152,13 +162,13 @@ const ResetPassword = () => {
         </div>
 
         <ul id="reset-regras" aria-live="polite" className="space-y-1.5 rounded-md bg-muted p-3">
-          <Regra ok={temTamanho}>Pelo menos {MIN_LENGTH} caracteres</Regra>
-          <Regra ok={saoIguais}>As duas senhas são iguais</Regra>
+          <Regra ok={temTamanho}>{r('regraTamanho', { n: MIN_LENGTH })}</Regra>
+          <Regra ok={saoIguais}>{r('regraIguais')}</Regra>
         </ul>
 
         <Button type="submit" className="h-10 w-full" disabled={!podeEnviar}>
           {isSubmitting && <Loader2 className="animate-spin" aria-hidden="true" />}
-          {isSubmitting ? 'Redefinindo…' : 'Redefinir senha'}
+          {isSubmitting ? r('redefinindo') : r('redefinir')}
         </Button>
 
         <p className="text-center text-sm">
@@ -166,7 +176,7 @@ const ResetPassword = () => {
             to="/login"
             className="rounded-sm text-muted-foreground underline-offset-4 outline-none hover:text-foreground hover:underline focus-visible:ring-[3px] focus-visible:ring-ring/50"
           >
-            Voltar para o login
+            {r('voltarLogin')}
           </Link>
         </p>
       </form>
@@ -176,8 +186,8 @@ const ResetPassword = () => {
   return (
     <AuthLayout>
       <div className="mb-8 space-y-2 text-center lg:text-left">
-        <h1 className="text-2xl font-semibold tracking-tight">Redefinir senha</h1>
-        <p className="text-sm text-muted-foreground">Crie uma nova senha para acessar o iSendIt.</p>
+        <h1 className="text-2xl font-semibold tracking-tight">{r('titulo')}</h1>
+        <p className="text-sm text-muted-foreground">{r('subtitulo')}</p>
       </div>
       {conteudo}
     </AuthLayout>

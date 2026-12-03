@@ -4,9 +4,11 @@ import { FormSection, InlineError } from '@/components/forms/form-layout';
 import { Button } from '@/components/ui/button';
 import { Skeleton } from '@/components/ui/skeleton';
 import { useLocalidades } from '@/features/rede/hooks';
+import { useI18n } from '@/i18n';
 import { ComoExportar, ImportarDialog } from './importar-dialog';
 
 export function ImportarTab() {
+  const { t } = useI18n();
   const { data, loading, error, reload } = useLocalidades();
   // A localidade fica guardada ao fechar, para o título não sumir durante a animação.
   const [alvo, setAlvo] = useState('');
@@ -14,16 +16,20 @@ export function ImportarTab() {
 
   return (
     <FormSection
-      title="Importar config do FortiGate"
+      title={t('configuracoes.importar.titulo')}
       icon={FileUp}
-      description="Lê zonas, interfaces (com alias), firewall address e addrgrp da saída do console e grava na localidade."
+      description={t('configuracoes.importar.descricao')}
     >
       <ComoExportar />
 
       {error ? (
         <InlineError message={error} onRetry={reload} />
       ) : loading ? (
-        <ul className="grid gap-3 sm:grid-cols-2" aria-busy="true" aria-label="Carregando localidades">
+        <ul
+          className="grid gap-3 sm:grid-cols-2"
+          aria-busy="true"
+          aria-label={t('configuracoes.importar.carregandoLocalidades')}
+        >
           {[0, 1].map((i) => (
             <li key={i} className="flex items-center gap-3 rounded-lg border p-3">
               <Skeleton className="size-9" />
@@ -34,7 +40,7 @@ export function ImportarTab() {
         </ul>
       ) : data.length === 0 ? (
         <p className="rounded-lg border border-dashed px-4 py-8 text-center text-sm text-muted-foreground">
-          Nenhuma localidade cadastrada. Crie uma na aba Localidades para importar o config.
+          {t('configuracoes.importar.semLocalidades')}
         </p>
       ) : (
         <ul className="grid gap-3 sm:grid-cols-2">
@@ -52,11 +58,11 @@ export function ImportarTab() {
                   setAlvo(nome);
                   setOpen(true);
                 }}
-                aria-label={`Importar config para ${nome}`}
+                aria-label={t('configuracoes.importar.importarPara', { localidade: nome })}
               >
                 <Upload aria-hidden="true" />
-                <span className="sm:hidden">Importar</span>
-                <span className="max-sm:hidden">Importar config</span>
+                <span className="sm:hidden">{t('configuracoes.importar.importar')}</span>
+                <span className="max-sm:hidden">{t('configuracoes.importar.importarConfig')}</span>
               </Button>
             </li>
           ))}

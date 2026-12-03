@@ -1,4 +1,5 @@
 import { useMemo } from 'react';
+import { useI18n } from '@/i18n';
 import { splitAlias } from '@/lib/interfaces';
 import { Combobox } from './combobox';
 
@@ -7,6 +8,7 @@ import { Combobox } from './combobox';
  * o valor continua o nome original (é o que o backend espera e limpa no script).
  */
 export function InterfaceSelect({ interfaces, ...props }) {
+  const { t } = useI18n();
   const options = useMemo(
     () =>
       interfaces.map((i) => {
@@ -18,9 +20,9 @@ export function InterfaceSelect({ interfaces, ...props }) {
   return (
     <Combobox
       options={options}
-      placeholder="Selecione uma interface"
-      searchPlaceholder="Buscar interface ou alias…"
-      emptyText="Nenhuma interface encontrada."
+      placeholder={t('formularios.seletores.interface')}
+      searchPlaceholder={t('formularios.seletores.buscarInterface')}
+      emptyText={t('formularios.seletores.nenhumaInterface')}
       {...props}
     />
   );

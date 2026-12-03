@@ -2,14 +2,15 @@ import { z } from 'zod';
 import { empresaDona } from '../empresa.js';
 import { HttpError } from '../http.js';
 import { parseFortigateConfig } from '../fortios/parser.js';
+import { m } from '../i18n.js';
 import { falhaNoBanco, supabase } from '../supabase.js';
 import { chave, texto } from '../validar.js';
 
 /** Limite do arquivo importado. O corpo de uma função na Vercel aceita até 4,5 MB. */
 export const IMPORT_MAX_BYTES = 4 * 1024 * 1024;
 
-const nomeLocalidade = (rotulo = 'a localidade') => chave(rotulo);
-const nomeInterface = (rotulo = 'o nome da interface') => chave(rotulo);
+const nomeLocalidade = (rotulo = 'localidade') => chave(rotulo);
+const nomeInterface = (rotulo = 'nomeInterface') => chave(rotulo);
 
 async function contar(tabela, filtros) {
   let q = supabase.from(tabela).select('id').limit(1);
@@ -24,9 +25,9 @@ async function contar(tabela, filtros) {
  * viram HttpError; o resto vira 500 sem detalhe (falhaNoBanco).
  */
 function erroDoBanco(contexto, error) {
-  if (error?.code === 'IS404') return new HttpError(404, 'Localidade não encontrada.', 'nao_encontrada');
+  if (error?.code === 'IS404') return new HttpError(404, 'rede.localidadeNaoEncontrada', 'nao_encontrada');
   if (error?.code === 'IS409' || error?.code === '23505') {
-    return new HttpError(409, 'Já existe uma localidade com esse nome', 'duplicado');
+    return new HttpError(409, 'rede.localidadeDuplicada', 'duplicado');
   }
   return falhaNoBanco(contexto, error);
 }
@@ -54,40 +55,40 @@ export const localidadesActions = {
 
   create: {
     papeis: ['pai'],
-    schema: z.object({ nome: texto('o nome da localidade') }),
-    run: async ({ input, sessao }) => {
+    schema: z.object({ nome: texto('nomeLocalidade') }),
+    run: async ({ input, sessao, t }) => {
       // O UNIQUE (empresa, nome) do banco garante a unicidade (23505 → 409), sem consulta antes.
       const { error } = await supabase.from('localidades').insert([{ nome: input.nome, empresa: sessao.sub }]);
       if (error) throw erroDoBanco('Erro ao criar localidade', error);
-      return { success: true, message: 'Localidade criada com sucesso' };
+      return { success: true, message: t('rede.localidadeCriada') };
     },
   },
 
   rename: {
     papeis: ['pai'],
-    schema: z.object({ oldName: nomeLocalidade(), newName: texto('o novo nome') }),
-    run: async ({ input, sessao }) => {
+    schema: z.object({ oldName: nomeLocalidade(), newName: texto('novoNome') }),
+    run: async ({ input, sessao, t }) => {
       // Uma transação: localidade + interfaces + objetos + tarefas da Pai passam para o nome novo (B7).
       const total = await rpc(
         'renomear_localidade',
         { p_empresa: sessao.sub, p_antigo: input.oldName, p_novo: input.newName },
         'Erro ao renomear localidade'
       );
-      return { message: 'Localidade atualizada com sucesso', ...total };
+      return { message: t('rede.localidadeAtualizada'), ...total };
     },
   },
 
   delete: {
     papeis: ['pai'],
     schema: z.object({ nome: nomeLocalidade() }),
-    run: async ({ input, sessao }) => {
+    run: async ({ input, sessao, t }) => {
       // Uma transação: interfaces, objetos e a localidade (B7). As tarefas ficam (histórico com o nome).
       const total = await rpc(
         'excluir_localidade',
         { p_empresa: sessao.sub, p_nome: input.nome },
         'Erro ao excluir localidade'
       );
-      return { success: true, message: 'Localidade, interfaces e objetos excluídos com sucesso', ...total };
+      return { success: true, message: t('rede.localidadeExcluida'), ...total };
     },
   },
 
@@ -95,16 +96,16 @@ export const localidadesActions = {
     papeis: ['pai'],
     schema: z.object({
       localidade: nomeLocalidade(),
-      conteudo: z.string({ error: 'Envie o conteúdo do arquivo.' }).min(1, 'O arquivo está vazio.'),
+      conteudo: z.string({ error: m('validacao.arquivoConteudo') }).min(1, m('validacao.arquivoVazio')),
     }),
-    run: async ({ input, sessao }) => {
+    run: async ({ input, sessao, t }) => {
       if (Buffer.byteLength(input.conteudo, 'utf8') > IMPORT_MAX_BYTES) {
-        throw new HttpError(413, 'O arquivo passa de 4 MB. Exporte só as seções necessárias.', 'arquivo_grande');
+        throw new HttpError(413, 'rede.arquivoGrande', 'arquivo_grande');
       }
 
       const { interfaces, objetos } = parseFortigateConfig(input.conteudo);
       if (interfaces.length === 0 && objetos.length === 0) {
-        throw new HttpError(400, 'Nenhum dado encontrado para importar.', 'vazio');
+        throw new HttpError(400, 'rede.nadaParaImportar', 'vazio');
       }
 
       // Uma ida ao banco, numa transação (B12): se algo falhar, nada muda. A função confere que a
@@ -122,7 +123,7 @@ export const localidadesActions = {
 
       return {
         success: true,
-        message: 'Interfaces e objetos importados com sucesso.',
+        message: t('rede.importado'),
         interfaces,
         objetos: objetos.map((o) => o.nome),
         objetosDeTarefaMantidos: total.objetos_de_tarefa_mantidos ?? 0,
@@ -152,27 +153,27 @@ export const interfacesActions = {
 
   create: {
     papeis: ['pai'],
-    schema: z.object({ localidade: nomeLocalidade(), nome: texto('o nome da interface') }),
-    run: async ({ input, sessao }) => {
+    schema: z.object({ localidade: nomeLocalidade(), nome: texto('nomeInterface') }),
+    run: async ({ input, sessao, t }) => {
       const empresa = sessao.sub;
       const { nome, localidade } = input;
       if (await contar('interfaces', { empresa, localidade, nome })) {
-        throw new HttpError(409, 'Já existe uma interface com esse nome nessa localidade', 'duplicado');
+        throw new HttpError(409, 'rede.interfaceDuplicada', 'duplicado');
       }
       const { error } = await supabase.from('interfaces').insert([{ nome, localidade, empresa }]);
       if (error) throw falhaNoBanco('Erro ao criar interface', error);
-      return { success: true, message: 'Interface criada com sucesso' };
+      return { success: true, message: t('rede.interfaceCriada') };
     },
   },
 
   rename: {
     papeis: ['pai'],
-    schema: z.object({ localidade: nomeLocalidade(), oldName: nomeInterface(), newName: texto('o novo nome') }),
-    run: async ({ input, sessao }) => {
+    schema: z.object({ localidade: nomeLocalidade(), oldName: nomeInterface(), newName: texto('novoNome') }),
+    run: async ({ input, sessao, t }) => {
       const empresa = sessao.sub;
       const { localidade, oldName, newName } = input;
       if (await contar('interfaces', { empresa, localidade, nome: newName })) {
-        throw new HttpError(409, 'Já existe uma interface com esse nome nessa localidade', 'duplicado');
+        throw new HttpError(409, 'rede.interfaceDuplicada', 'duplicado');
       }
       const { data, error } = await supabase
         .from('interfaces')
@@ -182,21 +183,21 @@ export const interfacesActions = {
         .eq('empresa', empresa)
         .select('id');
       if (error) throw falhaNoBanco('Erro ao atualizar interface', error);
-      if (!data?.length) throw new HttpError(404, 'Interface não encontrada.', 'nao_encontrada');
-      return { message: 'Interface atualizada com sucesso' };
+      if (!data?.length) throw new HttpError(404, 'rede.interfaceNaoEncontrada', 'nao_encontrada');
+      return { message: t('rede.interfaceAtualizada') };
     },
   },
 
   delete: {
     papeis: ['pai'],
     schema: z.object({ localidade: nomeLocalidade(), nome: nomeInterface() }),
-    run: async ({ input, sessao }) => {
+    run: async ({ input, sessao, t }) => {
       const { error } = await supabase
         .from('interfaces')
         .delete()
         .match({ nome: input.nome, localidade: input.localidade, empresa: sessao.sub });
       if (error) throw falhaNoBanco('Erro ao excluir interface', error);
-      return { success: true, message: 'Interface excluída com sucesso' };
+      return { success: true, message: t('rede.interfaceExcluida') };
     },
   },
 };

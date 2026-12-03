@@ -1,6 +1,9 @@
 /** Chama um handler da Vercel com req/res falsos e devolve { status, body, headers }. */
-export async function chamar(handler, { body = {}, token, method = 'POST', contentType = 'application/json' } = {}) {
-  const headers = {};
+export async function chamar(
+  handler,
+  { body = {}, token, method = 'POST', contentType = 'application/json', headers: extras = {} } = {}
+) {
+  const headers = { ...extras };
   if (contentType) headers['content-type'] = contentType;
   if (token) headers.authorization = `Bearer ${token}`;
 

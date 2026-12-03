@@ -1,8 +1,9 @@
 import { ArrowDown, ArrowRight, MapPin, Network } from 'lucide-react';
 import { Badge } from '@/components/ui/badge';
+import { useI18n } from '@/i18n';
 import { cn } from '@/lib/utils';
 
-import { EXEMPLO_REGRA, SCRIPT_REGRA } from '../exemplos';
+import { exemplosDo } from '../exemplos';
 
 const KEYWORDS = new Set(['config', 'edit', 'set', 'next', 'end']);
 const TOKEN_RE = /("(?:[^"\\]|\\.)*"?)|(\s+)|([^\s"]+)/g;
@@ -39,7 +40,9 @@ function Linha({ texto }) {
 }
 
 /** Bloco de código escuro (Dracula) com o script. Só leitura, sem botão de copiar. */
-export function ScriptPreview({ script, titulo = 'Script FortiOS', className }) {
+export function ScriptPreview({ script, titulo, className }) {
+  const { t } = useI18n();
+  titulo ??= t('site.mockup.scriptFortios');
   return (
     <figure className={cn('overflow-hidden rounded-xl bg-[#282A36] shadow-lg ring-1 ring-black/10', className)}>
       <figcaption className="flex items-center gap-2 border-b border-white/10 px-4 py-2.5 text-xs text-[#BFC3D9]">
@@ -86,50 +89,50 @@ function Chip({ children }) {
 
 /** Cartão de pedido (como a filha preenche) ligado ao script que a Pai recebe. */
 export function PedidoMockup({ className }) {
-  const r = EXEMPLO_REGRA;
+  const { t } = useI18n();
+  const { regra: r, scriptRegra } = exemplosDo(t);
+  const m = (chave) => t(`site.mockup.${chave}`);
   return (
-    <div
-      className={cn('relative grid gap-3', className)}
-      aria-label="Exemplo: pedido de regra e o script gerado"
-      role="group"
-    >
+    <div className={cn('relative grid gap-3', className)} aria-label={m('rotulo')} role="group">
       <div className="rounded-xl border bg-card p-4 shadow-md sm:p-5">
         <div className="mb-4 flex items-center justify-between gap-3">
           <div className="min-w-0">
-            <p className="text-[11px] font-medium tracking-wide text-muted-foreground uppercase">Pedido de regra</p>
+            <p className="text-[11px] font-medium tracking-wide text-muted-foreground uppercase">
+              {m('pedidoDeRegra')}
+            </p>
             <p className="truncate font-code text-sm font-semibold">{r.nome}</p>
           </div>
           <Badge className="shrink-0 border-transparent bg-status-aberto/15 text-[#0b5c99] dark:text-status-aberto">
-            Aberto
+            {m('aberto')}
           </Badge>
         </div>
         <dl className="grid gap-3 sm:grid-cols-2">
-          <Campo rotulo="Localidade">
+          <Campo rotulo={m('localidade')}>
             <MapPin className="size-3.5 text-brand-text" aria-hidden="true" />
             {r.localidade}
           </Campo>
-          <Campo rotulo="Interfaces">
+          <Campo rotulo={m('interfaces')}>
             <Network className="size-3.5 text-brand-text" aria-hidden="true" />
             <span className="font-code">{r.origem.interface}</span>
-            <ArrowRight className="size-3.5 text-muted-foreground" aria-label="para" />
+            <ArrowRight className="size-3.5 text-muted-foreground" aria-label={m('para')} />
             <span className="font-code">{r.destino.interface}</span>
           </Campo>
-          <Campo rotulo="Origem">
+          <Campo rotulo={m('origem')}>
             {r.origem.objetos.map((o) => (
               <Chip key={o}>{o}</Chip>
             ))}
           </Campo>
-          <Campo rotulo="Destino">
+          <Campo rotulo={m('destino')}>
             {r.destino.objetos.map((o) => (
               <Chip key={o}>{o}</Chip>
             ))}
           </Campo>
-          <Campo rotulo="Serviço">
+          <Campo rotulo={m('servico')}>
             {r.portas.map((p) => (
               <Chip key={p}>{p}</Chip>
             ))}
           </Campo>
-          <Campo rotulo="Ação">Permitir, com NAT</Campo>
+          <Campo rotulo={m('acao')}>{m('permitirComNat')}</Campo>
         </dl>
       </div>
       <div className="flex justify-center" aria-hidden="true">
@@ -137,7 +140,7 @@ export function PedidoMockup({ className }) {
           <ArrowDown className="size-4" />
         </span>
       </div>
-      <ScriptPreview script={SCRIPT_REGRA} titulo="Script FortiOS gerado" />
+      <ScriptPreview script={scriptRegra} titulo={m('scriptGerado')} />
     </div>
   );
 }

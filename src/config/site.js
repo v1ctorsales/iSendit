@@ -1,4 +1,5 @@
-// Dados do site público. Textos institucionais e contatos ficam aqui, fora dos componentes.
+// Dados do site público (domínio, contatos, navegação). Os textos (slogan, descrição, aviso da Fortinet,
+// rótulos) estão nos dicionários: src/i18n/dicionarios/<idioma>/comum.js e site.js.
 import { CONTATOS } from './contatos';
 
 /**
@@ -10,10 +11,6 @@ export const SITE_URL = 'https://isendit.com.br';
 
 export const SITE = {
   nome: 'iSendIt',
-  slogan: 'Pedidos de regra de firewall que já chegam com o script pronto.',
-  descricao:
-    'O iSendIt organiza pedidos de mudança em firewall FortiGate entre quem pede e quem administra: a filha pede com interfaces e objetos reais, a Pai recebe o script FortiOS pronto e acompanha o status.',
-  avisoFortinet: 'iSendIt não é afiliado à Fortinet, Inc. FortiGate, FortiOS e Fortinet são marcas da Fortinet, Inc.',
 };
 
 /** WhatsApp comercial (só dígitos, com DDI). */
@@ -42,18 +39,14 @@ export const REDES = [
   { id: 'youtube', nome: 'YouTube', url: '' },
 ].filter((r) => r.url);
 
-/** Navegação pública (cabeçalho e rodapé). */
+/** Navegação pública (cabeçalho e rodapé). Rótulo: `site.nav.<chave>`. */
 export const NAV_PUBLICA = [
-  { to: '/como-funciona', label: 'Como funciona' },
-  { to: '/precos', label: 'Preços' },
-  { to: '/contato', label: 'Contato' },
+  { to: '/como-funciona', chave: 'comoFunciona' },
+  { to: '/precos', chave: 'precos' },
+  { to: '/contato', chave: 'contato' },
 ];
 
-/** Interesses do formulário de contato (valor da query string ?interesse=). */
-export const INTERESSES = [
-  { value: 'teste-pro', label: 'Teste do Pro' },
-  { value: 'enterprise', label: 'Enterprise' },
-  { value: 'duvida', label: 'Dúvida' },
-];
+/** Interesses do formulário de contato (valor da query string ?interesse=). Rótulo: `site.contato.interesses.<valor>`. */
+export const INTERESSES = ['teste-pro', 'enterprise', 'duvida'];
 
 export { CONTATOS };

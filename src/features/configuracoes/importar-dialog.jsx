@@ -14,18 +14,23 @@ import {
 } from '@/components/ui/dialog';
 import { ScriptBlock } from '@/features/tarefas/components/script-block';
 import { IMPORT_MAX_BYTES, useImportarConfig } from '@/features/rede/mutations';
+import { useI18n } from '@/i18n';
 import { cn } from '@/lib/utils';
 import { SCRIPT_EXPORTACAO } from '@/config/fortigate';
 
-function formatBytes(bytes) {
-  if (bytes < 1024) return `${bytes} B`;
-  if (bytes < 1024 * 1024) return `${(bytes / 1024).toLocaleString('pt-BR', { maximumFractionDigits: 1 })} KB`;
-  return `${(bytes / 1024 / 1024).toLocaleString('pt-BR', { maximumFractionDigits: 1 })} MB`;
+/** Tamanho do arquivo com o separador decimal do idioma (`formatarNumero` do useI18n). */
+function formatBytes(bytes, formatarNumero) {
+  const num = (n) => formatarNumero(n, { maximumFractionDigits: 1 });
+  if (bytes < 1024) return `${num(bytes)} B`;
+  if (bytes < 1024 * 1024) return `${num(bytes / 1024)} KB`;
+  return `${num(bytes / 1024 / 1024)} MB`;
 }
 
 const isTxt = (file) => /\.txt$/i.test(file?.name ?? '');
 
 function ComoExportar({ defaultOpen = false }) {
+  const { t } = useI18n();
+  const passos = t('configuracoes.importar.passos');
   return (
     <Accordion
       type="single"
@@ -34,15 +39,12 @@ function ComoExportar({ defaultOpen = false }) {
       className="rounded-lg border px-3"
     >
       <AccordionItem value="exportar">
-        <AccordionTrigger className="py-3">Como exportar do FortiGate</AccordionTrigger>
+        <AccordionTrigger className="py-3">{t('configuracoes.importar.comoExportar')}</AccordionTrigger>
         <AccordionContent className="grid gap-3">
           <ol className="list-decimal space-y-1 pl-5 text-sm text-muted-foreground marker:font-medium marker:text-foreground">
-            <li>Abra o CLI Console do FortiGate (ou conecte por SSH).</li>
-            <li>Cole e execute os comandos abaixo.</li>
-            <li>
-              Copie toda a saída e salve em um arquivo <strong className="text-foreground">.txt</strong>.
-            </li>
-            <li>Importe o arquivo aqui, na localidade correspondente.</li>
+            {passos.map((passo) => (
+              <li key={passo}>{passo}</li>
+            ))}
           </ol>
           <ScriptBlock script={SCRIPT_EXPORTACAO} formato="texto" />
         </AccordionContent>
@@ -88,6 +90,7 @@ function ListaResumo({ titulo, itens }) {
  * Fases: escolher arquivo → importar (loading) → resumo.
  */
 export function ImportarDialog({ localidade, open, onOpenChange }) {
+  const { t, formatarNumero } = useI18n();
   const inputId = useId();
   const [file, setFile] = useState(null);
   const [fileError, setFileError] = useState('');
@@ -116,18 +119,21 @@ export function ImportarDialog({ localidade, open, onOpenChange }) {
     if (!candidate) return;
     if (!isTxt(candidate)) {
       setFile(null);
-      setFileError(`"${candidate.name}" não é um arquivo .txt. Selecione a saída do console salva em .txt.`);
+      setFileError(t('configuracoes.importar.naoTxt', { arquivo: candidate.name }));
       return;
     }
     if (candidate.size === 0) {
       setFile(null);
-      setFileError('O arquivo está vazio.');
+      setFileError(t('configuracoes.importar.vazio'));
       return;
     }
     if (candidate.size > IMPORT_MAX_BYTES) {
       setFile(null);
       setFileError(
-        `"${candidate.name}" tem ${formatBytes(candidate.size)}; o limite é 4 MB. Exporte só as seções do passo a passo abaixo.`
+        t('configuracoes.importar.grande', {
+          arquivo: candidate.name,
+          tamanho: formatBytes(candidate.size, formatarNumero),
+        })
       );
       return;
     }
@@ -149,9 +155,9 @@ export function ImportarDialog({ localidade, open, onOpenChange }) {
     try {
       const summary = await importarConfig({ file, localidade });
       setResult(summary);
-      toast.success(`Config importado em ${localidade}.`);
+      toast.success(t('configuracoes.importar.toast', { localidade }));
     } catch (err) {
-      setError(err.message || 'Erro ao importar o arquivo.');
+      setError(err.message || t('app.erros.importar'));
     } finally {
       setImporting(false);
     }
@@ -161,11 +167,9 @@ export function ImportarDialog({ localidade, open, onOpenChange }) {
     <Dialog open={open} onOpenChange={(next) => !importing && onOpenChange(next)}>
       <DialogContent className="max-h-[calc(100svh-2rem)] overflow-y-auto sm:max-w-xl">
         <DialogHeader>
-          <DialogTitle>Importar config: {localidade}</DialogTitle>
+          <DialogTitle>{t('configuracoes.importar.dialogoTitulo', { localidade })}</DialogTitle>
           <DialogDescription>
-            {result
-              ? 'Importação concluída. Confira o que foi gravado.'
-              : 'Envie a saída do console do FortiGate (.txt) desta localidade.'}
+            {t(result ? 'configuracoes.importar.concluidaDescricao' : 'configuracoes.importar.envieDescricao')}
           </DialogDescription>
         </DialogHeader>
 
@@ -173,12 +177,10 @@ export function ImportarDialog({ localidade, open, onOpenChange }) {
           <div className="grid gap-3">
             <div className="flex items-start gap-2 rounded-lg border border-success/30 bg-success/10 px-3 py-2.5 text-sm">
               <CheckCircle2 className="mt-0.5 size-4 shrink-0 text-success" aria-hidden="true" />
-              <p>
-                <strong>{file?.name}</strong> importado. As interfaces e os objetos de {localidade} foram substituídos.
-              </p>
+              <p>{t('configuracoes.importar.importado', { arquivo: file?.name ?? '', localidade })}</p>
             </div>
-            <ListaResumo titulo="interfaces e zonas importadas" itens={result.interfaces} />
-            <ListaResumo titulo="objetos (address e addrgrp) importados" itens={result.objetos} />
+            <ListaResumo titulo={t('configuracoes.importar.resumoInterfaces')} itens={result.interfaces} />
+            <ListaResumo titulo={t('configuracoes.importar.resumoObjetos')} itens={result.objetos} />
           </div>
         ) : (
           <div className="grid gap-4">
@@ -188,9 +190,8 @@ export function ImportarDialog({ localidade, open, onOpenChange }) {
             >
               <AlertTriangle className="mt-0.5 size-4 shrink-0 text-destructive" aria-hidden="true" />
               <p>
-                <strong className="text-destructive">A importação substitui os dados atuais.</strong> Todas as
-                interfaces e todos os objetos cadastrados em <strong>{localidade}</strong> serão apagados e trocados
-                pelos do arquivo.
+                <strong className="text-destructive">{t('configuracoes.importar.substituiTitulo')}</strong>{' '}
+                {t('configuracoes.importar.substituiTexto', { localidade })}
               </p>
             </div>
 
@@ -211,8 +212,8 @@ export function ImportarDialog({ localidade, open, onOpenChange }) {
               )}
             >
               <Upload className="size-8 text-primary" aria-hidden="true" />
-              <span className="text-sm font-medium">Arraste o arquivo .txt aqui</span>
-              <span className="text-xs text-muted-foreground">ou clique para escolher</span>
+              <span className="text-sm font-medium">{t('configuracoes.importar.arraste')}</span>
+              <span className="text-xs text-muted-foreground">{t('configuracoes.importar.cliqueEscolher')}</span>
               <input
                 id={inputId}
                 type="file"
@@ -238,13 +239,13 @@ export function ImportarDialog({ localidade, open, onOpenChange }) {
                 <FileText className="size-5 shrink-0 text-primary" aria-hidden="true" />
                 <div className="min-w-0 flex-1">
                   <p className="truncate text-sm font-medium">{file.name}</p>
-                  <p className="text-xs text-muted-foreground">{formatBytes(file.size)}</p>
+                  <p className="text-xs text-muted-foreground">{formatBytes(file.size, formatarNumero)}</p>
                 </div>
                 <Button
                   type="button"
                   variant="ghost"
                   size="icon"
-                  aria-label="Remover arquivo"
+                  aria-label={t('configuracoes.importar.removerArquivo')}
                   disabled={importing}
                   onClick={() => setFile(null)}
                 >
@@ -269,16 +270,16 @@ export function ImportarDialog({ localidade, open, onOpenChange }) {
         <DialogFooter>
           {result ? (
             <Button type="button" onClick={() => onOpenChange(false)}>
-              Concluir
+              {t('configuracoes.importar.concluir')}
             </Button>
           ) : (
             <>
               <Button type="button" variant="outline" disabled={importing} onClick={() => onOpenChange(false)}>
-                Cancelar
+                {t('app.cancelar')}
               </Button>
               <Button type="button" onClick={submit} disabled={!file || importing}>
                 {importing ? <Loader2 className="animate-spin" aria-hidden="true" /> : <Upload aria-hidden="true" />}
-                {importing ? 'Importando…' : 'Importar e substituir'}
+                {t(importing ? 'configuracoes.importar.importando' : 'configuracoes.importar.importarSubstituir')}
               </Button>
             </>
           )}

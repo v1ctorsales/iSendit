@@ -8,9 +8,10 @@ import { Input } from '@/components/ui/input';
 import { Skeleton } from '@/components/ui/skeleton';
 import { Table, TableBody, TableCell, TableHead, TableHeader, TableRow } from '@/components/ui/table';
 import { useDebouncedValue } from '@/hooks/use-debounced-value';
+import { useI18n } from '@/i18n';
 import { cn } from '@/lib/utils';
 import { usePrefetchTarefa, useTarefas } from '../queries';
-import { getTipo, STATUS, STATUS_ORDEM } from '../constants';
+import { getTipo, rotuloTipo, STATUS, STATUS_ORDEM } from '../constants';
 import { formatDate } from '../format';
 import { StatusBadge, TipoIcon } from './status-badge';
 import { TaskDetailSheet } from './task-detail-sheet';
@@ -29,12 +30,18 @@ function onActivate(handler) {
 /* ------------------------------------------------------------------ */
 
 function StatusFilter({ value, onChange, counts, total }) {
+  const { t } = useI18n();
   const opcoes = [
-    { value: 'todas', label: 'Todas', count: total, dot: null },
-    ...STATUS_ORDEM.map((s) => ({ value: s, label: STATUS[s].plural, count: counts[s] ?? 0, dot: STATUS[s].dot })),
+    { value: 'todas', label: t('tarefas.lista.todas'), count: total, dot: null },
+    ...STATUS_ORDEM.map((s) => ({
+      value: s,
+      label: t(STATUS[s].chavePlural),
+      count: counts[s] ?? 0,
+      dot: STATUS[s].dot,
+    })),
   ];
   return (
-    <div role="group" aria-label="Filtrar por status" className="flex flex-wrap gap-2">
+    <div role="group" aria-label={t('tarefas.lista.filtrarStatus')} className="flex flex-wrap gap-2">
       {opcoes.map((o) => {
         const active = value === o.value;
         return (
@@ -70,15 +77,19 @@ function StatusFilter({ value, onChange, counts, total }) {
 }
 
 function SearchBox({ value, onChange, isPai }) {
+  const { t } = useI18n();
   return (
     <div className="relative w-full sm:max-w-xs">
-      <Search className="pointer-events-none absolute top-1/2 left-3 size-4 -translate-y-1/2 text-muted-foreground" aria-hidden="true" />
+      <Search
+        className="pointer-events-none absolute top-1/2 left-3 size-4 -translate-y-1/2 text-muted-foreground"
+        aria-hidden="true"
+      />
       <Input
         type="search"
         value={value}
         onChange={(e) => onChange(e.target.value)}
-        placeholder={isPai ? 'Buscar nome, localidade ou empresa' : 'Buscar nome ou localidade'}
-        aria-label="Buscar tarefas"
+        placeholder={t(isPai ? 'tarefas.lista.buscarPai' : 'tarefas.lista.buscarFilha')}
+        aria-label={t('tarefas.lista.buscarRotulo')}
         className="h-10 pr-10 pl-9 [&::-webkit-search-cancel-button]:hidden"
       />
       {value && (
@@ -88,7 +99,7 @@ function SearchBox({ value, onChange, isPai }) {
           size="icon-sm"
           onClick={() => onChange('')}
           className="absolute top-1 right-1"
-          aria-label="Limpar busca"
+          aria-label={t('tarefas.lista.limparBusca')}
         >
           <X aria-hidden="true" />
         </Button>
@@ -102,9 +113,10 @@ function SearchBox({ value, onChange, isPai }) {
 /* ------------------------------------------------------------------ */
 
 function ListSkeleton() {
+  const { t } = useI18n();
   return (
     <div role="status" aria-live="polite" className="space-y-3">
-      <span className="sr-only">Carregando tarefas…</span>
+      <span className="sr-only">{t('tarefas.lista.carregando')}</span>
       {Array.from({ length: 5 }).map((_, i) => (
         <div key={i} className="flex items-center gap-4 rounded-lg border p-4">
           <Skeleton className="size-8 rounded-md" />
@@ -120,28 +132,27 @@ function ListSkeleton() {
 }
 
 function EmptyState({ isPai }) {
+  const { t } = useI18n();
   return (
     <div className="flex flex-col items-center gap-4 rounded-lg border border-dashed px-6 py-14 text-center">
       <span className="flex size-12 items-center justify-center rounded-full bg-secondary text-secondary-foreground">
         <Inbox className="size-6" aria-hidden="true" />
       </span>
       <div className="space-y-1">
-        <p className="font-medium">{isPai ? 'Nenhuma tarefa recebida ainda' : 'Você ainda não enviou tarefas'}</p>
+        <p className="font-medium">{t(isPai ? 'tarefas.lista.vazioPaiTitulo' : 'tarefas.lista.vazioFilhaTitulo')}</p>
         <p className="text-sm text-muted-foreground">
-          {isPai
-            ? 'Quando uma empresa filha enviar uma regra ou objeto, a tarefa aparece aqui.'
-            : 'Envie sua primeira regra de firewall ou objeto para a empresa que administra o firewall.'}
+          {t(isPai ? 'tarefas.lista.vazioPaiTexto' : 'tarefas.lista.vazioFilhaTexto')}
         </p>
       </div>
       {!isPai && (
         <div className="flex flex-wrap justify-center gap-2">
           <Link to="/firewall" className={cn(buttonVariants(), 'h-10')}>
             <Flame aria-hidden="true" />
-            Enviar regra
+            {t('app.nav.itens.firewall')}
           </Link>
           <Link to="/objetos" className={cn(buttonVariants({ variant: 'outline' }), 'h-10')}>
             <Box aria-hidden="true" />
-            Enviar objeto
+            {t('app.nav.itens.objetos')}
           </Link>
         </div>
       )}
@@ -150,28 +161,30 @@ function EmptyState({ isPai }) {
 }
 
 function NoResults({ onClear }) {
+  const { t } = useI18n();
   return (
     <div className="flex flex-col items-center gap-3 rounded-lg border border-dashed px-6 py-10 text-center">
       <SearchX className="size-6 text-muted-foreground" aria-hidden="true" />
-      <p className="text-sm text-muted-foreground">Nenhuma tarefa com esses filtros.</p>
+      <p className="text-sm text-muted-foreground">{t('tarefas.lista.semResultado')}</p>
       <Button variant="outline" className="h-10" onClick={onClear}>
-        Limpar filtros
+        {t('tarefas.lista.limparFiltros')}
       </Button>
     </div>
   );
 }
 
 function ErrorState({ message, onRetry }) {
+  const { t } = useI18n();
   return (
     <div role="alert" className="flex flex-col items-center gap-4 rounded-lg bg-destructive/10 px-6 py-10 text-center">
       <TriangleAlert className="size-6 text-destructive" aria-hidden="true" />
       <div className="space-y-1">
-        <p className="font-medium text-destructive">Não foi possível carregar as tarefas</p>
+        <p className="font-medium text-destructive">{t('tarefas.lista.erroTitulo')}</p>
         <p className="text-sm text-muted-foreground">{message}</p>
       </div>
       <Button variant="outline" className="h-10" onClick={onRetry}>
         <RotateCw aria-hidden="true" />
-        Tentar de novo
+        {t('app.tentarDeNovo')}
       </Button>
     </div>
   );
@@ -182,19 +195,20 @@ function ErrorState({ message, onRetry }) {
 /* ------------------------------------------------------------------ */
 
 function TasksTable({ tasks, isPai, onOpen, onPreview }) {
+  const { t, locale } = useI18n();
   return (
     <div className="hidden overflow-hidden rounded-lg border md:block">
       <Table className="border-collapse">
         <TableHeader className="bg-muted/50">
           <TableRow className="hover:bg-transparent">
-            <TableHead className="px-4">Data</TableHead>
-            <TableHead className="px-4">Tipo</TableHead>
-            <TableHead className="px-4">Nome</TableHead>
-            <TableHead className="px-4">Localidade</TableHead>
-            {isPai && <TableHead className="px-4 max-lg:hidden">Empresa</TableHead>}
-            <TableHead className="px-4">Status</TableHead>
+            <TableHead className="px-4">{t('tarefas.lista.colunas.data')}</TableHead>
+            <TableHead className="px-4">{t('tarefas.lista.colunas.tipo')}</TableHead>
+            <TableHead className="px-4">{t('tarefas.lista.colunas.nome')}</TableHead>
+            <TableHead className="px-4">{t('tarefas.lista.colunas.localidade')}</TableHead>
+            {isPai && <TableHead className="px-4 max-lg:hidden">{t('tarefas.lista.colunas.empresa')}</TableHead>}
+            <TableHead className="px-4">{t('tarefas.lista.colunas.status')}</TableHead>
             <TableHead className="w-10 px-2">
-              <span className="sr-only">Abrir</span>
+              <span className="sr-only">{t('tarefas.lista.colunas.abrir')}</span>
             </TableHead>
           </TableRow>
         </TableHeader>
@@ -209,10 +223,12 @@ function TasksTable({ tasks, isPai, onOpen, onPreview }) {
                 onKeyDown={onActivate(open)}
                 onMouseEnter={() => onPreview(task.id)}
                 onFocus={() => onPreview(task.id)}
-                aria-label={`Abrir tarefa ${task.nome || ''}`.trim()}
+                aria-label={t('tarefas.lista.abrirTarefa', { nome: task.nome || '' }).trim()}
                 className="group cursor-pointer outline-none focus-visible:bg-muted/60 focus-visible:ring-[3px] focus-visible:ring-ring/50 focus-visible:ring-inset"
               >
-                <TableCell className="px-4 py-3 text-muted-foreground tabular-nums">{formatDate(task.created_at)}</TableCell>
+                <TableCell className="px-4 py-3 text-muted-foreground tabular-nums">
+                  {formatDate(task.created_at, locale)}
+                </TableCell>
                 <TableCell className="px-4 py-3">
                   <TipoIcon type={task.type} withLabel className="max-lg:[&>span:last-child]:sr-only" />
                 </TableCell>
@@ -231,7 +247,10 @@ function TasksTable({ tasks, isPai, onOpen, onPreview }) {
                   <StatusBadge status={task.status} />
                 </TableCell>
                 <TableCell className="px-2 py-3 text-muted-foreground">
-                  <ChevronRight className="size-4 transition-transform group-hover:translate-x-0.5" aria-hidden="true" />
+                  <ChevronRight
+                    className="size-4 transition-transform group-hover:translate-x-0.5"
+                    aria-hidden="true"
+                  />
                 </TableCell>
               </TableRow>
             );
@@ -243,6 +262,7 @@ function TasksTable({ tasks, isPai, onOpen, onPreview }) {
 }
 
 function TasksCards({ tasks, isPai, onOpen, onPreview }) {
+  const { t, locale } = useI18n();
   return (
     <ul className="space-y-3 md:hidden">
       {tasks.map((task) => {
@@ -260,9 +280,9 @@ function TasksCards({ tasks, isPai, onOpen, onPreview }) {
                 <TipoIcon type={task.type} />
               </span>
               <span className="min-w-0 flex-1 space-y-1.5">
-                <span className="block truncate font-medium">{task.nome || 'Sem nome'}</span>
+                <span className="block truncate font-medium">{task.nome || t('app.semNome')}</span>
                 <span className="block text-xs text-muted-foreground">
-                  {tipo.label}
+                  {rotuloTipo(t, tipo)}
                   {task.localidade && <> · {task.localidade}</>}
                 </span>
                 {isPai && task.empresa_origem && (
@@ -270,7 +290,9 @@ function TasksCards({ tasks, isPai, onOpen, onPreview }) {
                 )}
                 <span className="flex flex-wrap items-center gap-2 pt-1">
                   <StatusBadge status={task.status} />
-                  <span className="text-xs text-muted-foreground tabular-nums">{formatDate(task.created_at)}</span>
+                  <span className="text-xs text-muted-foreground tabular-nums">
+                    {formatDate(task.created_at, locale)}
+                  </span>
                 </span>
               </span>
               <ChevronRight className="mt-1 size-4 shrink-0 text-muted-foreground" aria-hidden="true" />
@@ -288,13 +310,14 @@ function TasksCards({ tasks, isPai, onOpen, onPreview }) {
 
 /** "Carregar mais" no fim da lista (vale para a tabela e para os cards). */
 function LoadMore({ query }) {
+  const { t } = useI18n();
   if (!query.hasNextPage) return null;
   const falhou = query.isFetchNextPageError;
   return (
     <div className="flex flex-col items-center gap-2 pt-1">
       {falhou && (
         <p role="alert" className="text-sm text-destructive">
-          Não foi possível carregar mais tarefas.
+          {t('tarefas.lista.erroMais')}
         </p>
       )}
       <Button
@@ -309,7 +332,7 @@ function LoadMore({ query }) {
         ) : (
           falhou && <RotateCw aria-hidden="true" />
         )}
-        {query.isFetchingNextPage ? 'Carregando…' : falhou ? 'Tentar de novo' : 'Carregar mais'}
+        {t(query.isFetchingNextPage ? 'app.carregando' : falhou ? 'app.tentarDeNovo' : 'tarefas.lista.carregarMais')}
       </Button>
     </div>
   );
@@ -317,13 +340,13 @@ function LoadMore({ query }) {
 
 /** "Mostrando 20 de 57 tarefas" (o total vem de `counts`; com busca, o servidor não conta o total). */
 function Contagem({ exibidas, total, comBusca, temMais }) {
-  const plural = (n) => `${n} ${n === 1 ? 'tarefa' : 'tarefas'}`;
+  const { t } = useI18n();
   let texto;
   if (!comBusca && typeof total === 'number') {
-    texto = exibidas >= total ? `${plural(total)}.` : `Mostrando ${exibidas} de ${plural(total)}.`;
+    texto =
+      exibidas >= total ? t('tarefas.lista.total', { n: total }) : t('tarefas.lista.mostrando', { n: total, exibidas });
   } else {
-    const achadas = exibidas === 1 ? '1 tarefa encontrada' : `${exibidas} tarefas encontradas`;
-    texto = `${achadas}${temMais ? ' até agora' : ''}.`;
+    texto = t(temMais ? 'tarefas.lista.encontradasAteAgora' : 'tarefas.lista.encontradas', { n: exibidas });
   }
   return (
     <p className="text-xs text-muted-foreground" aria-live="polite">
@@ -338,6 +361,7 @@ function Contagem({ exibidas, total, comBusca, temMais }) {
  */
 export function TaskList() {
   const { role } = useAuth();
+  const { t } = useI18n();
   const isPai = role === 'pai';
 
   const [statusFilter, setStatusFilter] = useState('todas');
@@ -384,17 +408,13 @@ export function TaskList() {
   return (
     <PageContainer size="xl">
       <PageHeader
-        title={isPai ? 'Tarefas recebidas' : 'Tarefas enviadas'}
-        description={
-          isPai
-            ? 'Pedidos das empresas filhas. Abra uma tarefa para copiar o script e atualizar o status.'
-            : 'Acompanhe o status das regras e objetos que você enviou.'
-        }
+        title={t(isPai ? 'tarefas.lista.tituloPai' : 'tarefas.lista.tituloFilha')}
+        description={t(isPai ? 'tarefas.lista.descricaoPai' : 'tarefas.lista.descricaoFilha')}
         actions={
           state === 'ready' && (
             <Button variant="outline" className="h-10" onClick={() => tarefas.refetch()} disabled={atualizando}>
               <RotateCw className={cn(atualizando && 'animate-spin')} aria-hidden="true" />
-              Atualizar
+              {t('tarefas.lista.atualizar')}
             </Button>
           )
         }
@@ -416,7 +436,10 @@ export function TaskList() {
         )}
 
         {state === 'ready' && tasks.length > 0 && (
-          <div aria-busy={trocandoFiltro} className={cn('space-y-4 transition-opacity', trocandoFiltro && 'opacity-60')}>
+          <div
+            aria-busy={trocandoFiltro}
+            className={cn('space-y-4 transition-opacity', trocandoFiltro && 'opacity-60')}
+          >
             <TasksTable tasks={tasks} isPai={isPai} onOpen={openTask} onPreview={prefetch} />
             <TasksCards tasks={tasks} isPai={isPai} onOpen={openTask} onPreview={prefetch} />
             <LoadMore query={tarefas} />

@@ -3,9 +3,12 @@
  * Chamadas autenticadas levam `Authorization: Bearer <token da sessão>`; o tenant (empresa)
  * vem do token no servidor, então o front nunca manda uuid/empresa.
  *
+ * Toda chamada leva `X-Idioma` com o idioma ativo (pt-BR | en): o servidor responde as mensagens nele.
+ *
  * Em 401 de uma chamada autenticada dispara `auth:expired` (o AuthContext faz logout e avisa).
- * Erros lançam Error com `message` (da API ou `fallback`) e `status` HTTP.
+ * Erros lançam Error com `message` (da API, ou o texto da chave `fallback` no idioma ativo) e `status` HTTP.
  */
+import { idiomaAtivo, traduzirAgora } from '@/i18n/nucleo';
 
 export const AUTH_EXPIRED_EVENT = 'auth:expired';
 
@@ -17,13 +20,19 @@ function tokenDaSessao() {
   }
 }
 
-export async function api(endpoint, type, payload = {}, { fallback = 'Houve um erro.', auth = true, signal } = {}) {
-  const headers = { 'Content-Type': 'application/json' };
+/** `fallback`: chave do dicionário (ex.: 'app.erros.buscarTarefas'), usada quando a API não manda mensagem. */
+export async function api(
+  endpoint,
+  type,
+  payload = {},
+  { fallback = 'comum.erros.generico', auth = true, signal } = {}
+) {
+  const headers = { 'Content-Type': 'application/json', 'X-Idioma': idiomaAtivo() };
   const token = auth ? tokenDaSessao() : null;
   if (auth && !token) {
     // Sessão já encerrada (logout ou sessão expirada): uma consulta que ainda estava montada não vai ao
     // servidor só para ouvir 401. Também não dispara `auth:expired` de novo.
-    const error = new Error('Sua sessão terminou. Entre novamente.');
+    const error = new Error(traduzirAgora('comum.erros.sessaoTerminou'));
     error.status = 401;
     error.code = 'sem_token';
     throw error;
@@ -40,7 +49,7 @@ export async function api(endpoint, type, payload = {}, { fallback = 'Houve um e
     });
   } catch (err) {
     if (err?.name === 'AbortError') throw err;
-    const error = new Error('Não foi possível falar com o servidor. Verifique sua conexão.');
+    const error = new Error(traduzirAgora('comum.erros.conexao'));
     error.status = 0;
     throw error;
   }
@@ -48,7 +57,7 @@ export async function api(endpoint, type, payload = {}, { fallback = 'Houve um e
   const data = await response.json().catch(() => ({}));
   if (!response.ok) {
     if (response.status === 401 && auth) window.dispatchEvent(new Event(AUTH_EXPIRED_EVENT));
-    const error = new Error(data?.message || fallback);
+    const error = new Error(data?.message || traduzirAgora(fallback));
     error.status = response.status;
     error.code = data?.code;
     throw error;

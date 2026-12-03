@@ -8,9 +8,14 @@ import { ForgotPasswordDialog } from '@/components/auth/forgot-password-dialog';
 import { Button } from '@/components/ui/button';
 import { Input } from '@/components/ui/input';
 import { Label } from '@/components/ui/label';
+import { useI18n } from '@/i18n';
+import { useRegiaoDoServidor } from '@/i18n/use-regiao-do-servidor';
 
 function PageLogin() {
   const { login } = useAuth();
+  const { t } = useI18n();
+  const l = (chave) => t(`auth.login.${chave}`);
+  useRegiaoDoServidor();
   const [username, setUsername] = useState('');
   const [password, setPassword] = useState('');
   const [showPassword, setShowPassword] = useState(false);
@@ -27,14 +32,21 @@ function PageLogin() {
     try {
       const result = await login(username.trim(), password);
       if (result.success) {
-        toast.success('Login realizado com sucesso!');
+        toast.success(l('sucesso'));
       } else {
-        toast.error(result.message || 'Usuário ou senha incorretos');
+        // Os erros conhecidos saem no idioma ativo; os outros vêm do servidor, ainda em pt-BR (fase 2).
+        const mensagem =
+          result.code === 'login_invalido'
+            ? l('credenciais')
+            : result.status === 0
+              ? t('comum.erros.conexao')
+              : result.message || l('credenciais');
+        toast.error(mensagem);
         setIsLoading(false);
       }
     } catch (error) {
       console.error('Erro na autenticação:', error);
-      toast.error('Erro na autenticação');
+      toast.error(l('erroAutenticacao'));
       setIsLoading(false);
     }
   };
@@ -42,13 +54,13 @@ function PageLogin() {
   return (
     <AuthLayout>
       <div className="space-y-2 text-center lg:text-left">
-        <h1 className="text-2xl font-semibold tracking-tight">Entrar</h1>
-        <p className="text-sm text-muted-foreground">Use o e-mail e a senha da sua empresa.</p>
+        <h1 className="text-2xl font-semibold tracking-tight">{l('titulo')}</h1>
+        <p className="text-sm text-muted-foreground">{l('subtitulo')}</p>
       </div>
 
       <form onSubmit={handleSubmit} className="mt-8 space-y-5" noValidate>
         <div className="space-y-2">
-          <Label htmlFor="login-email">E-mail</Label>
+          <Label htmlFor="login-email">{l('email')}</Label>
           <Input
             id="login-email"
             type="email"
@@ -64,9 +76,9 @@ function PageLogin() {
 
         <div className="space-y-2">
           <div className="flex items-center justify-between gap-2">
-            <Label htmlFor="login-senha">Senha</Label>
+            <Label htmlFor="login-senha">{l('senha')}</Label>
             <Button type="button" variant="link" className="h-auto p-0 text-sm" onClick={() => setForgotOpen(true)}>
-              Esqueci minha senha
+              {l('esqueci')}
             </Button>
           </div>
           <div className="relative">
@@ -86,7 +98,7 @@ function PageLogin() {
               size="icon"
               className="absolute top-0.5 right-0.5 text-muted-foreground"
               onClick={() => setShowPassword((v) => !v)}
-              aria-label={showPassword ? 'Ocultar senha' : 'Mostrar senha'}
+              aria-label={showPassword ? l('ocultarSenha') : l('mostrarSenha')}
               aria-pressed={showPassword}
             >
               {showPassword ? <EyeOff aria-hidden="true" /> : <Eye aria-hidden="true" />}
@@ -96,17 +108,17 @@ function PageLogin() {
 
         <Button type="submit" className="h-10 w-full" disabled={isButtonDisabled || isLoading}>
           {isLoading ? <Loader2 className="animate-spin" aria-hidden="true" /> : <LogIn aria-hidden="true" />}
-          {isLoading ? 'Verificando…' : 'Entrar'}
+          {isLoading ? l('verificando') : l('entrar')}
         </Button>
       </form>
 
       <p className="mt-8 text-center text-sm text-muted-foreground">
-        Ainda não tem conta?{' '}
+        {l('semConta')}{' '}
         <Link
           to="/precos"
           className="rounded-sm font-medium text-primary underline-offset-4 outline-none hover:underline focus-visible:ring-[3px] focus-visible:ring-ring/50"
         >
-          Criar uma conta
+          {l('criarConta')}
         </Link>
       </p>
 

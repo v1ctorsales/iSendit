@@ -1,7 +1,11 @@
 // Planos e recursos do iSendIt: fonte única para a landing, /precos e a calculadora.
 // Cobrança da empresa Pai por firewall gerenciado (cada localidade com config importado).
 // Empresas filhas são ilimitadas e gratuitas em todos os planos.
-// Valores em reais (número). `null` em limites = ilimitado.
+// Aqui ficam só números, ids, limites e chaves de texto: os textos estão nos dicionários
+// (src/i18n/dicionarios/<idioma>/precos.js). `null` em limites = ilimitado.
+
+/** Moedas: BRL para quem está no Brasil, USD para o resto (decidido pela região, não pelo idioma). */
+export const MOEDAS = ['BRL', 'USD'];
 
 /** Anual = 10 mensalidades ("2 meses grátis"). */
 export const MESES_PAGOS_NO_ANUAL = 10;
@@ -10,95 +14,105 @@ export const MESES_PAGOS_NO_ANUAL = 10;
 export const DIAS_TESTE_PRO = 14;
 
 /**
- * Oferta de fundadores: 30% de desconto vitalício para os 20 primeiros MSPs.
+ * Oferta de fundadores: 30% de desconto vitalício para os 20 primeiros MSPs (nas duas moedas).
  * Desligada por padrão; com `ativo: true` aparece uma faixa na landing e em /precos.
+ * Textos: `precos.promo.*`.
  */
 export const PROMO_FUNDADORES = {
   ativo: false,
   desconto: 0.3,
   vagas: 20,
-  titulo: 'Oferta de fundadores',
-  texto: '30% de desconto vitalício para os 20 primeiros MSPs que assinarem.',
 };
 
+/**
+ * `historico`: chave de `precos.historico.*`. `cta`: chave de `precos.cta.*` + interesse do contato.
+ * Nome e resumo: `precos.planos.<id>.nome` / `.resumo`.
+ */
 export const PLANOS = [
   {
     id: 'gratis',
-    nome: 'Grátis',
-    resumo: 'Para conhecer o fluxo com um firewall.',
-    mensal: 0,
-    anual: null, // não tem cobrança anual
+    precos: {
+      BRL: { mensal: 0, anual: null, adicionalMensal: null }, // sem cobrança anual nem firewall adicional
+      USD: { mensal: 0, anual: null, adicionalMensal: null },
+    },
     aPartirDe: false,
     firewallsIncluidos: 1,
-    adicionalMensal: null, // não permite firewall adicional
     usuariosPai: 1,
     tarefasPorMes: 30,
-    historico: '30 dias',
+    historico: 'dias30',
     seloFeitoComIsendit: true,
     recomendado: false,
-    cta: { label: 'Fale com a gente', interesse: 'duvida' },
+    cta: { chave: 'faleConosco', interesse: 'duvida' },
   },
   {
     id: 'starter',
-    nome: 'Starter',
-    resumo: 'Para quem gerencia poucos firewalls.',
-    mensal: 149,
-    anual: 1490,
+    precos: {
+      BRL: { mensal: 149, anual: 1490, adicionalMensal: 35 },
+      USD: { mensal: 69, anual: 690, adicionalMensal: 15 },
+    },
     aPartirDe: false,
     firewallsIncluidos: 5,
-    adicionalMensal: 35,
     usuariosPai: 3,
     tarefasPorMes: null,
-    historico: '1 ano',
+    historico: 'ano1',
     seloFeitoComIsendit: true,
     recomendado: false,
-    cta: { label: 'Fale com a gente', interesse: 'duvida' },
+    cta: { chave: 'faleConosco', interesse: 'duvida' },
   },
   {
     id: 'pro',
-    nome: 'Pro',
-    resumo: 'Para MSPs e integradores com vários clientes.',
-    mensal: 449,
-    anual: 4490,
+    precos: {
+      BRL: { mensal: 449, anual: 4490, adicionalMensal: 25 },
+      USD: { mensal: 199, anual: 1990, adicionalMensal: 10 },
+    },
     aPartirDe: false,
     firewallsIncluidos: 20,
-    adicionalMensal: 25,
     usuariosPai: null,
     tarefasPorMes: null,
-    historico: 'Ilimitado',
+    historico: 'ilimitado',
     seloFeitoComIsendit: false,
     recomendado: true,
-    cta: { label: `Testar o Pro por ${DIAS_TESTE_PRO} dias`, interesse: 'teste-pro' },
+    cta: { chave: 'testarPro', interesse: 'teste-pro' },
   },
   {
     id: 'enterprise',
-    nome: 'Enterprise',
-    resumo: 'Para operações grandes, com condições sob contrato.',
-    mensal: 1490,
-    anual: 14900,
+    precos: {
+      BRL: { mensal: 1490, anual: 14900, adicionalMensal: 18 },
+      USD: { mensal: 599, anual: 5990, adicionalMensal: 8 },
+    },
     aPartirDe: true,
     firewallsIncluidos: 75,
-    adicionalMensal: 18,
     usuariosPai: null,
     tarefasPorMes: null,
-    historico: 'Ilimitado',
+    historico: 'ilimitado',
     seloFeitoComIsendit: false,
     recomendado: false,
-    cta: { label: 'Fale com a gente', interesse: 'enterprise' },
+    cta: { chave: 'faleConosco', interesse: 'enterprise' },
   },
 ];
 
 export const PLANO_RECOMENDADO = PLANOS.find((p) => p.recomendado);
 
+/** Preços do plano na moeda: `{ mensal, anual, adicionalMensal }`. */
+export function precosDe(plano, moeda) {
+  const precos = plano.precos[moeda];
+  if (!precos) throw new Error(`Moeda sem preço: ${moeda}`);
+  return precos;
+}
+
+/** O plano tem cobrança anual nessa moeda? (O Grátis não tem.) */
+export const temAnual = (plano, moeda) => precosDe(plano, moeda).anual !== null;
+
 /** Preço do período: 'mensal' | 'anual'. Grátis no anual continua 0. */
-export function precoDoPeriodo(plano, periodo) {
-  if (periodo === 'anual') return plano.anual ?? plano.mensal;
-  return plano.mensal;
+export function precoDoPeriodo(plano, periodo, moeda) {
+  const { mensal, anual } = precosDe(plano, moeda);
+  if (periodo === 'anual') return anual ?? mensal;
+  return mensal;
 }
 
 /** Preço por firewall no período (mensal: por mês; anual: por ano). null no Grátis. */
-export function precoPorFirewall(plano, periodo) {
-  const preco = precoDoPeriodo(plano, periodo);
+export function precoPorFirewall(plano, periodo, moeda) {
+  const preco = precoDoPeriodo(plano, periodo, moeda);
   if (!preco) return null;
   return preco / plano.firewallsIncluidos;
 }
@@ -107,26 +121,30 @@ export function precoPorFirewall(plano, periodo) {
  * Custo de um plano para N firewalls no período, com adicionais.
  * Adicionais são cobrados por mês (no anual: × 12). Devolve null se o plano não comporta N.
  */
-export function custoParaFirewalls(plano, n, periodo = 'mensal') {
+export function custoParaFirewalls(plano, n, periodo = 'mensal', moeda = 'BRL') {
+  const { adicionalMensal } = precosDe(plano, moeda);
   const extras = Math.max(0, n - plano.firewallsIncluidos);
-  if (extras > 0 && plano.adicionalMensal === null) return null;
-  const base = precoDoPeriodo(plano, periodo);
-  const adicionais = extras * (plano.adicionalMensal ?? 0) * (periodo === 'anual' ? 12 : 1);
+  if (extras > 0 && adicionalMensal === null) return null;
+  const base = precoDoPeriodo(plano, periodo, moeda);
+  const adicionais = extras * (adicionalMensal ?? 0) * (periodo === 'anual' ? 12 : 1);
   return { plano, extras, base, adicionais, total: base + adicionais };
 }
 
-/** Plano mais barato para N firewalls (empate: o de mais recursos). */
-export function melhorPlanoPara(n, periodo = 'mensal') {
-  const opcoes = PLANOS.map((p) => custoParaFirewalls(p, n, periodo)).filter(Boolean);
+/** Plano mais barato para N firewalls (empate: o de mais recursos, o último da lista). */
+export function melhorPlanoPara(n, periodo = 'mensal', moeda = 'BRL') {
+  const opcoes = PLANOS.map((p) => custoParaFirewalls(p, n, periodo, moeda)).filter(Boolean);
   return opcoes.reduce((melhor, atual) => (atual.total <= melhor.total ? atual : melhor));
 }
 
-/** Formata reais: 'R$ 1.490' (sem centavos se inteiro) ou 'R$ 29,80'. */
-export function formatarReais(valor) {
+/**
+ * Formata dinheiro: sem centavos se inteiro ('$199', 'R$ 1.490'), com 2 casas se não ('$13.80', 'R$ 29,80').
+ * `locale` é o do idioma ativo ('pt-BR' | 'en-US'); a moeda vem da região.
+ */
+export function formatarMoeda(valor, moeda, locale) {
   const inteiro = Number.isInteger(valor);
-  return valor.toLocaleString('pt-BR', {
+  return valor.toLocaleString(locale, {
     style: 'currency',
-    currency: 'BRL',
+    currency: moeda,
     minimumFractionDigits: inteiro ? 0 : 2,
     maximumFractionDigits: 2,
   });
@@ -134,70 +152,26 @@ export function formatarReais(valor) {
 
 // ---------------------------------------------------------------------------
 // Recursos do produto. `status`: 'disponivel' | 'em_breve'.
+// Textos: `precos.recursos.<id>.titulo` e `.texto` (só os disponíveis têm texto).
 // ---------------------------------------------------------------------------
 export const RECURSOS = [
-  {
-    id: 'importacao',
-    titulo: 'Importação do config',
-    texto: 'Interfaces, zonas, objetos e grupos lidos do config exportado do FortiGate, por localidade.',
-    status: 'disponivel',
-  },
-  {
-    id: 'pedidos',
-    titulo: 'Pedidos de regra e de objeto',
-    texto: 'Regras de firewall e objetos IP, FQDN e grupo, num formulário só.',
-    status: 'disponivel',
-  },
-  {
-    id: 'autocomplete',
-    titulo: 'Autocomplete com os objetos reais',
-    texto: 'Quem pede escolhe interfaces e objetos que existem no firewall, sem adivinhar nomes.',
-    status: 'disponivel',
-  },
-  {
-    id: 'script',
-    titulo: 'Script FortiOS gerado',
-    texto: 'Cada pedido vira um bloco de CLI padronizado, pronto para revisar e colar.',
-    status: 'disponivel',
-  },
-  {
-    id: 'email',
-    titulo: 'Aviso por e-mail',
-    texto: 'A empresa Pai recebe o pedido com o script assim que ele é enviado.',
-    status: 'disponivel',
-  },
-  {
-    id: 'status',
-    titulo: 'Status da tarefa',
-    texto: 'Aberto, em andamento, concluído ou cancelado, visível para quem pediu.',
-    status: 'disponivel',
-  },
-  {
-    id: 'historico',
-    titulo: 'Histórico de tarefas',
-    texto: 'Os pedidos ficam registrados, com data, localidade e quem pediu.',
-    status: 'disponivel',
-  },
-  {
-    id: 'filhas',
-    titulo: 'Empresas filhas ilimitadas',
-    texto: 'Convide todos os clientes, filiais ou áreas sem custo adicional.',
-    status: 'disponivel',
-  },
-  {
-    id: 'responsivo',
-    titulo: 'Funciona no celular, com tema escuro',
-    texto: 'Interface responsiva, com tema claro e escuro.',
-    status: 'disponivel',
-  },
-  { id: 'usuarios', titulo: 'Vários usuários por empresa', status: 'em_breve' },
-  { id: 'aprovacao', titulo: 'Aprovação antes de aplicar', status: 'em_breve' },
-  { id: 'auditoria', titulo: 'Exportação de auditoria (CSV/PDF)', status: 'em_breve' },
-  { id: 'marca-pai', titulo: 'Logo e cores da Pai na tela da filha', status: 'em_breve' },
-  { id: 'dominio', titulo: 'Domínio próprio', status: 'em_breve' },
-  { id: 'sso', titulo: 'SSO', status: 'em_breve' },
-  { id: 'api', titulo: 'API', status: 'em_breve' },
-  { id: 'self-service', titulo: 'Cadastro e teste self-service', status: 'em_breve' },
+  { id: 'importacao', status: 'disponivel' },
+  { id: 'pedidos', status: 'disponivel' },
+  { id: 'autocomplete', status: 'disponivel' },
+  { id: 'script', status: 'disponivel' },
+  { id: 'email', status: 'disponivel' },
+  { id: 'status', status: 'disponivel' },
+  { id: 'historico', status: 'disponivel' },
+  { id: 'filhas', status: 'disponivel' },
+  { id: 'responsivo', status: 'disponivel' },
+  { id: 'usuarios', status: 'em_breve' },
+  { id: 'aprovacao', status: 'em_breve' },
+  { id: 'auditoria', status: 'em_breve' },
+  { id: 'marcaPai', status: 'em_breve' },
+  { id: 'dominio', status: 'em_breve' },
+  { id: 'sso', status: 'em_breve' },
+  { id: 'api', status: 'em_breve' },
+  { id: 'selfService', status: 'em_breve' },
 ];
 
 export const RECURSOS_DISPONIVEIS = RECURSOS.filter((r) => r.status === 'disponivel');
@@ -207,54 +181,68 @@ export const RECURSOS_EM_BREVE = RECURSOS.filter((r) => r.status === 'em_breve')
 // Tabela comparativa. Cada célula: string | true | false | { emBreve: true, texto? }.
 // A ordem dos valores segue PLANOS (gratis, starter, pro, enterprise).
 // ---------------------------------------------------------------------------
-const ilimitado = (v, rotulo) => (v === null ? rotulo : String(v));
-const EM_BREVE = { emBreve: true };
 
-export const COMPARATIVO = [
-  {
-    grupo: 'Cobrança',
-    linhas: [
-      {
-        rotulo: 'Firewalls incluídos',
-        valores: PLANOS.map((p) => (p.firewallsIncluidos === 1 ? '1' : `até ${p.firewallsIncluidos}`)),
-      },
-      {
-        rotulo: 'Firewall adicional / mês',
-        valores: PLANOS.map((p) => (p.adicionalMensal === null ? false : formatarReais(p.adicionalMensal))),
-      },
-      {
-        rotulo: 'Preço efetivo por firewall / mês',
-        valores: PLANOS.map((p) => (p.mensal ? formatarReais(p.mensal / p.firewallsIncluidos) : false)),
-      },
-      { rotulo: 'Empresas filhas', valores: PLANOS.map(() => 'Ilimitadas') },
-    ],
-  },
-  {
-    grupo: 'Uso',
-    linhas: [
-      { rotulo: 'Usuários da Pai', valores: PLANOS.map((p) => ilimitado(p.usuariosPai, 'Ilimitados')) },
-      { rotulo: 'Tarefas por mês', valores: PLANOS.map((p) => ilimitado(p.tarefasPorMes, 'Ilimitadas')) },
-      { rotulo: 'Histórico de tarefas', valores: PLANOS.map((p) => p.historico) },
-    ],
-  },
-  {
-    grupo: 'Recursos',
-    linhas: [
-      { rotulo: 'Importação do config, pedidos e script FortiOS', valores: PLANOS.map(() => true) },
-      { rotulo: 'Aviso por e-mail e status da tarefa', valores: PLANOS.map(() => true) },
-      { rotulo: 'Aprovação e exportação de auditoria', valores: [false, false, EM_BREVE, EM_BREVE] },
-      {
-        rotulo: 'Logo e cores da Pai na tela da filha',
-        valores: [false, false, EM_BREVE, { emBreve: true, texto: 'com domínio próprio' }],
-      },
-      {
-        rotulo: 'SSO, API e suporte com prazo em contrato',
-        valores: [false, false, false, { emBreve: true, texto: 'ou sob contrato' }],
-      },
-      {
-        rotulo: '"Feito com iSendIt" na tela da filha',
-        valores: PLANOS.map((p) => (p.seloFeitoComIsendit ? 'Sim' : 'Não')),
-      },
-    ],
-  },
-];
+/**
+ * Monta o comparativo no idioma e na moeda ativos.
+ * `t` e `formatarMoeda(valor, moeda)` vêm do useI18n().
+ */
+export function montarComparativo({ moeda, t, formatarMoeda: fmt }) {
+  const c = (chave, vars) => t(`precos.comparativo.${chave}`, vars);
+  const ilimitado = (v, chave) => (v === null ? c(chave) : String(v));
+  const EM_BREVE = { emBreve: true };
+
+  return [
+    {
+      grupo: c('grupos.cobranca'),
+      linhas: [
+        {
+          rotulo: c('linhas.firewallsIncluidos'),
+          valores: PLANOS.map((p) => (p.firewallsIncluidos === 1 ? '1' : c('ate', { n: p.firewallsIncluidos }))),
+        },
+        {
+          rotulo: c('linhas.adicional'),
+          valores: PLANOS.map((p) => {
+            const { adicionalMensal } = precosDe(p, moeda);
+            return adicionalMensal === null ? false : fmt(adicionalMensal, moeda);
+          }),
+        },
+        {
+          rotulo: c('linhas.precoEfetivo'),
+          valores: PLANOS.map((p) => {
+            const { mensal } = precosDe(p, moeda);
+            return mensal ? fmt(mensal / p.firewallsIncluidos, moeda) : false;
+          }),
+        },
+        { rotulo: c('linhas.filhas'), valores: PLANOS.map(() => c('ilimitadas')) },
+      ],
+    },
+    {
+      grupo: c('grupos.uso'),
+      linhas: [
+        { rotulo: c('linhas.usuariosPai'), valores: PLANOS.map((p) => ilimitado(p.usuariosPai, 'ilimitados')) },
+        { rotulo: c('linhas.tarefasPorMes'), valores: PLANOS.map((p) => ilimitado(p.tarefasPorMes, 'ilimitadas')) },
+        { rotulo: c('linhas.historico'), valores: PLANOS.map((p) => t(`precos.historico.${p.historico}`)) },
+      ],
+    },
+    {
+      grupo: c('grupos.recursos'),
+      linhas: [
+        { rotulo: c('linhas.nucleo'), valores: PLANOS.map(() => true) },
+        { rotulo: c('linhas.avisos'), valores: PLANOS.map(() => true) },
+        { rotulo: c('linhas.aprovacao'), valores: [false, false, EM_BREVE, EM_BREVE] },
+        {
+          rotulo: c('linhas.marcaPai'),
+          valores: [false, false, EM_BREVE, { emBreve: true, texto: c('comDominio') }],
+        },
+        {
+          rotulo: c('linhas.ssoApi'),
+          valores: [false, false, false, { emBreve: true, texto: c('ouSobContrato') }],
+        },
+        {
+          rotulo: c('linhas.selo'),
+          valores: PLANOS.map((p) => (p.seloFeitoComIsendit ? c('sim') : c('nao'))),
+        },
+      ],
+    },
+  ];
+}

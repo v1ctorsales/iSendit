@@ -17,6 +17,7 @@ import { Textarea } from '@/components/ui/textarea';
 import { ToggleGroup, ToggleGroupItem } from '@/components/ui/toggle-group';
 import { useInterfaces, useLocalidades, useObjetos, usePrefetchLocalidade } from '@/features/rede/hooks';
 import { useCriarRegra } from '@/features/tarefas/mutations';
+import { useI18n } from '@/i18n';
 
 const FORM_ID = 'form-regra';
 const toUpper = (t) => t.toUpperCase();
@@ -68,22 +69,22 @@ function reducer(state, event) {
   }
 }
 
-/** Campos obrigatórios na ordem da tela: [id do campo, texto do "Falta:"]. */
+/** Campos obrigatórios na ordem da tela: [id do campo, chave do texto do "Falta:"]. */
 function missingFields(form, lists) {
   const out = [];
-  if (!form.localidade) out.push(['regra-localidade', 'localidade']);
-  if (!form.interfaceOrigem) out.push(['regra-if-origem', 'interface de origem']);
-  if (!lists.origem.length) out.push(['regra-obj-origem', 'objeto de origem']);
-  if (!form.interfaceDestino) out.push(['regra-if-destino', 'interface de destino']);
-  if (!lists.destino.length) out.push(['regra-obj-destino', 'objeto de destino']);
-  if (!lists.portas.length) out.push(['regra-portas', 'porta']);
-  if (!form.nomeRegra.trim()) out.push(['regra-nome', 'nome da regra']);
+  const f = (chave) => `formularios.regra.faltam.${chave}`;
+  if (!form.localidade) out.push(['regra-localidade', f('localidade')]);
+  if (!form.interfaceOrigem) out.push(['regra-if-origem', f('ifOrigem')]);
+  if (!lists.origem.length) out.push(['regra-obj-origem', f('objOrigem')]);
+  if (!form.interfaceDestino) out.push(['regra-if-destino', f('ifDestino')]);
+  if (!lists.destino.length) out.push(['regra-obj-destino', f('objDestino')]);
+  if (!lists.portas.length) out.push(['regra-portas', f('porta')]);
+  if (!form.nomeRegra.trim()) out.push(['regra-nome', f('nome')]);
   return out;
 }
 
-const plural = (n, um, varios) => `${n} ${n === 1 ? um : varios}`;
-
 export function EnviarRegraPage() {
+  const { t } = useI18n();
   const [form, dispatch] = useReducer(reducer, INITIAL);
   const { mutateAsync: criarRegra, isPending: submitting } = useCriarRegra();
   const prefetchLocalidade = usePrefetchLocalidade();
@@ -112,9 +113,15 @@ export function EnviarRegraPage() {
 
   const summary = [
     `${splitAlias(form.interfaceOrigem).nome || '?'} → ${splitAlias(form.interfaceDestino).nome || '?'}`,
-    plural(lists.origem.length + lists.destino.length, 'objeto', 'objetos'),
-    plural(lists.portas.length, 'porta', 'portas'),
-    form.action === 'accept' ? `Permitir${form.nat === 'enable' ? ' com NAT' : ''}` : 'Negar',
+    t('formularios.regra.resumoObjetos', { n: lists.origem.length + lists.destino.length }),
+    t('formularios.regra.resumoPortas', { n: lists.portas.length }),
+    t(
+      form.action === 'accept'
+        ? form.nat === 'enable'
+          ? 'formularios.regra.resumoPermitirNat'
+          : 'formularios.regra.resumoPermitir'
+        : 'formularios.regra.resumoNegar'
+    ),
   ].join(' · ');
 
   const handleSubmit = async (e) => {
@@ -145,46 +152,41 @@ export function EnviarRegraPage() {
 
     try {
       await criarRegra(payload);
-      toast.success('Regra de firewall enviada!', { description: form.nomeRegra });
+      toast.success(t('formularios.regra.enviada'), { description: form.nomeRegra });
       dispatch({ type: 'reset' });
       setShowErrors(false);
     } catch (err) {
-      toast.error(err.message || 'Erro ao enviar a regra.');
+      toast.error(err.message || t('app.erros.enviarRegra'));
     }
   };
 
   const semLocalidade = !form.localidade;
   const objetosLoading = Boolean(form.localidade) && objetos.loading;
-  const ifPlaceholder = semLocalidade ? 'Escolha a localidade primeiro' : 'Selecione uma interface';
+  const ifPlaceholder = t(
+    semLocalidade ? 'formularios.regra.escolhaLocalidadePrimeiro' : 'formularios.seletores.interface'
+  );
 
   return (
     <form id={FORM_ID} onSubmit={handleSubmit} noValidate className="flex flex-1 flex-col">
       <PageContainer size="lg">
-        <PageHeader
-          title="Enviar regra de firewall"
-          description="Monte a política; a empresa Pai recebe o script FortiOS pronto para aplicar."
-        />
+        <PageHeader title={t('formularios.regra.titulo')} description={t('formularios.regra.descricao')} />
 
         <div className="grid gap-4">
           {/* 1. Localidade */}
           <FormSection
             icon={MapPin}
-            title="Localidade"
-            description="O firewall onde a regra será criada. Trocar a localidade limpa interfaces e objetos."
+            title={t('formularios.localidade')}
+            description={t('formularios.regra.localidadeDescricao')}
           >
             {localidades.error ? (
               <InlineError message={localidades.error} onRetry={localidades.reload} />
             ) : (
               <FormField
                 id="regra-localidade"
-                label="Localidade"
+                label={t('formularios.localidade')}
                 required
-                error={errorFor('regra-localidade', 'Escolha a localidade.')}
-                help={
-                  !localidades.loading && !localidades.data.length
-                    ? 'Nenhuma localidade cadastrada pela empresa Pai.'
-                    : undefined
-                }
+                error={errorFor('regra-localidade', t('formularios.escolhaLocalidade'))}
+                help={!localidades.loading && !localidades.data.length ? t('formularios.semLocalidades') : undefined}
                 className="sm:max-w-md"
               >
                 <LocalidadeSelect
@@ -204,7 +206,7 @@ export function EnviarRegraPage() {
             )}
             {form.localidade && objetos.error && (
               <InlineError
-                message={`${objetos.error}. Você ainda pode digitar os nomes dos objetos.`}
+                message={t('formularios.regra.erroObjetos', { erro: objetos.error })}
                 onRetry={objetos.reload}
               />
             )}
@@ -212,12 +214,16 @@ export function EnviarRegraPage() {
 
           {/* 2 e 3. Origem e Destino: lado a lado a partir de lg */}
           <div className="grid gap-4 lg:grid-cols-2">
-            <FormSection icon={ArrowUpFromLine} title="Origem" description="De onde parte o tráfego.">
+            <FormSection
+              icon={ArrowUpFromLine}
+              title={t('formularios.regra.origem')}
+              description={t('formularios.regra.origemDescricao')}
+            >
               <FormField
                 id="regra-if-origem"
-                label="Interface"
+                label={t('formularios.regra.interface')}
                 required
-                error={errorFor('regra-if-origem', 'Escolha a interface de origem.')}
+                error={errorFor('regra-if-origem', t('formularios.regra.escolhaIfOrigem'))}
               >
                 <InterfaceSelect
                   id="regra-if-origem"
@@ -233,22 +239,22 @@ export function EnviarRegraPage() {
               </FormField>
               <FormField
                 id="regra-obj-origem"
-                label="Objetos"
+                label={t('formularios.regra.objetos')}
                 required
                 labelFor={false}
-                help="Escolha da lista ou digite e tecle Enter. Colar “a, b” cria dois."
-                error={errorFor('regra-obj-origem', 'Informe ao menos um objeto de origem.')}
+                help={t('formularios.regra.objetosAjuda')}
+                error={errorFor('regra-obj-origem', t('formularios.regra.informeObjOrigem'))}
               >
                 <ChipsInput
                   id="regra-obj-origem"
-                  label="Objetos de origem"
+                  label={t('formularios.regra.objetosOrigem')}
                   value={form.origem}
                   onChange={set('origem')}
                   inputValue={form.origemText}
                   onInputValueChange={set('origemText')}
                   suggestions={objetos.data}
                   loading={objetosLoading}
-                  placeholder="Ex.: LAN_10.0.0.0, SRV-WEB"
+                  placeholder={t('formularios.regra.objetosOrigemPlaceholder')}
                   invalid={missingIds.has('regra-obj-origem') && showErrors}
                   aria-describedby={fieldIds('regra-obj-origem', {
                     help: true,
@@ -256,10 +262,15 @@ export function EnviarRegraPage() {
                   })}
                 />
               </FormField>
-              <FormField id="regra-users" label="Usuários" labelFor={false} help="Opcional. Vira set users.">
+              <FormField
+                id="regra-users"
+                label={t('formularios.regra.usuarios')}
+                labelFor={false}
+                help={t('formularios.regra.usuariosAjuda')}
+              >
                 <ChipsInput
                   id="regra-users"
-                  label="Usuários"
+                  label={t('formularios.regra.usuarios')}
                   value={form.users}
                   onChange={set('users')}
                   inputValue={form.usersText}
@@ -268,10 +279,15 @@ export function EnviarRegraPage() {
                   aria-describedby={fieldIds('regra-users', { help: true })}
                 />
               </FormField>
-              <FormField id="regra-grupos" label="Grupos" labelFor={false} help="Opcional. Vira set groups.">
+              <FormField
+                id="regra-grupos"
+                label={t('formularios.regra.grupos')}
+                labelFor={false}
+                help={t('formularios.regra.gruposAjuda')}
+              >
                 <ChipsInput
                   id="regra-grupos"
-                  label="Grupos"
+                  label={t('formularios.regra.grupos')}
                   value={form.grupos}
                   onChange={set('grupos')}
                   inputValue={form.gruposText}
@@ -282,12 +298,16 @@ export function EnviarRegraPage() {
               </FormField>
             </FormSection>
 
-            <FormSection icon={ArrowDownToLine} title="Destino" description="Para onde vai o tráfego.">
+            <FormSection
+              icon={ArrowDownToLine}
+              title={t('formularios.regra.destino')}
+              description={t('formularios.regra.destinoDescricao')}
+            >
               <FormField
                 id="regra-if-destino"
-                label="Interface"
+                label={t('formularios.regra.interface')}
                 required
-                error={errorFor('regra-if-destino', 'Escolha a interface de destino.')}
+                error={errorFor('regra-if-destino', t('formularios.regra.escolhaIfDestino'))}
               >
                 <InterfaceSelect
                   id="regra-if-destino"
@@ -303,15 +323,15 @@ export function EnviarRegraPage() {
               </FormField>
               <FormField
                 id="regra-obj-destino"
-                label="Objetos"
+                label={t('formularios.regra.objetos')}
                 required
                 labelFor={false}
-                help="Objetos de MAC não aparecem como destino."
-                error={errorFor('regra-obj-destino', 'Informe ao menos um objeto de destino.')}
+                help={t('formularios.regra.semMac')}
+                error={errorFor('regra-obj-destino', t('formularios.regra.informeObjDestino'))}
               >
                 <ChipsInput
                   id="regra-obj-destino"
-                  label="Objetos de destino"
+                  label={t('formularios.regra.objetosDestino')}
                   value={form.destino}
                   onChange={set('destino')}
                   inputValue={form.destinoText}
@@ -319,7 +339,7 @@ export function EnviarRegraPage() {
                   suggestions={objetos.data}
                   filter={semMacaddr}
                   loading={objetosLoading}
-                  placeholder="Ex.: SRV-DB, all"
+                  placeholder={t('formularios.regra.objetosDestinoPlaceholder')}
                   invalid={missingIds.has('regra-obj-destino') && showErrors}
                   aria-describedby={fieldIds('regra-obj-destino', {
                     help: true,
@@ -331,18 +351,22 @@ export function EnviarRegraPage() {
           </div>
 
           {/* 4. Serviço */}
-          <FormSection icon={Network} title="Serviço" description="Serviços do FortiGate (sempre em maiúsculas).">
+          <FormSection
+            icon={Network}
+            title={t('formularios.regra.servico')}
+            description={t('formularios.regra.servicoDescricao')}
+          >
             <FormField
               id="regra-portas"
-              label="Portas / serviços"
+              label={t('formularios.regra.portas')}
               required
               labelFor={false}
-              help="Ex.: HTTPS, SSH, 3389. Enter, vírgula ou colar uma lista."
-              error={errorFor('regra-portas', 'Informe ao menos uma porta ou serviço.')}
+              help={t('formularios.regra.portasAjuda')}
+              error={errorFor('regra-portas', t('formularios.regra.informePortas'))}
             >
               <ChipsInput
                 id="regra-portas"
-                label="Portas ou serviços"
+                label={t('formularios.regra.portasRotulo')}
                 value={form.portas}
                 onChange={set('portas')}
                 inputValue={form.portasText}
@@ -356,10 +380,10 @@ export function EnviarRegraPage() {
           </FormSection>
 
           {/* 5. Ação */}
-          <FormSection icon={ShieldCheck} title="Ação">
+          <FormSection icon={ShieldCheck} title={t('formularios.regra.acao')}>
             <div className="flex flex-col gap-4 sm:flex-row sm:items-center sm:gap-8">
               <div className="grid gap-2">
-                <Label id="regra-acao-label">Ação</Label>
+                <Label id="regra-acao-label">{t('formularios.regra.acao')}</Label>
                 <ToggleGroup
                   type="single"
                   variant="outline"
@@ -373,13 +397,13 @@ export function EnviarRegraPage() {
                     value="accept"
                     className="h-10 flex-1 gap-2 px-4 data-[state=on]:border-emerald-600/40 data-[state=on]:bg-emerald-600/10 data-[state=on]:text-emerald-700 dark:data-[state=on]:text-emerald-400"
                   >
-                    <Check aria-hidden="true" /> Permitir
+                    <Check aria-hidden="true" /> {t('formularios.regra.permitir')}
                   </ToggleGroupItem>
                   <ToggleGroupItem
                     value="deny"
                     className="h-10 flex-1 gap-2 px-4 data-[state=on]:border-destructive/40 data-[state=on]:bg-destructive/10 data-[state=on]:text-destructive"
                   >
-                    <Ban aria-hidden="true" /> Negar
+                    <Ban aria-hidden="true" /> {t('formularios.regra.negar')}
                   </ToggleGroupItem>
                 </ToggleGroup>
               </div>
@@ -396,7 +420,7 @@ export function EnviarRegraPage() {
                   <div className="grid gap-1">
                     <Label htmlFor="regra-nat">NAT</Label>
                     <p id="regra-nat-ajuda" className="text-xs text-muted-foreground">
-                      Traduz o IP de origem (set nat enable).
+                      {t('formularios.regra.natAjuda')}
                     </p>
                   </div>
                 </div>
@@ -405,31 +429,31 @@ export function EnviarRegraPage() {
           </FormSection>
 
           {/* 6. Identificação */}
-          <FormSection icon={FileText} title="Identificação" columns={2}>
+          <FormSection icon={FileText} title={t('formularios.identificacao')} columns={2}>
             <FormField
               id="regra-nome"
-              label="Nome da regra"
+              label={t('formularios.regra.nome')}
               required
-              error={errorFor('regra-nome', 'Informe o nome da regra.')}
+              error={errorFor('regra-nome', t('formularios.regra.informeNome'))}
             >
               <Input
                 id="regra-nome"
                 value={form.nomeRegra}
                 maxLength={35}
                 onChange={(e) => set('nomeRegra')(e.target.value)}
-                placeholder="Ex.: LAN-para-SRV-WEB"
+                placeholder={t('formularios.regra.nomePlaceholder')}
                 autoComplete="off"
                 className="h-10"
                 aria-invalid={Boolean(errorFor('regra-nome', true)) || undefined}
                 aria-describedby={fieldIds('regra-nome', { error: errorFor('regra-nome', true) })}
               />
             </FormField>
-            <FormField id="regra-desc" label="Descrição" help="Vai para o firewall como comentário (set comment).">
+            <FormField id="regra-desc" label={t('formularios.descricao')} help={t('formularios.comentario')}>
               <Input
                 id="regra-desc"
                 value={form.desc}
                 onChange={(e) => set('desc')(e.target.value)}
-                placeholder="Um comentário que irá para o firewall"
+                placeholder={t('formularios.comentarioPlaceholder')}
                 autoComplete="off"
                 className="h-10"
                 aria-describedby={fieldIds('regra-desc', { help: true })}
@@ -437,15 +461,15 @@ export function EnviarRegraPage() {
             </FormField>
             <FormField
               id="regra-obs"
-              label="Observação"
-              help="Mensagem para quem vai aplicar a regra. Não vai para o script."
+              label={t('formularios.observacao')}
+              help={t('formularios.regra.obsAjuda')}
               className="sm:col-span-2"
             >
               <Textarea
                 id="regra-obs"
                 value={form.obs}
                 onChange={(e) => set('obs')(e.target.value)}
-                placeholder="Ex.: aplicar fora do horário comercial"
+                placeholder={t('formularios.regra.obsPlaceholder')}
                 rows={3}
                 aria-describedby={fieldIds('regra-obs', { help: true })}
               />
@@ -454,7 +478,7 @@ export function EnviarRegraPage() {
         </div>
       </PageContainer>
 
-      <SubmitBar summary={summary} missing={missing.map(([, text]) => text)} submitting={submitting} />
+      <SubmitBar summary={summary} missing={missing.map(([, chave]) => t(chave))} submitting={submitting} />
     </form>
   );
 }

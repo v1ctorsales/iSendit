@@ -15,8 +15,10 @@ vi.mock('../supabase.js', async (original) => {
 });
 vi.mock('../mailer.js', async (original) => ({
   ...(await original()),
+  // Devolve um `info` falso, como o do nodemailer.
   enviarEmail: vi.fn(async (msg) => {
     emails.push(msg);
+    return { messageId: '<falso@teste>', accepted: [msg.to], rejected: [], response: '250 2.0.0 OK falso' };
   }),
 }));
 
@@ -451,6 +453,95 @@ describe('account', () => {
     expect(emails[0].html).toContain('/reset-password?token=');
   });
 
+  it('forgotPassword manda versão em texto com o link e loga o resultado sem token nem e-mail inteiro', async () => {
+    const log = vi.spyOn(console, 'log').mockImplementation(() => {});
+    const r = await chamar(account, { body: { type: 'forgotPassword', email: 'a@pai' } });
+    expect(r.status).toBe(200);
+    const { text } = emails[0];
+    const link = text.match(/https?:\/\/\S+\/reset-password\?token=\S+/)?.[0];
+    expect(link).toBeTruthy();
+    expect(text).not.toContain('<');
+    const linha = log.mock.calls.flat().join(' ');
+    expect(linha).toContain('[account] forgotPassword: enviado para a***@pai');
+    expect(linha).toContain('messageId=<falso@teste> accepted=1 rejected=0 response="250 2.0.0 OK falso"');
+    expect(linha).not.toContain('token=');
+    expect(linha).not.toContain('a@pai');
+    log.mockRestore();
+  });
+
+  it('forgotPassword sem conta única loga o motivo e responde igual', async () => {
+    const warn = vi.spyOn(console, 'warn').mockImplementation(() => {});
+    const r0 = await chamar(account, { body: { type: 'forgotPassword', email: 'nao@existe' } });
+    await db()
+      .from('empresas')
+      .insert([
+        { id: 90, uuid: 'dup-1', nome: 'Dup 1', email: 'dup@x', senha: hash('x'), destinataria: true },
+        { id: 91, uuid: 'dup-2', nome: 'Dup 2', email: 'dup@x', senha: hash('x'), destinataria: true },
+        { id: 92, uuid: 'sem-senha', nome: 'Sem', email: 'sem@x', senha: null, destinataria: true },
+      ]);
+    const r2 = await chamar(account, { body: { type: 'forgotPassword', email: 'dup@x' } });
+    const r3 = await chamar(account, { body: { type: 'forgotPassword', email: 'sem@x' } });
+    expect(emails).toHaveLength(0);
+    expect(r0.body).toEqual(r2.body);
+    expect(r0.body).toEqual(r3.body);
+    const linhas = warn.mock.calls.flat();
+    expect(linhas).toContain('[account] forgotPassword: nenhuma conta única para na***@existe (0 linhas)');
+    expect(linhas).toContain('[account] forgotPassword: nenhuma conta única para du***@x (2+ linhas)');
+    expect(linhas).toContain('[account] forgotPassword: nenhuma conta única para se***@x (sem senha)');
+    warn.mockRestore();
+  });
+
+  it('forgotPassword: falha no envio loga os detalhes do SMTP e responde igual', async () => {
+    const { enviarEmail } = await import('../mailer.js');
+    enviarEmail.mockRejectedValueOnce(
+      Object.assign(new Error('smtp'), {
+        code: 'EENVELOPE',
+        responseCode: 550,
+        command: 'RCPT TO',
+        response: '550 5.1.1 não existe',
+      })
+    );
+    const erro = vi.spyOn(console, 'error').mockImplementation(() => {});
+    const r = await chamar(account, { body: { type: 'forgotPassword', email: 'a@pai' } });
+    expect(r.status).toBe(200);
+    expect(erro.mock.calls.flat().join(' ')).toContain(
+      '[account] forgotPassword: falha ao enviar para a***@pai code=EENVELOPE responseCode=550 command=RCPT TO response="550 5.1.1 não existe"'
+    );
+    erro.mockRestore();
+  });
+
+  it('forgotPassword avisa quando o destinatário é a própria conta remetente', async () => {
+    await db()
+      .from('empresas')
+      .insert([
+        { id: 93, uuid: 'remetente', nome: 'R', email: 'ISendIt@Teste.Local', senha: hash('x'), destinataria: true },
+      ]);
+    const warn = vi.spyOn(console, 'warn').mockImplementation(() => {});
+    const log = vi.spyOn(console, 'log').mockImplementation(() => {});
+    await chamar(account, { body: { type: 'forgotPassword', email: 'ISendIt@Teste.Local' } });
+    expect(warn.mock.calls.flat().join(' ')).toContain(
+      'o destinatário é a própria conta remetente; o Gmail guarda esse e-mail só em Enviados'
+    );
+    expect(emails).toHaveLength(1);
+    warn.mockRestore();
+    log.mockRestore();
+  });
+
+  it('regiao devolve o país do header da Vercel, sem login', async () => {
+    const r = await chamar(account, { body: { type: 'regiao' }, headers: { 'x-vercel-ip-country': 'US' } });
+    expect(r).toMatchObject({ status: 200, body: { pais: 'US' } });
+    expect(r.headers['cache-control']).toBe('no-store');
+  });
+
+  it('regiao sem o header (vercel dev) ou com valor estranho devolve pais null', async () => {
+    const sem = await chamar(account, { body: { type: 'regiao' } });
+    expect(sem).toMatchObject({ status: 200, body: { pais: null } });
+    for (const valor of ['br', 'BRA', 'XX1', '', 'B']) {
+      const r = await chamar(account, { body: { type: 'regiao' }, headers: { 'x-vercel-ip-country': valor } });
+      expect(r.body).toEqual({ pais: null });
+    }
+  });
+
   it('token de login não serve para trocar a senha (S6)', async () => {
     const r = await chamar(account, { body: { type: 'setNewPassword', token: token.paiA, newPassword: 'nova-senha' } });
     expect(r.status).toBe(400);
@@ -833,5 +924,139 @@ describe('localidades: renomear, excluir e importar numa transação (B7, B12)',
     });
     log.mockRestore();
     expect(r).toMatchObject({ status: 500, body: { message: 'Erro interno', code: 'interno' } });
+  });
+});
+
+describe('idiomas (X-Idioma, idioma da empresa e e-mails)', () => {
+  const en = { 'x-idioma': 'en' };
+  const linhaEmpresa = (uuid) =>
+    db()
+      .linhas('empresas')
+      .find((e) => e.uuid === uuid);
+
+  it('erro de validação em inglês com X-Idioma: en; o code não muda', async () => {
+    const r = await chamar(tasks, {
+      body: { type: 'createRegra', ...regra, porta: '' },
+      token: token.filhaA,
+      headers: en,
+    });
+    expect(r).toMatchObject({ status: 400, body: { message: 'Enter the service.', code: 'validacao' } });
+    const longo = await chamar(tasks, {
+      body: { type: 'createRegra', ...regra, nomeRegra: 'x'.repeat(36) },
+      token: token.filhaA,
+      headers: en,
+    });
+    expect(longo.body.message).toBe('The rule name must be at most 35 characters.');
+  });
+
+  it('403, 401 e 404 em inglês', async () => {
+    const papel = await chamar(tasks, { body: { type: 'createRegra', ...regra }, token: token.paiA, headers: en });
+    expect(papel).toMatchObject({
+      status: 403,
+      body: { message: "You don't have permission to do this.", code: 'papel' },
+    });
+    const semToken = await chamar(tasks, { body: { type: 'list' }, headers: en });
+    expect(semToken.body).toEqual({ message: 'Log in to continue.', code: 'sem_token' });
+    const nada = await chamar(tasks, { body: { type: 'get', taskId: 999 }, token: token.paiA, headers: en });
+    expect(nada.body).toEqual({ message: 'Task not found', code: 'nao_encontrada' });
+  });
+
+  it('header inválido ou ausente cai em pt-BR', async () => {
+    for (const headers of [{ 'x-idioma': 'fr' }, { 'x-idioma': 'EN' }, { 'x-idioma': '' }, {}]) {
+      const r = await chamar(tasks, {
+        body: { type: 'createRegra', ...regra, porta: '' },
+        token: token.filhaA,
+        headers,
+      });
+      expect(r.body.message).toBe('Informe a porta.');
+    }
+  });
+
+  it('login e me devolvem o idioma salvo (null = automático)', async () => {
+    const login = await chamar(account, { body: { type: 'login', username: 'a@pai', password: SENHA } });
+    expect(login.body.idioma).toBeNull();
+    linhaEmpresa('pai-a').idioma = 'en';
+    const me = await chamar(account, { body: { type: 'me' }, token: token.paiA });
+    expect(me.body.idioma).toBe('en');
+    const login2 = await chamar(account, { body: { type: 'login', username: 'a@pai', password: SENHA } });
+    expect(login2.body.idioma).toBe('en');
+  });
+
+  it('updatePreferencias grava só na empresa da sessão (uuid no body é ignorado)', async () => {
+    const r = await chamar(account, {
+      body: { type: 'updatePreferencias', idioma: 'en', uuid: 'pai-a', empresa: 'pai-a' },
+      token: token.filhaA,
+    });
+    expect(r).toMatchObject({ status: 200, body: { idioma: 'en', message: 'Preferences saved.' } });
+    expect(linhaEmpresa('filha-a').idioma).toBe('en');
+    expect(linhaEmpresa('pai-a').idioma).toBeUndefined();
+    expect(linhaEmpresa('filha-b').idioma).toBeUndefined();
+
+    const auto = await chamar(account, { body: { type: 'updatePreferencias', idioma: null }, token: token.filhaA });
+    expect(auto).toMatchObject({ status: 200, body: { idioma: null, message: 'Preferências salvas.' } });
+    expect(linhaEmpresa('filha-a').idioma).toBeNull();
+  });
+
+  it('updatePreferencias recusa idioma fora da lista ou ausente (400) e exige login', async () => {
+    for (const body of [{ idioma: 'fr' }, { idioma: 'EN' }, { idioma: 1 }, {}]) {
+      const r = await chamar(account, { body: { type: 'updatePreferencias', ...body }, token: token.paiA });
+      expect(r).toMatchObject({ status: 400, body: { code: 'validacao' } });
+    }
+    expect(linhaEmpresa('pai-a').idioma).toBeUndefined();
+    const anonimo = await chamar(account, { body: { type: 'updatePreferencias', idioma: 'en' } });
+    expect(anonimo.status).toBe(401);
+  });
+
+  it('e-mail de nova tarefa sai no idioma da Pai, não no da Filha que enviou', async () => {
+    linhaEmpresa('pai-a').idioma = 'en';
+    linhaEmpresa('filha-a').idioma = 'pt-BR';
+    const r = await chamar(tasks, {
+      body: { type: 'createRegra', ...regra, obs: 'olá <b>' },
+      token: token.filhaA,
+      headers: { 'x-idioma': 'pt-BR' },
+    });
+    // A resposta segue o idioma da tela da Filha.
+    expect(r.body.message).toBe('Regra de firewall enviada.');
+    expect(emails[0].subject).toBe('[ISENDIT] New firewall rule request');
+    expect(emails[0].html).toContain('Script to create the rule:');
+    expect(emails[0].html).toContain('<strong>Site:</strong>');
+    expect(emails[0].html).not.toContain('Localidade');
+    expect(emails[0].html).toContain('olá &lt;b&gt;');
+    // O script vai igual, em qualquer idioma.
+    expect(emails[0].html).toContain('config firewall policy');
+
+    emails.length = 0;
+    linhaEmpresa('pai-a').idioma = null;
+    await chamar(tasks, { body: { type: 'createRegra', ...regra }, token: token.filhaA, headers: en });
+    expect(emails[0].subject).toBe('[ISENDIT] Nova solicitação de regra de Firewall criada');
+  });
+
+  it('e-mail de objeto no idioma da Pai', async () => {
+    linhaEmpresa('pai-a').idioma = 'en';
+    const r = await chamar(tasks, {
+      body: { type: 'createObjeto', formType: 'fqdn', nomeObj: 'SITE_X', fqdn: 'x.com', localidade: 'MATRIZ' },
+      token: token.filhaA,
+    });
+    expect(r.status).toBe(200);
+    expect(emails[0].subject).toBe('[ISENDIT] New FQDN request');
+    expect(emails[0].html).toContain('Object name');
+  });
+
+  it('e-mail de recuperação: idioma salvo da empresa; sem idioma salvo, o da requisição', async () => {
+    await chamar(account, { body: { type: 'forgotPassword', email: 'a@pai' }, headers: en });
+    expect(emails[0].subject).toBe('Password recovery');
+    expect(emails[0].text).toContain('valid for 30 minutes');
+
+    emails.length = 0;
+    linhaEmpresa('pai-a').idioma = 'pt-BR';
+    await chamar(account, { body: { type: 'forgotPassword', email: 'a@pai' }, headers: en });
+    expect(emails[0].subject).toBe('Recuperação de Senha');
+  });
+
+  it('esqueci a senha: mesma mensagem para e-mail existente ou não, em cada idioma', async () => {
+    const existe = await chamar(account, { body: { type: 'forgotPassword', email: 'a@pai' }, headers: en });
+    const naoExiste = await chamar(account, { body: { type: 'forgotPassword', email: 'x@nada' }, headers: en });
+    expect(existe.body).toEqual(naoExiste.body);
+    expect(existe.body.message).toBe('If this email is registered, the recovery instructions have been sent.');
   });
 });

@@ -3,6 +3,7 @@ import { Check, ChevronsUpDown, Loader2 } from 'lucide-react';
 import { Button } from '@/components/ui/button';
 import { Command, CommandEmpty, CommandGroup, CommandInput, CommandItem, CommandList } from '@/components/ui/command';
 import { Popover, PopoverContent, PopoverTrigger } from '@/components/ui/popover';
+import { useI18n } from '@/i18n';
 import { cn } from '@/lib/utils';
 
 /**
@@ -15,15 +16,19 @@ export function Combobox({
   value,
   onChange,
   options,
-  placeholder = 'Selecione',
-  searchPlaceholder = 'Buscar…',
-  emptyText = 'Nada encontrado.',
+  placeholder: placeholderProp,
+  searchPlaceholder: searchPlaceholderProp,
+  emptyText: emptyTextProp,
   loading = false,
   disabled = false,
   invalid = false,
   'aria-describedby': describedBy,
   onHighlight,
 }) {
+  const { t } = useI18n();
+  const placeholder = placeholderProp ?? t('formularios.seletores.selecione');
+  const searchPlaceholder = searchPlaceholderProp ?? t('formularios.seletores.buscar');
+  const emptyText = emptyTextProp ?? t('formularios.seletores.nada');
   const [open, setOpen] = useState(false);
   const current = options.find((o) => o.value === value);
   // O cmdk só avisa a opção destacada quando o valor dele é controlado. O valor do cmdk vem sem os
@@ -52,10 +57,7 @@ export function Combobox({
           aria-invalid={invalid || undefined}
           aria-describedby={describedBy}
           disabled={disabled || loading}
-          className={cn(
-            'h-10 w-full min-w-0 justify-between px-3 font-normal',
-            !current && 'text-muted-foreground'
-          )}
+          className={cn('h-10 w-full min-w-0 justify-between px-3 font-normal', !current && 'text-muted-foreground')}
         >
           <span className="flex min-w-0 items-baseline gap-2">
             {loading ? (

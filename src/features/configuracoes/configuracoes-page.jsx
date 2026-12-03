@@ -1,25 +1,29 @@
 import { useSearchParams } from 'react-router-dom';
-import { FileUp, Info, MapPin, Network } from 'lucide-react';
+import { FileUp, Info, MapPin, Network, SlidersHorizontal } from 'lucide-react';
 import { useAuth } from '@/contexts/AuthContext';
 import { PageContainer, PageHeader } from '@/components/layout/page-header';
 import { Label } from '@/components/ui/label';
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from '@/components/ui/select';
 import { Tabs, TabsContent, TabsList, TabsTrigger } from '@/components/ui/tabs';
+import { useI18n } from '@/i18n';
 import { InformacoesTab } from './informacoes-tab';
+import { PreferenciasTab } from './preferencias-tab';
 import { LocalidadesTab } from './localidades-tab';
 import { InterfacesTab } from './interfaces-tab';
 import { ImportarTab } from './importar-tab';
 
-/** Abas. `roles` = quem vê (sem `roles` = todos). */
+/** Abas (rótulo em configuracoes.abas.<value>). `roles` = quem vê (sem `roles` = todos). */
 const ABAS = [
-  { value: 'informacoes', label: 'Informações', icon: Info, Component: InformacoesTab },
-  { value: 'localidades', label: 'Localidades', icon: MapPin, Component: LocalidadesTab, roles: ['pai'] },
-  { value: 'interfaces', label: 'Interfaces', icon: Network, Component: InterfacesTab, roles: ['pai'] },
-  { value: 'importar', label: 'Importar', icon: FileUp, Component: ImportarTab, roles: ['pai'] },
+  { value: 'informacoes', icon: Info, Component: InformacoesTab },
+  { value: 'preferencias', icon: SlidersHorizontal, Component: PreferenciasTab },
+  { value: 'localidades', icon: MapPin, Component: LocalidadesTab, roles: ['pai'] },
+  { value: 'interfaces', icon: Network, Component: InterfacesTab, roles: ['pai'] },
+  { value: 'importar', icon: FileUp, Component: ImportarTab, roles: ['pai'] },
 ];
 
 export function ConfiguracoesPage() {
   const { role } = useAuth();
+  const { t } = useI18n();
   const [params, setParams] = useSearchParams();
   const abas = ABAS.filter((a) => !a.roles || a.roles.includes(role));
 
@@ -34,12 +38,8 @@ export function ConfiguracoesPage() {
   return (
     <PageContainer size="md">
       <PageHeader
-        title="Configurações"
-        description={
-          role === 'pai'
-            ? 'Dados da empresa, localidades, interfaces e importação do config do FortiGate.'
-            : 'Dados da sua empresa e da empresa Pai.'
-        }
+        title={t('configuracoes.titulo')}
+        description={t(role === 'pai' ? 'configuracoes.descricaoPai' : 'configuracoes.descricaoFilha')}
       />
 
       <Tabs value={ativa} onValueChange={setAba} className="gap-4">
@@ -48,17 +48,17 @@ export function ConfiguracoesPage() {
             {/* Celular: Select */}
             <div className="grid gap-2 md:hidden">
               <Label htmlFor="cfg-aba" className="sr-only">
-                Seção
+                {t('configuracoes.secao')}
               </Label>
               <Select value={ativa} onValueChange={setAba}>
                 <SelectTrigger id="cfg-aba" className="h-10 w-full">
                   <SelectValue />
                 </SelectTrigger>
                 <SelectContent position="popper">
-                  {abas.map(({ value, label, icon: Icon }) => (
+                  {abas.map(({ value, icon: Icon }) => (
                     <SelectItem key={value} value={value}>
                       <Icon aria-hidden="true" />
-                      {label}
+                      {t(`configuracoes.abas.${value}`)}
                     </SelectItem>
                   ))}
                 </SelectContent>
@@ -67,10 +67,10 @@ export function ConfiguracoesPage() {
 
             {/* md+: Tabs */}
             <TabsList className="hidden md:inline-flex">
-              {abas.map(({ value, label, icon: Icon }) => (
+              {abas.map(({ value, icon: Icon }) => (
                 <TabsTrigger key={value} value={value} className="px-3">
                   <Icon aria-hidden="true" />
-                  {label}
+                  {t(`configuracoes.abas.${value}`)}
                 </TabsTrigger>
               ))}
             </TabsList>

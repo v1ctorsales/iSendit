@@ -21,6 +21,7 @@ import {
 import { useAuth } from './contexts/AuthContext';
 import { ProtectedRoute, PublicOnlyRoute } from './components/auth/protected-route';
 import { FullPageSpinner } from './components/layout/full-page-spinner';
+import { useI18n } from './i18n';
 
 // Toasts só existem no app (login, reset e telas logadas). Fora das páginas públicas,
 // para a landing não baixar nem avaliar o sonner.
@@ -33,12 +34,15 @@ const QueryDevtools = import.meta.env.DEV
 const ROTAS_PUBLICAS = new Set(['/', '/como-funciona', '/precos', '/contato']);
 
 /** Suspense por página: dentro do AppShell, só o conteúdo mostra o carregando (o menu fica). */
-const ConteudoCarregando = () => (
-  <div role="status" className="flex min-h-[50svh] items-center justify-center">
-    <span className="size-8 animate-spin rounded-full border-2 border-muted border-t-primary" aria-hidden="true" />
-    <span className="sr-only">Carregando…</span>
-  </div>
-);
+function ConteudoCarregando() {
+  const { t } = useI18n();
+  return (
+    <div role="status" className="flex min-h-[50svh] items-center justify-center">
+      <span className="size-8 animate-spin rounded-full border-2 border-muted border-t-primary" aria-hidden="true" />
+      <span className="sr-only">{t('comum.carregando')}</span>
+    </div>
+  );
+}
 const page = (el) => <Suspense fallback={<ConteudoCarregando />}>{el}</Suspense>;
 
 /** `/`: logado vai direto para as tarefas; visitante vê a landing. */

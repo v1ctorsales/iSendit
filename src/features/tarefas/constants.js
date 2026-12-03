@@ -2,47 +2,52 @@ import { CircleCheck, CircleDot, CircleHelp, CircleX, Box, Flame, RefreshCw } fr
 
 /**
  * Status gravados em tasks.status. As cores vêm dos tokens --status-* (globals.css).
- * `badge`: classes do StatusBadge; `dot`: bolinha dos filtros.
+ * `badge`: classes do StatusBadge; `dot`: bolinha dos filtros. `chave`/`chavePlural`: rótulos no dicionário
+ * (`t(s.chave)`); o valor gravado nunca muda com o idioma.
  */
 export const STATUS = {
   aberto: {
     value: 'aberto',
-    label: 'Aberto',
-    plural: 'Abertas',
+    chave: 'tarefas.status.aberto',
+    chavePlural: 'tarefas.statusPlural.aberto',
     icon: CircleDot,
-    badge: 'bg-status-aberto/15 text-[color-mix(in_oklab,var(--status-aberto)_65%,var(--foreground))] ring-status-aberto/40',
+    badge:
+      'bg-status-aberto/15 text-[color-mix(in_oklab,var(--status-aberto)_65%,var(--foreground))] ring-status-aberto/40',
     dot: 'bg-status-aberto',
   },
   em_andamento: {
     value: 'em_andamento',
-    label: 'Em andamento',
-    plural: 'Em andamento',
+    chave: 'tarefas.status.em_andamento',
+    chavePlural: 'tarefas.statusPlural.em_andamento',
     icon: RefreshCw,
-    badge: 'bg-status-em-andamento/20 text-[color-mix(in_oklab,var(--status-em-andamento)_40%,var(--foreground))] ring-status-em-andamento/50',
+    badge:
+      'bg-status-em-andamento/20 text-[color-mix(in_oklab,var(--status-em-andamento)_40%,var(--foreground))] ring-status-em-andamento/50',
     dot: 'bg-status-em-andamento',
   },
   concluido: {
     value: 'concluido',
-    label: 'Concluído',
-    plural: 'Concluídas',
+    chave: 'tarefas.status.concluido',
+    chavePlural: 'tarefas.statusPlural.concluido',
     icon: CircleCheck,
-    badge: 'bg-status-concluido/15 text-[color-mix(in_oklab,var(--status-concluido)_50%,var(--foreground))] ring-status-concluido/40',
+    badge:
+      'bg-status-concluido/15 text-[color-mix(in_oklab,var(--status-concluido)_50%,var(--foreground))] ring-status-concluido/40',
     dot: 'bg-status-concluido',
   },
   cancelado: {
     value: 'cancelado',
-    label: 'Cancelado',
-    plural: 'Canceladas',
+    chave: 'tarefas.status.cancelado',
+    chavePlural: 'tarefas.statusPlural.cancelado',
     icon: CircleX,
-    badge: 'bg-status-cancelado/15 text-[color-mix(in_oklab,var(--status-cancelado)_75%,var(--foreground))] ring-status-cancelado/40',
+    badge:
+      'bg-status-cancelado/15 text-[color-mix(in_oklab,var(--status-cancelado)_75%,var(--foreground))] ring-status-cancelado/40',
     dot: 'bg-status-cancelado',
   },
 };
 
 export const STATUS_DESCONHECIDO = {
   value: 'desconhecido',
-  label: 'Desconhecido',
-  plural: 'Desconhecido',
+  chave: 'tarefas.status.desconhecido',
+  chavePlural: 'tarefas.statusPlural.desconhecido',
   icon: CircleHelp,
   badge: 'bg-status-desconhecido/15 text-muted-foreground ring-status-desconhecido/40',
   dot: 'bg-status-desconhecido',
@@ -60,12 +65,24 @@ const COR_OBJETO = 'text-[#1c7ed6] dark:text-[#5cb8ff]';
 
 /** Tipos gravados em tasks.type. */
 export const TIPOS = {
-  regrafw: { value: 'regrafw', label: 'Regra de firewall', icon: Flame, cor: COR_REGRA },
-  ip: { value: 'ip', label: 'Objeto IP', icon: Box, cor: COR_OBJETO },
-  fqdn: { value: 'fqdn', label: 'Objeto FQDN', icon: Box, cor: COR_OBJETO },
-  addressGroup: { value: 'addressGroup', label: 'Objeto Grupo', icon: Box, cor: COR_OBJETO },
+  regrafw: { value: 'regrafw', chave: 'tarefas.tipos.regrafw', icon: Flame, cor: COR_REGRA },
+  ip: { value: 'ip', chave: 'tarefas.tipos.ip', icon: Box, cor: COR_OBJETO },
+  fqdn: { value: 'fqdn', chave: 'tarefas.tipos.fqdn', icon: Box, cor: COR_OBJETO },
+  addressGroup: { value: 'addressGroup', chave: 'tarefas.tipos.addressGroup', icon: Box, cor: COR_OBJETO },
 };
 
+/** Tipo desconhecido: mostra o valor gravado como está (ou "Desconhecido"). */
 export function getTipo(value) {
-  return TIPOS[value] ?? { value, label: value || 'Desconhecido', icon: Box, cor: 'text-muted-foreground' };
+  return (
+    TIPOS[value] ?? {
+      value,
+      chave: 'tarefas.tipos.desconhecido',
+      bruto: value || null,
+      icon: Box,
+      cor: 'text-muted-foreground',
+    }
+  );
 }
+
+/** Rótulo do tipo no idioma ativo. */
+export const rotuloTipo = (t, tipo) => tipo.bruto ?? t(tipo.chave);

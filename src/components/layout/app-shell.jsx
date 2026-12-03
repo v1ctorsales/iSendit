@@ -3,13 +3,14 @@ import { Link, Outlet, useLocation, useMatch } from 'react-router-dom';
 import { LogOut, Menu, PanelLeftClose, PanelLeftOpen } from 'lucide-react';
 import { useAuth } from '@/contexts/AuthContext';
 import { useMe } from '@/features/conta/queries';
+import { useI18n } from '@/i18n';
 import { Button } from '@/components/ui/button';
 import { Sheet, SheetContent, SheetDescription, SheetTitle } from '@/components/ui/sheet';
 import { Tooltip, TooltipContent, TooltipTrigger } from '@/components/ui/tooltip';
 import { cn } from '@/lib/utils';
 import { Logo } from '@/components/brand/logo';
-import { navItemsFor, ROLE_DESCRIPTION, ROLE_LABEL } from './nav-items';
-import { ThemeMenu } from './theme-menu';
+import '@/i18n/textos-app';
+import { navItemsFor } from './nav-items';
 
 const COLLAPSED_KEY = 'isendit-sidebar-collapsed';
 
@@ -43,6 +44,8 @@ function railClasses(mode, collapsed) {
 }
 
 function NavItem({ item, classes, onNavigate }) {
+  const { t } = useI18n();
+  const label = t(`app.nav.itens.${item.chave}`);
   const Icon = item.icon;
   // Ativo pela URL (inclui subrotas). Usa Link + useMatch porque o Slot do Tooltip
   // não aceita className em função (a do NavLink).
@@ -64,11 +67,11 @@ function NavItem({ item, classes, onNavigate }) {
             )}
           >
             <Icon className={cn('size-5 shrink-0', isActive && 'text-sidebar-primary')} aria-hidden="true" />
-            <span className={cn('truncate', classes.label)}>{item.label}</span>
+            <span className={cn('truncate', classes.label)}>{label}</span>
           </Link>
         </TooltipTrigger>
         <TooltipContent side="right" className={classes.tooltip}>
-          {item.label}
+          {label}
         </TooltipContent>
       </Tooltip>
     </li>
@@ -77,6 +80,7 @@ function NavItem({ item, classes, onNavigate }) {
 
 function SidebarNav({ mode, collapsed = false, onToggleCollapsed, onNavigate }) {
   const { role, logout } = useAuth();
+  const { t } = useI18n();
   const classes = railClasses(mode, collapsed);
   const items = navItemsFor(role);
 
@@ -88,7 +92,7 @@ function SidebarNav({ mode, collapsed = false, onToggleCollapsed, onNavigate }) 
           to="/tarefas"
           onClick={onNavigate}
           className="rounded-md outline-none focus-visible:ring-[3px] focus-visible:ring-sidebar-ring/50"
-          aria-label="iSendIt: ir para Tarefas"
+          aria-label={t('app.nav.irParaTarefas')}
         >
           <Logo decorative className={cn('h-8 text-sidebar-foreground', classes.showWide)} />
           <Logo decorative variant="mark" className={cn('size-8', classes.showNarrow)} />
@@ -96,7 +100,7 @@ function SidebarNav({ mode, collapsed = false, onToggleCollapsed, onNavigate }) 
       </div>
 
       {/* Itens */}
-      <nav aria-label="Navegação principal" className="flex-1 overflow-y-auto px-3">
+      <nav aria-label={t('app.nav.principal')} className="flex-1 overflow-y-auto px-3">
         <ul className="flex flex-col gap-1">
           {items.map((item) => (
             <NavItem key={item.to} item={item} classes={classes} onNavigate={onNavigate} />
@@ -109,9 +113,9 @@ function SidebarNav({ mode, collapsed = false, onToggleCollapsed, onNavigate }) 
         {role && (
           <div className={cn('mb-1 px-3', classes.showWide)}>
             <p className="text-xs font-semibold uppercase tracking-wide text-sidebar-primary">
-              Empresa {ROLE_LABEL[role]}
+              {t(`app.papel.empresa.${role}`)}
             </p>
-            <p className="text-xs text-muted-foreground">{ROLE_DESCRIPTION[role]}</p>
+            <p className="text-xs text-muted-foreground">{t(`app.papel.descricao.${role}`)}</p>
           </div>
         )}
         {role && mode === 'rail' && (
@@ -123,16 +127,14 @@ function SidebarNav({ mode, collapsed = false, onToggleCollapsed, onNavigate }) 
                   classes.showNarrow
                 )}
               >
-                {ROLE_LABEL[role]}
+                {t(`app.papel.${role}`)}
               </span>
             </TooltipTrigger>
             <TooltipContent side="right" className={classes.tooltip}>
-              Empresa {ROLE_LABEL[role]}
+              {t(`app.papel.empresa.${role}`)}
             </TooltipContent>
           </Tooltip>
         )}
-
-        <ThemeMenu labelClass={classes.label} iconOnlyClass={classes.iconOnly} tooltipClass={classes.tooltip} />
 
         {mode === 'rail' && (
           <Tooltip>
@@ -141,7 +143,7 @@ function SidebarNav({ mode, collapsed = false, onToggleCollapsed, onNavigate }) 
                 variant="ghost"
                 onClick={onToggleCollapsed}
                 aria-expanded={!collapsed}
-                aria-label={collapsed ? 'Expandir menu' : 'Recolher menu'}
+                aria-label={t(collapsed ? 'app.nav.expandir' : 'app.nav.recolher')}
                 className={cn(
                   'hidden h-10 w-full justify-start gap-3 px-3 text-sidebar-foreground hover:bg-sidebar-accent hover:text-sidebar-accent-foreground lg:flex',
                   classes.iconOnly
@@ -152,11 +154,13 @@ function SidebarNav({ mode, collapsed = false, onToggleCollapsed, onNavigate }) 
                 ) : (
                   <PanelLeftClose className="size-5" aria-hidden="true" />
                 )}
-                <span className={cn('truncate', classes.label)}>{collapsed ? 'Expandir menu' : 'Recolher menu'}</span>
+                <span className={cn('truncate', classes.label)}>
+                  {t(collapsed ? 'app.nav.expandir' : 'app.nav.recolher')}
+                </span>
               </Button>
             </TooltipTrigger>
             <TooltipContent side="right" className={collapsed ? '' : 'hidden'}>
-              Expandir menu
+              {t('app.nav.expandir')}
             </TooltipContent>
           </Tooltip>
         )}
@@ -172,11 +176,11 @@ function SidebarNav({ mode, collapsed = false, onToggleCollapsed, onNavigate }) 
               )}
             >
               <LogOut className="size-5" aria-hidden="true" />
-              <span className={cn('truncate', classes.label)}>Sair</span>
+              <span className={cn('truncate', classes.label)}>{t('app.nav.sair')}</span>
             </Button>
           </TooltipTrigger>
           <TooltipContent side="right" className={classes.tooltip}>
-            Sair
+            {t('app.nav.sair')}
           </TooltipContent>
         </Tooltip>
       </div>
@@ -193,8 +197,17 @@ function SidebarNav({ mode, collapsed = false, onToggleCollapsed, onNavigate }) 
 export function AppShell() {
   // Valida a sessão do localStorage em segundo plano (o app já abriu): um 401 aqui dispara
   // `auth:expired` e o AuthContext faz logout. Os dados ficam em cache para a aba Informações.
-  useMe();
+  const me = useMe();
+  const { idioma, setIdiomaDaEmpresa } = useAuth();
+  const { t } = useI18n();
   const [collapsed, setCollapsed] = useState(readCollapsed);
+
+  // Idioma salvo da empresa: o login já trouxe, mas outra pessoa no mesmo login pode ter mudado.
+  // `undefined` = servidor sem o campo (antes da migration 005): não mexe.
+  const idiomaDoServidor = me.data?.idioma;
+  useEffect(() => {
+    if (idiomaDoServidor !== undefined && idiomaDoServidor !== idioma) setIdiomaDaEmpresa(idiomaDoServidor);
+  }, [idiomaDoServidor, idioma, setIdiomaDaEmpresa]);
   const [mobileOpen, setMobileOpen] = useState(false);
   const location = useLocation();
 
@@ -220,7 +233,7 @@ export function AppShell() {
         <Link
           to="/tarefas"
           className="rounded-md outline-none focus-visible:ring-[3px] focus-visible:ring-ring/50"
-          aria-label="iSendIt: ir para Tarefas"
+          aria-label={t('app.nav.irParaTarefas')}
         >
           <Logo decorative className="h-7 text-sidebar-foreground" />
         </Link>
@@ -228,7 +241,7 @@ export function AppShell() {
           variant="ghost"
           size="icon-lg"
           onClick={() => setMobileOpen(true)}
-          aria-label="Abrir menu"
+          aria-label={t('app.nav.abrirMenu')}
           aria-expanded={mobileOpen}
         >
           <Menu className="size-6" aria-hidden="true" />
@@ -237,15 +250,15 @@ export function AppShell() {
 
       <Sheet open={mobileOpen} onOpenChange={setMobileOpen}>
         <SheetContent side="left" className="w-72 max-w-[85vw] gap-0 p-0 md:hidden">
-          <SheetTitle className="sr-only">Menu</SheetTitle>
-          <SheetDescription className="sr-only">Navegação do iSendIt</SheetDescription>
+          <SheetTitle className="sr-only">{t('app.nav.menu')}</SheetTitle>
+          <SheetDescription className="sr-only">{t('app.nav.menuDescricao')}</SheetDescription>
           <SidebarNav mode="sheet" onNavigate={() => setMobileOpen(false)} />
         </SheetContent>
       </Sheet>
 
       {/* Sidebar fixa (md+) */}
       <aside
-        aria-label="Menu lateral"
+        aria-label={t('app.nav.menuLateral')}
         className={cn(
           'fixed inset-y-0 left-0 z-30 hidden w-16 border-r border-sidebar-border transition-[width] duration-200 md:block',
           collapsed ? 'lg:w-16' : 'lg:w-60'

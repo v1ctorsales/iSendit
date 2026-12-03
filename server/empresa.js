@@ -6,6 +6,6 @@ import { HttpError } from './http.js';
  */
 export function empresaDona(sessao) {
   if (sessao.papel === 'pai') return sessao.sub;
-  if (!sessao.pai) throw new HttpError(403, 'Sua empresa não está vinculada a uma empresa Pai.', 'sem_pai');
+  if (!sessao.pai) throw new HttpError(403, 'empresa.semPai', 'sem_pai');
   return sessao.pai;
 }

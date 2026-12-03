@@ -7,8 +7,11 @@ import { useTheme } from '@/components/theme-provider';
 import { Logo } from '@/components/brand/logo';
 import { Button } from '@/components/ui/button';
 import { Sheet, SheetContent, SheetDescription, SheetTitle } from '@/components/ui/sheet';
+import { SeletorIdioma } from '@/components/seletor-idioma';
 import { DIAS_TESTE_PRO } from '@/config/planos';
 import { EMAIL_COMERCIAL, NAV_PUBLICA, REDES, SITE, WHATSAPP_NUMERO, whatsappUrl } from '@/config/site';
+import { useI18n } from '@/i18n';
+import { useRegiaoDoServidor } from '@/i18n/use-regiao-do-servidor';
 import { cn } from '@/lib/utils';
 import { Container } from './components/section';
 import { CtaLink } from './components/cta';
@@ -22,6 +25,7 @@ const navLinkClass = ({ isActive }) =>
 
 function ThemeToggle() {
   const { resolvedTheme, setTheme } = useTheme();
+  const { t } = useI18n();
   const escuro = resolvedTheme === 'dark';
   return (
     <Button
@@ -30,7 +34,7 @@ function ThemeToggle() {
       size="icon"
       className="size-10"
       onClick={() => setTheme(escuro ? 'light' : 'dark')}
-      aria-label={escuro ? 'Usar tema claro' : 'Usar tema escuro'}
+      aria-label={escuro ? t('comum.tema.claro') : t('comum.tema.escuro')}
     >
       {escuro ? <Sun aria-hidden="true" /> : <Moon aria-hidden="true" />}
     </Button>
@@ -45,6 +49,7 @@ function formatarTelefone(numero) {
 
 function Header() {
   const { isAuthenticated } = useAuth();
+  const { t } = useI18n();
   const [open, setOpen] = useState(false);
   const location = useLocation();
   const [prevPath, setPrevPath] = useState(location.pathname);
@@ -53,7 +58,9 @@ function Header() {
     setOpen(false);
   }
 
-  const entrar = isAuthenticated ? { to: '/tarefas', label: 'Ir para o app' } : { to: '/login', label: 'Entrar' };
+  const entrar = isAuthenticated
+    ? { to: '/tarefas', label: t('site.cabecalho.irParaApp') }
+    : { to: '/login', label: t('site.cabecalho.entrar') };
 
   return (
     <header className="sticky top-0 z-40 border-b bg-background">
@@ -61,26 +68,27 @@ function Header() {
         <Link
           to="/"
           className="rounded-md outline-none focus-visible:ring-[3px] focus-visible:ring-ring/50"
-          aria-label={`${SITE.nome}: página inicial`}
+          aria-label={t('comum.site.paginaInicial', { nome: SITE.nome })}
         >
           <Logo decorative className="h-8 text-foreground" />
         </Link>
 
-        <nav aria-label="Principal" className="hidden items-center gap-1 md:flex">
+        <nav aria-label={t('site.cabecalho.navPrincipal')} className="hidden items-center gap-1 md:flex">
           {NAV_PUBLICA.map((item) => (
             <NavLink key={item.to} to={item.to} className={navLinkClass}>
-              {item.label}
+              {t(`site.nav.${item.chave}`)}
             </NavLink>
           ))}
         </nav>
 
         <div className="hidden items-center gap-2 md:flex">
+          <SeletorIdioma />
           <ThemeToggle />
           <Link to={entrar.to} className={cn(navLinkClass({ isActive: false }), 'text-foreground')}>
             {entrar.label}
           </Link>
           <CtaLink to={contatoCom('teste-pro')} size="default" className="h-10 px-4 text-sm">
-            Testar o Pro
+            {t('site.cabecalho.testarPro')}
           </CtaLink>
         </div>
 
@@ -91,7 +99,7 @@ function Header() {
             size="icon"
             className="size-10"
             onClick={() => setOpen(true)}
-            aria-label="Abrir menu"
+            aria-label={t('site.cabecalho.abrirMenu')}
             aria-expanded={open}
           >
             <Menu className="size-6" aria-hidden="true" />
@@ -101,12 +109,14 @@ function Header() {
 
       <Sheet open={open} onOpenChange={setOpen}>
         <SheetContent side="right" className="w-72 max-w-[85vw] gap-0 p-0">
-          <SheetTitle className="sr-only">Menu</SheetTitle>
-          <SheetDescription className="sr-only">Navegação do site do {SITE.nome}</SheetDescription>
+          <SheetTitle className="sr-only">{t('site.cabecalho.menu')}</SheetTitle>
+          <SheetDescription className="sr-only">
+            {t('site.cabecalho.menuDescricao', { nome: SITE.nome })}
+          </SheetDescription>
           <div className="flex h-16 items-center border-b px-5">
             <Logo decorative className="h-7 text-foreground" />
           </div>
-          <nav aria-label="Principal (celular)" className="flex flex-col gap-1 p-3">
+          <nav aria-label={t('site.cabecalho.navCelular')} className="flex flex-col gap-1 p-3">
             {NAV_PUBLICA.map((item) => (
               <NavLink
                 key={item.to}
@@ -115,16 +125,17 @@ function Header() {
                   cn(navLinkClass({ isActive }), 'flex h-11 items-center text-base', isActive && 'bg-accent')
                 }
               >
-                {item.label}
+                {t(`site.nav.${item.chave}`)}
               </NavLink>
             ))}
             <Link to={entrar.to} className={cn(navLinkClass({ isActive: false }), 'flex h-11 items-center text-base')}>
               {entrar.label}
             </Link>
           </nav>
-          <div className="mt-auto border-t p-4">
+          <div className="mt-auto grid gap-3 border-t p-4">
+            <SeletorIdioma className="justify-center" />
             <CtaLink to={contatoCom('teste-pro')} className="w-full">
-              Testar o Pro por {DIAS_TESTE_PRO} dias
+              {t('comum.cta.testarPro', { dias: DIAS_TESTE_PRO })}
             </CtaLink>
           </div>
         </SheetContent>
@@ -134,19 +145,25 @@ function Header() {
 }
 
 function Footer() {
+  const { t } = useI18n();
   const ano = new Date().getFullYear();
   return (
     <footer className="border-t bg-muted/40">
       <Container className="grid gap-10 py-12 sm:grid-cols-2 lg:grid-cols-4">
         <div className="space-y-3 lg:col-span-2">
           <Logo decorative className="h-8 text-foreground" />
-          <p className="max-w-sm text-sm text-muted-foreground">{SITE.slogan}</p>
+          <p className="max-w-sm text-sm text-muted-foreground">{t('comum.site.slogan')}</p>
+          <SeletorIdioma variante="texto" className="pt-2 text-sm text-muted-foreground" />
         </div>
 
-        <nav aria-label="Rodapé" className="space-y-3">
-          <h2 className="text-sm font-semibold">Produto</h2>
+        <nav aria-label={t('site.rodape.navegacao')} className="space-y-3">
+          <h2 className="text-sm font-semibold">{t('site.rodape.produto')}</h2>
           <ul className="space-y-2 text-sm">
-            {[{ to: '/', label: 'Início' }, ...NAV_PUBLICA, { to: '/login', label: 'Entrar' }].map((item) => (
+            {[
+              { to: '/', label: t('site.nav.inicio') },
+              ...NAV_PUBLICA.map((item) => ({ to: item.to, label: t(`site.nav.${item.chave}`) })),
+              { to: '/login', label: t('site.cabecalho.entrar') },
+            ].map((item) => (
               <li key={item.to}>
                 <Link
                   to={item.to}
@@ -160,7 +177,7 @@ function Footer() {
         </nav>
 
         <div className="space-y-3">
-          <h2 className="text-sm font-semibold">Contato</h2>
+          <h2 className="text-sm font-semibold">{t('site.rodape.contato')}</h2>
           <ul className="space-y-2 text-sm">
             <li>
               <a
@@ -170,7 +187,7 @@ function Footer() {
                 className="inline-flex items-center gap-2 rounded-sm text-muted-foreground underline-offset-4 outline-none hover:text-foreground hover:underline focus-visible:ring-[3px] focus-visible:ring-ring/50"
               >
                 <MessageCircle className="size-4" aria-hidden="true" />
-                WhatsApp {formatarTelefone(WHATSAPP_NUMERO)}
+                {t('site.rodape.whatsapp', { telefone: formatarTelefone(WHATSAPP_NUMERO) })}
               </a>
             </li>
             <li>
@@ -202,7 +219,7 @@ function Footer() {
         <p>
           © {ano} {SITE.nome}
         </p>
-        <p>{SITE.avisoFortinet}</p>
+        <p>{t('comum.site.avisoFortinet')}</p>
       </Container>
     </footer>
   );
@@ -210,13 +227,15 @@ function Footer() {
 
 /** Layout das páginas públicas: cabeçalho, conteúdo e rodapé. */
 export function PublicLayout() {
+  const { t } = useI18n();
+  useRegiaoDoServidor();
   return (
     <div className="flex min-h-svh flex-col bg-background text-foreground">
       <a
         href="#conteudo"
         className="sr-only z-50 rounded-md bg-background px-3 py-2 text-sm font-medium focus:not-sr-only focus:fixed focus:top-2 focus:left-2 focus:ring-[3px] focus:ring-ring/50"
       >
-        Pular para o conteúdo
+        {t('site.cabecalho.pularConteudo')}
       </a>
       <Header />
       <main id="conteudo" className="flex-1">

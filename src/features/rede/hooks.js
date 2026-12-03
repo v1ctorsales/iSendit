@@ -18,19 +18,19 @@ export const consultas = {
   localidades: (uuid) => ({
     queryKey: chaves.localidades(uuid),
     queryFn: ({ signal }) =>
-      api('localidades', 'list', {}, { fallback: 'Erro ao buscar localidades', signal }).then(lista),
+      api('localidades', 'list', {}, { fallback: 'app.erros.buscarLocalidades', signal }).then(lista),
     staleTime: STALE_REDE,
   }),
   interfaces: (uuid, localidade) => ({
     queryKey: chaves.interfaces(uuid, localidade),
     queryFn: ({ signal }) =>
-      api('interfaces', 'list', { localidade }, { fallback: 'Erro ao buscar interfaces', signal }).then(lista),
+      api('interfaces', 'list', { localidade }, { fallback: 'app.erros.buscarInterfaces', signal }).then(lista),
     staleTime: STALE_REDE,
   }),
   objetos: (uuid, localidade) => ({
     queryKey: chaves.objetos(uuid, localidade),
     queryFn: ({ signal }) =>
-      api('objetos', 'list', { localidade }, { fallback: 'Erro ao buscar objetos', signal }).then(lista),
+      api('objetos', 'list', { localidade }, { fallback: 'app.erros.buscarObjetos', signal }).then(lista),
     staleTime: STALE_REDE,
   }),
 };

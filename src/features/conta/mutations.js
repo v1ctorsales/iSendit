@@ -1,8 +1,11 @@
-import { useMutation, useQuery } from '@tanstack/react-query';
+import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
+import { toast } from 'sonner';
+import { useAuth } from '@/contexts/AuthContext';
+import { useI18n } from '@/i18n';
 import { api } from '@/lib/api';
 import { chaves } from '@/lib/query-keys';
 
-/** Fluxos públicos de senha (sem sessão; `auth: false`). */
+/** Fluxos públicos de senha (sem sessão; `auth: false`) e preferências da empresa logada. */
 
 /** "Esqueci minha senha": a API sempre responde a mesma mensagem, exista o e-mail ou não. mutateAsync(email). */
 export function useEsqueciSenha() {
@@ -31,6 +34,31 @@ export function useValidarReset(token) {
 export function useNovaSenha() {
   return useMutation({
     mutationFn: ({ token, newPassword }) =>
-      api('account', 'setNewPassword', { token, newPassword }, { auth: false, fallback: 'Erro ao redefinir a senha.' }),
+      api('account', 'setNewPassword', { token, newPassword }, { auth: false, fallback: 'comum.erros.generico' }),
+  });
+}
+
+/**
+ * Preferências da empresa logada (hoje só o idioma: 'pt-BR' | 'en' | null = automático). mutate(idioma).
+ * Vale para todos que entram com este login e para os e-mails que a empresa recebe. A tela troca de idioma
+ * sem recarregar e o toast já sai no idioma novo.
+ */
+export function useAtualizarPreferencias() {
+  const { uuid, setIdiomaDaEmpresa } = useAuth();
+  const { t } = useI18n();
+  const queryClient = useQueryClient();
+  return useMutation({
+    mutationFn: (idioma) =>
+      api('account', 'updatePreferencias', { idioma }, { fallback: 'app.erros.salvarPreferencias' }),
+    onSuccess: async (data) => {
+      // `me` primeiro: o AppShell sincroniza o idioma pelo `me` e não pode ver o valor antigo.
+      queryClient.setQueryData(chaves.me(uuid), (me) => (me ? { ...me, idioma: data.idioma ?? null } : me));
+      queryClient.invalidateQueries({ queryKey: chaves.me(uuid) });
+      const tNovo = await setIdiomaDaEmpresa(data.idioma ?? null);
+      toast.success(tNovo('configuracoes.preferencias.salvo'));
+    },
+    onError: (error) => {
+      toast.error(error.message || t('app.erros.salvarPreferencias'));
+    },
   });
 }

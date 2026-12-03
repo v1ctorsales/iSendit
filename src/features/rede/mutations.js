@@ -1,5 +1,6 @@
 import { useMutation, useQueryClient } from '@tanstack/react-query';
 import { useAuth } from '@/contexts/AuthContext';
+import { traduzirAgora } from '@/i18n/nucleo';
 import { api } from '@/lib/api';
 import { chaves } from '@/lib/query-keys';
 
@@ -21,7 +22,6 @@ import { chaves } from '@/lib/query-keys';
 export const IMPORT_MAX_BYTES = 4 * 1024 * 1024;
 
 const ENDPOINT = { localidades: 'localidades', interfaces: 'interfaces' };
-const ROTULO = { localidades: 'localidade', interfaces: 'interface' };
 const comLocalidade = (type, localidade) => (type === 'interfaces' ? { localidade } : {});
 
 /** Chave da lista onde o item aparece (localidades da empresa, ou interfaces de uma localidade). */
@@ -53,7 +53,7 @@ export function useCriarItem(type) {
         'create',
         { nome, ...comLocalidade(type, localidade) },
         {
-          fallback: `Erro ao adicionar ${ROTULO[type]}`,
+          fallback: `app.erros.adicionar.${type}`,
         }
       ),
     onSuccess: (_data, { nome, localidade }) => {
@@ -75,7 +75,7 @@ export function useRenomearItem(type) {
         'rename',
         { oldName, newName, ...comLocalidade(type, localidade) },
         {
-          fallback: `Erro ao renomear ${ROTULO[type]}`,
+          fallback: `app.erros.renomear.${type}`,
         }
       ),
     onSuccess: (_data, { oldName, newName, localidade }) => {
@@ -100,7 +100,7 @@ export function useExcluirItem(type) {
         'delete',
         { nome, ...comLocalidade(type, localidade) },
         {
-          fallback: `Erro ao excluir ${ROTULO[type]}`,
+          fallback: `app.erros.excluir.${type}`,
         }
       ),
     onSuccess: (_data, { nome, localidade }) => {
@@ -123,7 +123,7 @@ export function useImportarConfig() {
   return useMutation({
     mutationFn: async ({ file, localidade }) => {
       if (file.size > IMPORT_MAX_BYTES) {
-        const error = new Error('O arquivo passa de 4 MB. Exporte só as seções pedidas no passo a passo.');
+        const error = new Error(traduzirAgora('app.erros.arquivoGrande'));
         error.status = 413;
         throw error;
       }
@@ -133,7 +133,7 @@ export function useImportarConfig() {
         'import',
         { localidade, conteudo },
         {
-          fallback: 'Erro ao importar o arquivo.',
+          fallback: 'app.erros.importar',
         }
       );
       return {

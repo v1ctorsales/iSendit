@@ -1,6 +1,7 @@
 import { useCallback } from 'react';
 import { keepPreviousData, useInfiniteQuery, useQuery, useQueryClient } from '@tanstack/react-query';
 import { useAuth } from '@/contexts/AuthContext';
+import { traduzirAgora } from '@/i18n/nucleo';
 import { api } from '@/lib/api';
 import { chaves } from '@/lib/query-keys';
 
@@ -34,7 +35,7 @@ export function useTarefas({ status = null, busca = '' } = {}) {
           ...(filtros.busca ? { busca: filtros.busca } : {}),
           ...(pageParam ? { cursor: pageParam } : {}),
         },
-        { fallback: 'Erro ao buscar tarefas', signal }
+        { fallback: 'app.erros.buscarTarefas', signal }
       ),
     initialPageParam: null,
     getNextPageParam: (ultima) => ultima?.nextCursor ?? undefined,
@@ -48,13 +49,8 @@ export function useTarefas({ status = null, busca = '' } = {}) {
 const consultaTarefa = (uuid, id) => ({
   queryKey: chaves.tarefa(uuid, id),
   queryFn: async ({ signal }) => {
-    const data = await api(
-      'tasks',
-      'get',
-      { taskId: id },
-      { fallback: 'Erro ao buscar os detalhes da tarefa', signal }
-    );
-    if (!data?.task) throw new Error('Tarefa não encontrada');
+    const data = await api('tasks', 'get', { taskId: id }, { fallback: 'app.erros.buscarTarefa', signal });
+    if (!data?.task) throw new Error(traduzirAgora('app.erros.tarefaNaoEncontrada'));
     return data.task;
   },
 });

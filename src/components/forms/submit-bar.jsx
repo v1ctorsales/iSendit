@@ -1,5 +1,6 @@
 import { Loader2, Send } from 'lucide-react';
 import { Button } from '@/components/ui/button';
+import { useI18n } from '@/i18n';
 import { cn } from '@/lib/utils';
 
 /**
@@ -12,19 +13,16 @@ import { cn } from '@/lib/utils';
  * - width: mesma largura máxima do PageContainer da página.
  * O botão não fica desabilitado por campo faltando: o clique mostra os erros nos campos.
  */
-export function SubmitBar({ summary, missing = [], submitting = false, label = 'Enviar', form, width = 'max-w-5xl' }) {
+export function SubmitBar({ summary, missing = [], submitting = false, label, form, width = 'max-w-5xl' }) {
+  const { t } = useI18n();
   const hasMissing = missing.length > 0;
   return (
-    <div
-      className="sticky bottom-0 z-20 mt-auto border-t bg-background/95 backdrop-blur supports-[backdrop-filter]:bg-background/80"
-    >
+    <div className="sticky bottom-0 z-20 mt-auto border-t bg-background/95 backdrop-blur supports-[backdrop-filter]:bg-background/80">
       <div className={cn('mx-auto flex w-full items-center gap-3 px-4 py-3 sm:px-6 lg:px-8', width)}>
-        <p
-          className={cn('min-w-0 flex-1 text-sm', hasMissing ? 'text-muted-foreground' : 'text-foreground')}
-        >
+        <p className={cn('min-w-0 flex-1 text-sm', hasMissing ? 'text-muted-foreground' : 'text-foreground')}>
           {hasMissing ? (
             <>
-              <span className="font-medium text-destructive">Falta: </span>
+              <span className="font-medium text-destructive">{t('formularios.falta')}</span>
               {missing.join(', ')}
             </>
           ) : (
@@ -32,12 +30,8 @@ export function SubmitBar({ summary, missing = [], submitting = false, label = '
           )}
         </p>
         <Button type="submit" form={form} size="lg" disabled={submitting} className="shrink-0">
-          {submitting ? (
-            <Loader2 className="animate-spin" aria-hidden="true" />
-          ) : (
-            <Send aria-hidden="true" />
-          )}
-          {submitting ? 'Enviando…' : label}
+          {submitting ? <Loader2 className="animate-spin" aria-hidden="true" /> : <Send aria-hidden="true" />}
+          {submitting ? t('formularios.enviando') : (label ?? t('formularios.enviar'))}
         </Button>
       </div>
     </div>

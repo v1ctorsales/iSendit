@@ -11,11 +11,13 @@
  */
 const raiz = (uuid) => ['empresa', uuid ?? null];
 
-// Exceção: o reset de senha é público (sem empresa logada); a chave é o próprio token do link.
+// Exceções públicas (sem empresa logada): o reset de senha (a chave é o próprio token do link) e a região
+// do visitante (account/regiao, para a moeda e o idioma do site).
 
 export const chaves = {
   empresa: raiz,
   reset: (token) => ['publico', 'reset', token],
+  regiao: () => ['publico', 'regiao'],
   me: (uuid) => [...raiz(uuid), 'me'],
 
   tarefas: (uuid) => [...raiz(uuid), 'tarefas'],

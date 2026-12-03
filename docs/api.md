@@ -13,7 +13,7 @@ Reescrito na **backend fase 1** e atualizado na **fase 2** (dados, integridade e
 
 ```
 api/
-  account.js       login | forgotPassword | validateResetToken (alias validateToken) | setNewPassword | me
+  account.js       login | forgotPassword | validateResetToken (alias validateToken) | setNewPassword | me | regiao | updatePreferencias
   tasks.js         list | get | createRegra | createObjeto | updateStatus | delete
   localidades.js   list | create | rename | delete | import
   interfaces.js    list | create | rename | delete
@@ -21,7 +21,8 @@ api/
 server/
   env.js           variáveis de ambiente (validadas no carregamento)
   supabase.js      cliente único com a service role + falhaNoBanco()
-  http.js          HttpError + defineEndpoint({ actions })
+  http.js          HttpError + defineEndpoint({ actions }) (lê X-Idioma)
+  i18n.js          mensagens e e-mails em pt-BR e en: msg, bloco, m (marcador zod), traduzir
   auth.js          tokens de sessão (8h) e de reset (30 min, uso único)
   empresa.js       empresaDona(sessao)
   mailer.js        transporter do Gmail, enviarEmail() com await, escapeHtml()
@@ -41,7 +42,10 @@ server/
 - Corpo: `{ "type": "<ação>", ...campos }`. `type` desconhecido: 400 `Ação desconhecida`.
 - Ações autenticadas exigem `Authorization: Bearer <token de sessão>`. Sem token, token expirado, inválido ou de formato antigo (sem `purpose`): **401**.
 - `papeis` da ação: papel da sessão fora da lista = **403**.
-- Entrada validada com **zod**. Erro = 400 com a primeira mensagem (pt-BR). Só os campos do schema chegam à ação: `uuid`, `empresa`, `empresaPai`, `destinataria`, `empresa_destino_uuid`, `status` etc. **são descartados**. O tenant sempre vem do token.
+- **Idioma:** header `X-Idioma: pt-BR | en` (o front sempre manda o idioma ativo). Ausente ou inválido: pt-BR. Todas as
+  mensagens (`message`) saem nele; o `code` nunca muda. Os e-mails não seguem o header: o de tarefa nova vai no idioma salvo
+  da Pai, o de reset no idioma salvo da empresa (senão o do header). Ver `docs/i18n.md`.
+- Entrada validada com **zod**. Erro = 400 com a primeira mensagem (no idioma do `X-Idioma`). Só os campos do schema chegam à ação: `uuid`, `empresa`, `empresaPai`, `destinataria`, `empresa_destino_uuid`, `status` etc. **são descartados**. O tenant sempre vem do token.
 - Erros esperados: `{ message, code }` com o status. Erro inesperado: 500 `{ message: 'Erro interno', code: 'interno', requestId }`, logado como `[api] <type> falhou (req <id>): <nome>: <mensagem interna>`. A mensagem do Supabase nunca vai para o cliente.
 - Variável de ambiente faltando: 500 `Servidor sem configuração` (e o log `[env]` lista os nomes).
 
@@ -70,11 +74,13 @@ Qualquer outro erro do banco vira 500 sem detalhe.
 
 | `type` | Papéis | Entrada | Saída | Erros |
 |---|---|---|---|---|
-| `login` | público | `{ username, password }` (username = e-mail) | `{ success: true, token, uuid, destinataria, empresaPai_uuid, nome }` | 401 `Usuário ou senha incorretos` (mesma mensagem para e-mail e senha; compara com um hash falso quando o e-mail não existe) |
+| `login` | público | `{ username, password }` (username = e-mail) | `{ success: true, token, uuid, destinataria, empresaPai_uuid, nome, idioma }` (`idioma`: `'pt-BR' \| 'en' \| null`) | 401 `Usuário ou senha incorretos` (mesma mensagem para e-mail e senha; compara com um hash falso quando o e-mail não existe) |
 | `forgotPassword` | público | `{ email }` | sempre 200 `{ message }` genérica, **mesmo se o e-mail falhar** (a falha só vai para o log) | 400 validação |
 | `validateResetToken` / `validateToken` | público | `{ token }` | `{ valid: boolean }` | |
 | `setNewPassword` | público | `{ token, newPassword }` (6 a 200 caracteres, a mesma regra do front) | `{ message }` | 400 `reset_invalido` (inválido, expirado, já usado ou token de login) |
-| `me` | pai, filha | (nada) | `{ uuid, nome, email, papel, pai: { nome, email } \| null, filhas: [{ nome, email }] }` (filhas só para Pai) | 404 se a empresa sumiu |
+| `regiao` | público | (nada) | `{ pais }`: o header `x-vercel-ip-country` da Vercel (ISO 3166-1, duas letras maiúsculas) ou `null` se ausente ou fora do formato (no `vercel dev` e nos testes o header não existe). Só serve para o site escolher a moeda (BR = BRL, resto = USD) e o idioma padrão; ver `docs/i18n.md`. | |
+| `me` | pai, filha | (nada) | `{ uuid, nome, email, papel, idioma, pai: { nome, email } \| null, filhas: [{ nome, email }] }` (filhas só para Pai) | 404 se a empresa sumiu |
+| `updatePreferencias` | pai, filha | `{ idioma: 'pt-BR' \| 'en' \| null }` (`null` = automático) | `{ idioma, message }` (message no idioma novo; com `null`, no da requisição) | 400 `validacao` com outro valor. Grava **só** em `empresas.uuid = sessao.sub`: um `uuid`/`empresa` no body é descartado |
 
 O e-mail de recuperação leva `${NEXT_PUBLIC_BASE_URL}/reset-password?token=…`.
 

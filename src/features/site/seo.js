@@ -1,5 +1,6 @@
 import { useEffect } from 'react';
 import { SITE, SITE_URL } from '@/config/site';
+import { useI18n } from '@/i18n';
 
 function setMeta(attr, key, content) {
   let el = document.head.querySelector(`meta[${attr}="${key}"]`);
@@ -22,22 +23,28 @@ function setCanonical(href) {
 }
 
 /**
- * Título, descrição, canonical, Open Graph e Twitter Card da página.
- * Sem dependência nova: o app é SPA e só precisa trocar as tags no <head>.
- * Observação: robôs de redes sociais não executam JS e leem os valores padrão de index.html.
+ * Título, descrição, canonical, Open Graph e Twitter Card da página, no idioma ativo.
+ * `title` e `description` já chegam traduzidos (t() da página); sem eles, valem o slogan e a descrição do site.
+ * Sem dependência nova: o app é SPA e só precisa trocar as tags no <head>. O og:locale acompanha o idioma
+ * (I18nProvider). Observação: robôs que não executam JS leem os valores em pt-BR de index.html.
  */
-export function usePageMeta({ title, description = SITE.descricao, path = '/', noindex = false }) {
+export function usePageMeta({ title, description, path = '/', noindex = false }) {
+  const { t, locale } = useI18n();
+  const slogan = t('comum.site.slogan');
+  const descricao = description ?? t('comum.site.descricao');
+
   useEffect(() => {
-    const fullTitle = title ? `${title} | ${SITE.nome}` : `${SITE.nome}: ${SITE.slogan}`;
+    const fullTitle = title ? `${title} | ${SITE.nome}` : `${SITE.nome}: ${slogan}`;
     const url = `${SITE_URL}${path}`;
     document.title = fullTitle;
-    setMeta('name', 'description', description);
+    setMeta('name', 'description', descricao);
     setMeta('name', 'robots', noindex ? 'noindex' : 'index, follow');
     setMeta('property', 'og:title', fullTitle);
-    setMeta('property', 'og:description', description);
+    setMeta('property', 'og:description', descricao);
     setMeta('property', 'og:url', url);
+    setMeta('property', 'og:locale', locale.replace('-', '_'));
     setMeta('name', 'twitter:title', fullTitle);
-    setMeta('name', 'twitter:description', description);
+    setMeta('name', 'twitter:description', descricao);
     setCanonical(url);
-  }, [title, description, path, noindex]);
+  }, [title, descricao, slogan, path, noindex, locale]);
 }

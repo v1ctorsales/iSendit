@@ -1,5 +1,6 @@
 import { Clock } from 'lucide-react';
 import { Badge } from '@/components/ui/badge';
+import { useI18n } from '@/i18n';
 import { cn } from '@/lib/utils';
 
 /** Contêiner de largura do site (até 1200px) com paddings responsivos. */
@@ -39,10 +40,11 @@ export function Section({ id, eyebrow, title, description, tone, align = 'left',
 
 /** Selo para recurso que ainda não existe. */
 export function EmBreveBadge({ className }) {
+  const { t } = useI18n();
   return (
     <Badge variant="outline" className={cn('gap-1 border-dashed font-medium text-muted-foreground', className)}>
       <Clock className="size-3" aria-hidden="true" />
-      Em breve
+      {t('comum.emBreve')}
     </Badge>
   );
 }

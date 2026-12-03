@@ -15,18 +15,18 @@ import { Textarea } from '@/components/ui/textarea';
 import { ToggleGroup, ToggleGroupItem } from '@/components/ui/toggle-group';
 import { useLocalidades, useObjetos, usePrefetchLocalidade } from '@/features/rede/hooks';
 import { useCriarObjeto } from '@/features/tarefas/mutations';
+import { useI18n } from '@/i18n';
 import { isFqdn, parseCidr, prefixToMask } from '@/lib/net';
 
 const FORM_ID = 'form-objeto';
 const MASCARA_PADRAO = '/32';
 
-/** Valor gravado em `formType` → rótulo. */
+/** Valores gravados em `formType`; rótulos em formularios.objeto.tipos/titulos. */
 const TIPOS = [
-  { value: 'ip', label: 'IP / Subnet', icon: Network },
-  { value: 'fqdn', label: 'FQDN', icon: Globe },
-  { value: 'addressGroup', label: 'Grupo', icon: Boxes },
+  { value: 'ip', icon: Network },
+  { value: 'fqdn', icon: Globe },
+  { value: 'addressGroup', icon: Boxes },
 ];
-const TIPO_LABEL = { ip: 'IP', fqdn: 'FQDN', addressGroup: 'Address Group' };
 
 // /32 → /1, como o seletor antigo (/0 pode ser digitado como 0.0.0.0/0).
 const MASCARAS = Array.from({ length: 32 }, (_, i) => 32 - i).map((n) => ({
@@ -73,6 +73,8 @@ function ipEMascara(form) {
 }
 
 export function EnviarObjetoPage() {
+  const { t } = useI18n();
+  const titulo = (tipo) => t(`formularios.objeto.titulos.${tipo}`);
   const [form, dispatch] = useReducer(reducer, INITIAL);
   const { mutateAsync: criarObjeto, isPending: submitting } = useCriarObjeto();
   // Só o grupo usa a lista de objetos (membros); IP e FQDN não buscam nada da localidade.
@@ -94,31 +96,21 @@ export function EnviarObjetoPage() {
   const endereco = ipEMascara(form);
 
   // Erros por campo: { id: [texto do "Falta:", mensagem no campo, mostrar já?] }.
+  const falta = (chave) => t(`formularios.objeto.faltam.${chave}`);
+  const erro = (chave) => t(`formularios.objeto.erros.${chave}`);
   const problems = [];
-  if (!form.localidade) problems.push(['obj-localidade', 'localidade', 'Escolha a localidade.']);
-  if (!form.nomeObj.trim()) problems.push(['obj-nome', 'nome', 'Informe o nome do objeto.']);
+  if (!form.localidade) problems.push(['obj-localidade', falta('localidade'), t('formularios.escolhaLocalidade')]);
+  if (!form.nomeObj.trim()) problems.push(['obj-nome', falta('nome'), erro('nome')]);
   if (form.tipo === 'ip') {
-    if (!form.ip.trim()) problems.push(['obj-ip', 'IP', 'Informe o IP ou a subnet.']);
-    else if (!endereco)
-      problems.push([
-        'obj-ip',
-        'IP válido',
-        'IP inválido. Use 10.0.0.1 ou 10.0.0.0/24 (octetos de 0 a 255, máscara de /0 a /32).',
-        true,
-      ]);
+    if (!form.ip.trim()) problems.push(['obj-ip', falta('ip'), erro('ip')]);
+    else if (!endereco) problems.push(['obj-ip', falta('ipValido'), erro('ipInvalido'), true]);
   }
   if (form.tipo === 'fqdn') {
-    if (!form.fqdn.trim()) problems.push(['obj-fqdn', 'FQDN', 'Informe o FQDN.']);
-    else if (!isFqdn(form.fqdn))
-      problems.push([
-        'obj-fqdn',
-        'FQDN válido',
-        'FQDN inválido. Ex.: www.exemplo.com.br ou *.exemplo.com (rótulos de até 63 caracteres, total até 253).',
-        true,
-      ]);
+    if (!form.fqdn.trim()) problems.push(['obj-fqdn', falta('fqdn'), erro('fqdn')]);
+    else if (!isFqdn(form.fqdn)) problems.push(['obj-fqdn', falta('fqdnValido'), erro('fqdnInvalido'), true]);
   }
   if (form.tipo === 'addressGroup' && !membrosFinal.length)
-    problems.push(['obj-membros', 'membros', 'Escolha ao menos um objeto da localidade.']);
+    problems.push(['obj-membros', falta('membros'), erro('membros')]);
 
   const errorFor = (id) => {
     const p = problems.find(([pid]) => pid === id);
@@ -129,10 +121,10 @@ export function EnviarObjetoPage() {
   const described = (id, help) => fieldIds(id, { help, error: errorFor(id) });
 
   const summary = (() => {
-    const nome = form.nomeObj.trim() || 'sem nome';
-    if (form.tipo === 'ip') return `${TIPO_LABEL.ip} · ${nome} · ${endereco ? `${endereco.ip}${endereco.masc}` : '?'}`;
-    if (form.tipo === 'fqdn') return `${TIPO_LABEL.fqdn} · ${nome} · ${form.fqdn.trim() || '?'}`;
-    return `${TIPO_LABEL.addressGroup} · ${nome} · ${membrosFinal.length} ${membrosFinal.length === 1 ? 'membro' : 'membros'}`;
+    const nome = form.nomeObj.trim() || t('formularios.objeto.semNome');
+    if (form.tipo === 'ip') return `${titulo('ip')} · ${nome} · ${endereco ? `${endereco.ip}${endereco.masc}` : '?'}`;
+    if (form.tipo === 'fqdn') return `${titulo('fqdn')} · ${nome} · ${form.fqdn.trim() || '?'}`;
+    return `${titulo('addressGroup')} · ${nome} · ${t('formularios.objeto.resumoMembros', { n: membrosFinal.length })}`;
   })();
 
   const handleSubmit = async (e) => {
@@ -161,27 +153,24 @@ export function EnviarObjetoPage() {
 
     try {
       await criarObjeto(payload);
-      toast.success('Objeto enviado!', { description: `${TIPO_LABEL[tipo]} ${form.nomeObj}` });
+      toast.success(t('formularios.objeto.enviado'), { description: `${titulo(tipo)} ${form.nomeObj}` });
       dispatch({ type: 'reset' });
       setShowErrors(false);
       setTouched({});
     } catch (err) {
-      toast.error(err.message || 'Erro ao enviar o objeto.');
+      toast.error(err.message || t('app.erros.enviarObjeto'));
     }
   };
 
   return (
     <form id={FORM_ID} onSubmit={handleSubmit} noValidate className="flex flex-1 flex-col">
       <PageContainer size="md">
-        <PageHeader
-          title="Enviar objeto"
-          description="Crie um endereço (IP ou FQDN) ou um grupo de endereços no firewall da empresa Pai."
-        />
+        <PageHeader title={t('formularios.objeto.titulo')} description={t('formularios.objeto.descricao')} />
 
         <div className="grid gap-4">
-          <FormSection icon={MapPin} title="Tipo e localidade">
+          <FormSection icon={MapPin} title={t('formularios.objeto.tipoELocalidade')}>
             <div className="grid gap-2">
-              <Label id="obj-tipo-label">Tipo</Label>
+              <Label id="obj-tipo-label">{t('formularios.objeto.tipo')}</Label>
               <ToggleGroup
                 type="single"
                 variant="outline"
@@ -190,14 +179,14 @@ export function EnviarObjetoPage() {
                 onValueChange={(value) => value && set('tipo')(value)}
                 className="grid w-full grid-cols-3"
               >
-                {TIPOS.map(({ value, label, icon: Icon }) => (
+                {TIPOS.map(({ value, icon: Icon }) => (
                   <ToggleGroupItem
                     key={value}
                     value={value}
                     className="h-10 w-full gap-2 px-2 data-[state=on]:border-primary/40 data-[state=on]:bg-primary/10 data-[state=on]:text-primary"
                   >
                     <Icon aria-hidden="true" />
-                    <span className="truncate">{label}</span>
+                    <span className="truncate">{t(`formularios.objeto.tipos.${value}`)}</span>
                   </ToggleGroupItem>
                 ))}
               </ToggleGroup>
@@ -208,14 +197,10 @@ export function EnviarObjetoPage() {
             ) : (
               <FormField
                 id="obj-localidade"
-                label="Localidade"
+                label={t('formularios.localidade')}
                 required
                 error={errorFor('obj-localidade')}
-                help={
-                  !localidades.loading && !localidades.data.length
-                    ? 'Nenhuma localidade cadastrada pela empresa Pai.'
-                    : undefined
-                }
+                help={!localidades.loading && !localidades.data.length ? t('formularios.semLocalidades') : undefined}
               >
                 <LocalidadeSelect
                   id="obj-localidade"
@@ -231,14 +216,18 @@ export function EnviarObjetoPage() {
             )}
           </FormSection>
 
-          <FormSection icon={TIPOS.find((t) => t.value === form.tipo).icon} title={TIPO_LABEL[form.tipo]}>
-            <FormField id="obj-nome" label="Nome do objeto" required error={errorFor('obj-nome')}>
+          <FormSection icon={TIPOS.find((t) => t.value === form.tipo).icon} title={titulo(form.tipo)}>
+            <FormField id="obj-nome" label={t('formularios.objeto.nome')} required error={errorFor('obj-nome')}>
               <Input
                 id="obj-nome"
                 value={form.nomeObj}
                 maxLength={79}
                 onChange={(e) => set('nomeObj')(e.target.value)}
-                placeholder={form.tipo === 'addressGroup' ? 'Ex.: GRP-SERVIDORES' : 'Ex.: SRV-WEB-01'}
+                placeholder={t(
+                  form.tipo === 'addressGroup'
+                    ? 'formularios.objeto.nomePlaceholderGrupo'
+                    : 'formularios.objeto.nomePlaceholder'
+                )}
                 autoComplete="off"
                 className="h-10"
                 aria-invalid={Boolean(errorFor('obj-nome')) || undefined}
@@ -250,9 +239,9 @@ export function EnviarObjetoPage() {
               <div className="grid gap-4 sm:grid-cols-[minmax(0,1fr)_10rem]">
                 <FormField
                   id="obj-ip"
-                  label="IP ou subnet"
+                  label={t('formularios.objeto.ip')}
                   required
-                  help="10.0.0.1 ou 10.0.0.0/24. Sem /, use a máscara ao lado."
+                  help={t('formularios.objeto.ipAjuda')}
                   error={errorFor('obj-ip')}
                 >
                   <Input
@@ -271,14 +260,18 @@ export function EnviarObjetoPage() {
                 </FormField>
                 {endereco?.cidr ? (
                   <div className="grid content-start gap-2">
-                    <span className="text-sm font-medium">Máscara</span>
+                    <span className="text-sm font-medium">{t('formularios.objeto.mascara')}</span>
                     <p className="flex h-10 items-center rounded-md border border-dashed px-3 font-mono text-sm text-muted-foreground">
                       {endereco.masc}
                     </p>
                     <p className="text-xs text-muted-foreground">{prefixToMask(endereco.masc.slice(1))}</p>
                   </div>
                 ) : (
-                  <FormField id="obj-mascara" label="Máscara" help={prefixToMask(form.masc.slice(1))}>
+                  <FormField
+                    id="obj-mascara"
+                    label={t('formularios.objeto.mascara')}
+                    help={prefixToMask(form.masc.slice(1))}
+                  >
                     <Select value={form.masc} onValueChange={set('masc')}>
                       <SelectTrigger
                         id="obj-mascara"
@@ -307,7 +300,7 @@ export function EnviarObjetoPage() {
                 id="obj-fqdn"
                 label="FQDN"
                 required
-                help="Ex.: www.exemplo.com.br. Curinga só no início: *.exemplo.com."
+                help={t('formularios.objeto.fqdnAjuda')}
                 error={errorFor('obj-fqdn')}
               >
                 <Input
@@ -315,7 +308,7 @@ export function EnviarObjetoPage() {
                   value={form.fqdn}
                   onChange={(e) => set('fqdn')(e.target.value)}
                   onBlur={touch('obj-fqdn')}
-                  placeholder="www.exemplo.com.br"
+                  placeholder={t('formularios.objeto.fqdnPlaceholder')}
                   inputMode="url"
                   autoComplete="off"
                   spellCheck={false}
@@ -333,19 +326,17 @@ export function EnviarObjetoPage() {
                 ) : (
                   <FormField
                     id="obj-membros"
-                    label="Membros"
+                    label={t('formularios.objeto.membros')}
                     required
                     labelFor={false}
-                    help={
-                      form.localidade
-                        ? 'Só objetos que já existem nesta localidade.'
-                        : 'Escolha a localidade para ver os objetos.'
-                    }
+                    help={t(
+                      form.localidade ? 'formularios.objeto.membrosAjuda' : 'formularios.objeto.membrosSemLocalidade'
+                    )}
                     error={errorFor('obj-membros')}
                   >
                     <ChipsInput
                       id="obj-membros"
-                      label="Membros do grupo"
+                      label={t('formularios.objeto.membrosRotulo')}
                       value={form.membros}
                       onChange={set('membros')}
                       inputValue={form.membrosText}
@@ -354,8 +345,8 @@ export function EnviarObjetoPage() {
                       allowFreeText={false}
                       loading={Boolean(form.localidade) && objetos.loading}
                       disabled={!form.localidade}
-                      placeholder="Buscar objetos da localidade"
-                      emptyText="Nenhum objeto encontrado nesta localidade."
+                      placeholder={t('formularios.objeto.membrosPlaceholder')}
+                      emptyText={t('formularios.objeto.membrosVazio')}
                       invalid={Boolean(errorFor('obj-membros'))}
                       aria-describedby={described('obj-membros', true)}
                     />
@@ -365,23 +356,19 @@ export function EnviarObjetoPage() {
             )}
           </FormSection>
 
-          <FormSection icon={FileText} title="Identificação">
-            <FormField id="obj-desc" label="Descrição" help="Vai para o firewall como comentário (set comment).">
+          <FormSection icon={FileText} title={t('formularios.identificacao')}>
+            <FormField id="obj-desc" label={t('formularios.descricao')} help={t('formularios.comentario')}>
               <Input
                 id="obj-desc"
                 value={form.desc}
                 onChange={(e) => set('desc')(e.target.value)}
-                placeholder="Um comentário que irá para o firewall"
+                placeholder={t('formularios.comentarioPlaceholder')}
                 autoComplete="off"
                 className="h-10"
                 aria-describedby={described('obj-desc', true)}
               />
             </FormField>
-            <FormField
-              id="obj-obs"
-              label="Observação"
-              help="Mensagem para quem vai criar o objeto. Não vai para o script."
-            >
+            <FormField id="obj-obs" label={t('formularios.observacao')} help={t('formularios.objeto.obsAjuda')}>
               <Textarea
                 id="obj-obs"
                 value={form.obs}

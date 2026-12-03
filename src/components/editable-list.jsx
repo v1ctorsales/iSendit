@@ -17,8 +17,10 @@ import { Input } from '@/components/ui/input';
 import { Label } from '@/components/ui/label';
 import { Skeleton } from '@/components/ui/skeleton';
 import { Tooltip, TooltipContent, TooltipTrigger } from '@/components/ui/tooltip';
+import { useI18n } from '@/i18n';
 import { cn } from '@/lib/utils';
 
+// Comparação sem diferenciar maiúsculas; a regra de caixa não depende do idioma da tela.
 const sameName = (a, b) => a.trim().toLocaleLowerCase('pt-BR') === b.trim().toLocaleLowerCase('pt-BR');
 
 function IconButton({ label, className, ...props }) {
@@ -41,6 +43,7 @@ function IconButton({ label, className, ...props }) {
 
 /** Campo "Adicionar" do topo. Enter adiciona. */
 function AddRow({ id, label, placeholder, items, disabled, onAdd }) {
+  const { t } = useI18n();
   const [value, setValue] = useState('');
   const [error, setError] = useState('');
   const [saving, setSaving] = useState(false);
@@ -49,11 +52,11 @@ function AddRow({ id, label, placeholder, items, disabled, onAdd }) {
     event.preventDefault();
     const nome = value.trim();
     if (!nome) {
-      setError('Informe um nome.');
+      setError(t('configuracoes.lista.informeNome'));
       return;
     }
     if (items.some((item) => sameName(item, nome))) {
-      setError('Já existe um item com esse nome.');
+      setError(t('configuracoes.lista.duplicado'));
       return;
     }
     setSaving(true);
@@ -62,7 +65,7 @@ function AddRow({ id, label, placeholder, items, disabled, onAdd }) {
       await onAdd(nome);
       setValue('');
     } catch (err) {
-      setError(err.message || 'Não foi possível adicionar.');
+      setError(err.message || t('configuracoes.lista.erroAdicionar'));
     } finally {
       setSaving(false);
     }
@@ -88,7 +91,7 @@ function AddRow({ id, label, placeholder, items, disabled, onAdd }) {
         />
         <Button type="submit" disabled={disabled || saving} className="h-10">
           {saving ? <Loader2 className="animate-spin" aria-hidden="true" /> : <Plus aria-hidden="true" />}
-          <span className="max-sm:sr-only">Adicionar</span>
+          <span className="max-sm:sr-only">{t('configuracoes.lista.adicionar')}</span>
         </Button>
       </div>
       {error && (
@@ -102,6 +105,7 @@ function AddRow({ id, label, placeholder, items, disabled, onAdd }) {
 
 /** Linha em edição: input inline + Salvar/Cancelar. Montada a cada edição, então começa com o nome atual. */
 function EditRow({ item, items, onStopEdit, onRename }) {
+  const { t } = useI18n();
   const inputId = useId();
   const [value, setValue] = useState(item);
   const [error, setError] = useState('');
@@ -119,7 +123,7 @@ function EditRow({ item, items, onStopEdit, onRename }) {
     if (saving) return;
     const novo = value.trim();
     if (!novo) {
-      setError('Informe um nome.');
+      setError(t('configuracoes.lista.informeNome'));
       return;
     }
     if (novo === item) {
@@ -127,7 +131,7 @@ function EditRow({ item, items, onStopEdit, onRename }) {
       return;
     }
     if (items.some((other) => other !== item && sameName(other, novo))) {
-      setError('Já existe um item com esse nome.');
+      setError(t('configuracoes.lista.duplicado'));
       return;
     }
     setSaving(true);
@@ -137,7 +141,7 @@ function EditRow({ item, items, onStopEdit, onRename }) {
       onStopEdit();
     } catch (err) {
       // 409 (duplicado) e demais erros: mantém o nome antigo na lista e mostra o erro no campo.
-      setError(err.message || 'Não foi possível salvar.');
+      setError(err.message || t('configuracoes.lista.erroSalvar'));
       inputRef.current?.focus();
     } finally {
       setSaving(false);
@@ -158,7 +162,7 @@ function EditRow({ item, items, onStopEdit, onRename }) {
     <li className="grid gap-1 px-2 py-2 sm:px-3">
       <div className="flex items-center gap-1">
         <label htmlFor={inputId} className="sr-only">
-          Novo nome para {item}
+          {t('configuracoes.lista.novoNome', { item })}
         </label>
         <Input
           ref={inputRef}
@@ -175,10 +179,15 @@ function EditRow({ item, items, onStopEdit, onRename }) {
           autoComplete="off"
           className="h-10 min-w-0 flex-1"
         />
-        <IconButton label="Salvar" onClick={save} disabled={saving} className="text-success hover:text-success">
+        <IconButton
+          label={t('app.salvar')}
+          onClick={save}
+          disabled={saving}
+          className="text-success hover:text-success"
+        >
           {saving ? <Loader2 className="animate-spin" aria-hidden="true" /> : <Check aria-hidden="true" />}
         </IconButton>
-        <IconButton label="Cancelar" onClick={onStopEdit} disabled={saving}>
+        <IconButton label={t('app.cancelar')} onClick={onStopEdit} disabled={saving}>
           <X aria-hidden="true" />
         </IconButton>
       </div>
@@ -188,7 +197,7 @@ function EditRow({ item, items, onStopEdit, onRename }) {
         </p>
       ) : (
         <p id={`${inputId}-dica`} className="text-xs text-muted-foreground">
-          Enter salva, Esc cancela.
+          {t('configuracoes.lista.dica')}
         </p>
       )}
     </li>
@@ -197,16 +206,17 @@ function EditRow({ item, items, onStopEdit, onRename }) {
 
 /** Linha normal: nome + Editar/Excluir. */
 function ItemRow({ item, busy, renderItem, onStartEdit, onAskDelete }) {
+  const { t } = useI18n();
   return (
     <li className="flex min-h-14 items-center gap-1 px-2 py-1 sm:px-3">
       <div className="min-w-0 flex-1 px-1 text-sm">
         {renderItem ? renderItem(item) : <span className="break-all">{item}</span>}
       </div>
-      <IconButton label={`Editar ${item}`} onClick={onStartEdit} disabled={busy}>
+      <IconButton label={t('configuracoes.lista.editar', { item })} onClick={onStartEdit} disabled={busy}>
         <Pencil aria-hidden="true" />
       </IconButton>
       <IconButton
-        label={`Excluir ${item}`}
+        label={t('configuracoes.lista.excluir', { item })}
         onClick={onAskDelete}
         disabled={busy}
         className="text-destructive hover:bg-destructive/10 hover:text-destructive"
@@ -223,7 +233,9 @@ function ItemRow({ item, busy, renderItem, onStartEdit, onAskDelete }) {
  * - `items`: string[] (nomes).
  * - `onAdd(nome)`, `onRename(antigo, novo)`, `onDelete(nome)`: Promises; lançar Error com a mensagem
  *   para exibir. Quem chama atualiza a lista (sem mutação direta) só depois do sucesso.
- * - `deleteDescription(nome)`: texto do AlertDialog dizendo exatamente o que será apagado.
+ * - `deleteTitle(nome)`, `deleteDescription(nome)`: título e texto do AlertDialog (o que será apagado).
+ * - `deletedMessage(nome)`, `deleteError`: toasts de sucesso e de erro da exclusão.
+ * Todos os textos vêm prontos (traduzidos) de quem usa a lista.
  * - `loading`, `error`, `onRetry`: estados de carregamento dentro do bloco.
  */
 export function EditableList({
@@ -234,14 +246,17 @@ export function EditableList({
   onAdd,
   onRename,
   onDelete,
-  addLabel = 'Adicionar',
+  addLabel,
   addPlaceholder,
-  itemNoun = 'item',
+  deleteTitle,
   deleteDescription,
-  emptyText = 'Nenhum item cadastrado.',
+  deletedMessage,
+  deleteError,
+  emptyText,
   renderItem,
   disabled = false,
 }) {
+  const { t } = useI18n();
   const addId = useId();
   const [editingState, setEditing] = useState(null);
   const [toDelete, setToDelete] = useState(null);
@@ -255,10 +270,10 @@ export function EditableList({
     setDeleting(true);
     try {
       await onDelete(toDelete);
-      toast.success(`${capitalize(itemNoun)} "${toDelete}" excluída.`);
+      if (deletedMessage) toast.success(deletedMessage(toDelete));
       setToDelete(null);
     } catch (err) {
-      toast.error(err.message || `Não foi possível excluir a ${itemNoun}.`);
+      toast.error(err.message || deleteError || t('comum.erros.generico'));
     } finally {
       setDeleting(false);
     }
@@ -268,7 +283,7 @@ export function EditableList({
     <div className="grid gap-4">
       <AddRow
         id={addId}
-        label={addLabel}
+        label={addLabel ?? t('configuracoes.lista.adicionar')}
         placeholder={addPlaceholder}
         items={items}
         disabled={disabled || loading || Boolean(error)}
@@ -278,7 +293,7 @@ export function EditableList({
       {error ? (
         <InlineError message={error} onRetry={onRetry} />
       ) : loading ? (
-        <ul aria-busy="true" aria-label="Carregando" className="divide-y rounded-lg border">
+        <ul aria-busy="true" aria-label={t('app.carregando')} className="divide-y rounded-lg border">
           {[0, 1, 2].map((i) => (
             <li key={i} className="flex min-h-14 items-center gap-2 px-3">
               <Skeleton className="h-4 flex-1" />
@@ -289,7 +304,7 @@ export function EditableList({
         </ul>
       ) : items.length === 0 ? (
         <p className="rounded-lg border border-dashed px-4 py-8 text-center text-sm text-muted-foreground">
-          {emptyText}
+          {emptyText ?? t('configuracoes.lista.vazio')}
         </p>
       ) : (
         <ul className="divide-y rounded-lg border">
@@ -313,26 +328,20 @@ export function EditableList({
       <AlertDialog open={toDelete !== null} onOpenChange={(open) => !open && !deleting && setToDelete(null)}>
         <AlertDialogContent>
           <AlertDialogHeader>
-            <AlertDialogTitle>
-              Excluir {itemNoun} &quot;{toDelete}&quot;?
-            </AlertDialogTitle>
+            <AlertDialogTitle>{toDelete && deleteTitle ? deleteTitle(toDelete) : toDelete}</AlertDialogTitle>
             <AlertDialogDescription>
-              {toDelete && deleteDescription ? deleteDescription(toDelete) : 'Esta ação não pode ser desfeita.'}
+              {toDelete && deleteDescription ? deleteDescription(toDelete) : t('configuracoes.lista.semVolta')}
             </AlertDialogDescription>
           </AlertDialogHeader>
           <AlertDialogFooter>
-            <AlertDialogCancel disabled={deleting}>Cancelar</AlertDialogCancel>
+            <AlertDialogCancel disabled={deleting}>{t('app.cancelar')}</AlertDialogCancel>
             <AlertDialogAction variant="destructive" onClick={confirmDelete} disabled={deleting}>
               {deleting && <Loader2 className="animate-spin" aria-hidden="true" />}
-              Excluir
+              {t('configuracoes.lista.excluirBotao')}
             </AlertDialogAction>
           </AlertDialogFooter>
         </AlertDialogContent>
       </AlertDialog>
     </div>
   );
-}
-
-function capitalize(text) {
-  return text.charAt(0).toUpperCase() + text.slice(1);
 }

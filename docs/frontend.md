@@ -4,6 +4,12 @@
 > `src/features`, TanStack Query). O resto do arquivo, a partir de "Mapa antigo", é o mapa do front **antes** da
 > refatoração (CRA, `src/components/*.jsx`), mantido como referência histórica.
 
+## Idiomas
+
+pt-BR e inglês via `src/i18n` (camada própria, sem biblioteca). Como adicionar texto, região e moeda: `docs/i18n.md`.
+Tudo traduzido: site público, Login, Reset (i18n fase 1) e a área logada (fase 2). Logado, vale o idioma salvo da empresa
+(Configurações > Preferências); o tema também fica lá (só neste navegador). `api()` manda `X-Idioma`.
+
 ## Camada de dados (TanStack Query)
 
 Regra: **dados do servidor só via TanStack Query.** Nenhum componente chama `fetch` nem `api()` direto; o `AuthContext`
@@ -15,8 +21,9 @@ guarda só a sessão. O único `fetch` é o de `src/lib/api.js`.
 | `src/lib/query-client.js` | `queryClient` único: `staleTime` 30 s, `refetchOnWindowFocus`, `retry` só para rede (status 0) e 5xx, até 2 vezes (4xx nunca repete), mutations sem retry |
 | `src/lib/query-keys.js` | `chaves`: a fábrica de chaves (abaixo) |
 | `src/App.jsx` | `QueryClientProvider`; devtools só em dev (`import.meta.env.DEV` + `lazy`, fora do bundle de produção) |
-| `src/contexts/AuthContext.jsx` | sessão (`isAuthenticated`, `role`, `uuid`), `login`, `logout`. Login e logout fazem `queryClient.clear()` antes de mudar a sessão e navegar |
-| `src/features/conta/queries.js` | `useMe()` (`account/me`, 5 min) |
+| `src/contexts/AuthContext.jsx` | sessão (`isAuthenticated`, `role`, `uuid`, `idioma` da empresa), `login`, `logout`, `setIdiomaDaEmpresa`. Login e logout fazem `queryClient.clear()` antes de mudar a sessão e navegar |
+| `src/features/conta/queries.js` | `useMe()` (`account/me`, 5 min; inclui `idioma`) |
+| `src/features/conta/mutations.js` | `useAtualizarPreferencias()` (idioma da empresa), fluxos de senha |
 | `src/features/rede/hooks.js` | `useLocalidades`, `useInterfacesCadastradas`, `useInterfaces` (+ `any`, `virtual-wan-link`), `useObjetos` (5 min), `usePrefetchLocalidade` |
 | `src/features/rede/mutations.js` | `useCriarItem(type)`, `useRenomearItem(type)`, `useExcluirItem(type)` (`type` = `localidades` ou `interfaces`), `useImportarConfig`, `IMPORT_MAX_BYTES` |
 | `src/features/tarefas/queries.js` | `useTarefas({ status, busca })` (`useInfiniteQuery`), `useTarefa(id, resumo)`, `usePrefetchTarefa` |
@@ -49,6 +56,7 @@ de rede sejam da Pai (o servidor decide pelo token).
 | excluir localidade | sai da lista | localidades; interfaces e objetos dela; tarefas |
 | criar / renomear / excluir interface | na lista da localidade | interfaces da localidade |
 | importar config | | interfaces e objetos da localidade |
+| salvar preferências (idioma) | `me.idioma` | `me` |
 | mudar status (Pai) | **otimista**: a linha em todas as listas em cache, as contagens dos chips e o detalhe; rollback + toast se falhar | todas as listas (contagens refeitas no servidor) e o detalhe; `cancelado` também invalida os objetos (o objeto da tarefa sai do inventário) |
 | criar regra (Filha) | | listas de tarefas |
 | criar objeto (Filha) | | listas de tarefas; objetos da localidade |

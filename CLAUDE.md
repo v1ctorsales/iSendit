@@ -38,7 +38,7 @@ React 18 (Vite, JS) + React Router 6 + Tailwind 4 + shadcn/ui (Radix) + sonner +
 
 ```
 api/                            5 funções (backend fase 1), uma por recurso, POST { type, ... }
-  account.js                    login | forgotPassword | validateResetToken | setNewPassword | me
+  account.js                    login | forgotPassword | validateResetToken | setNewPassword | me | regiao | updatePreferencias
   tasks.js                      list | get | createRegra | createObjeto | updateStatus | delete
   localidades.js                list | create | rename | delete | import (config FortiGate em JSON)
   interfaces.js                 list | create | rename | delete
@@ -73,7 +73,7 @@ src/
 - Interfaces extras sempre oferecidas: `any`, `virtual-wan-link`. Objetos com `set macaddr` não aparecem como destino.
 - Portas e serviços em MAIÚSCULAS. `set nat` só quando a ação é `accept`. `edit 0` na policy.
 - Valores gravados: status `aberto | em_andamento | concluido | cancelado`; tipos `regrafw | ip | fqdn | addressGroup`. `tasks.script_formato`: `'html'` nas tarefas antigas (e nas que o código antigo ainda grava), `'texto'` nas novas; o front só passa por `scriptToText` as `'html'`.
-- UI e mensagens em **pt-BR**.
+- UI em **pt-BR e inglês**, via `src/i18n` (`docs/i18n.md`); todo texto novo entra nos dois dicionários. Mensagens do servidor ainda em pt-BR (fase 2 da i18n).
 
 ## 5. Top 10 do que está errado (lista completa com arquivo:linha em `docs/problemas-e-plano.md`)
 1. ~~**APIs sem autenticação**~~ (resolvido no backend fase 1: token verificado, tenant do token).

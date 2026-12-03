@@ -1,14 +1,27 @@
 import { randomUUID } from 'node:crypto';
 import { verificarSessao } from './auth.js';
 import { variaveisFaltando } from './env.js';
+import { ehChave, idiomaDaRequisicao, msg, traduzir } from './i18n.js';
 
-/** Erro esperado: vira `{ message, code }` com o status, sem log de erro. */
+/**
+ * Erro esperado: vira `{ message, code }` com o status, sem log de erro.
+ * `mensagem` é uma chave de server/i18n.js (traduzida no idioma da requisição, com `vars`) ou um texto pronto.
+ * `message` guarda o texto em pt-BR (logs e testes).
+ */
 export class HttpError extends Error {
-  constructor(status, message, code) {
-    super(message);
+  constructor(status, mensagem, code, vars) {
+    const chave = ehChave(mensagem) ? mensagem : null;
+    super(chave ? msg('pt-BR', chave, vars) : mensagem);
     this.name = 'HttpError';
     this.status = status;
     this.code = code;
+    this.chave = chave;
+    this.vars = vars;
+  }
+
+  /** Texto no idioma da requisição. */
+  traduzida(idioma) {
+    return this.chave ? msg(idioma, this.chave, this.vars) : this.message;
   }
 }
 
@@ -24,17 +37,17 @@ function lerCorpo(req) {
   try {
     corpo = req.body; // na Vercel é um getter que lança se o JSON for inválido
   } catch {
-    throw new HttpError(400, 'O corpo da requisição não é um JSON válido.', 'json_invalido');
+    throw new HttpError(400, 'http.jsonInvalido', 'json_invalido');
   }
   if (typeof corpo === 'string' || Buffer.isBuffer(corpo)) {
     try {
       corpo = JSON.parse(corpo.toString());
     } catch {
-      throw new HttpError(400, 'O corpo da requisição não é um JSON válido.', 'json_invalido');
+      throw new HttpError(400, 'http.jsonInvalido', 'json_invalido');
     }
   }
   if (!corpo || typeof corpo !== 'object' || Array.isArray(corpo)) {
-    throw new HttpError(400, 'O corpo da requisição deve ser um objeto JSON.', 'json_invalido');
+    throw new HttpError(400, 'http.jsonObjeto', 'json_invalido');
   }
   return corpo;
 }
@@ -52,42 +65,46 @@ function lerToken(req) {
  * - `auth`: exige `Authorization: Bearer <token de sessão>` (401 se faltar, expirar ou for inválido).
  * - `papeis`: `['pai']`, `['filha']` ou os dois (403 se o papel da sessão não estiver na lista).
  * - `schema`: zod; só os campos validados chegam em `input` (o resto, como uuid/empresa, é descartado).
- * - `run({ input, sessao, req, res })`: o retorno vira JSON 200.
+ * - `run({ input, sessao, req, res, idioma, t })`: o retorno vira JSON 200. `idioma` vem do header
+ *   `X-Idioma` (`pt-BR` | `en`, qualquer outro = pt-BR); `t(chave, vars)` = `msg(idioma, chave, vars)`.
+ * - Mensagens de erro (HttpError com chave e marcadores `m()` dos schemas) saem no idioma da requisição.
  */
 export function defineEndpoint({ actions }) {
   return async function handler(req, res) {
     const requestId = randomUUID().slice(0, 8);
     let type = '(sem type)';
+    const idioma = idiomaDaRequisicao(req);
+    const t = (chave, vars) => msg(idioma, chave, vars);
     res.setHeader('Cache-Control', 'no-store');
 
     try {
       if (variaveisFaltando.length) {
-        throw new HttpError(500, 'Servidor sem configuração. Avise o administrador.', 'configuracao');
+        throw new HttpError(500, 'http.configuracao', 'configuracao');
       }
 
       if (req.method !== 'POST') {
         res.setHeader('Allow', 'POST');
-        throw new HttpError(405, 'Método não permitido', 'metodo');
+        throw new HttpError(405, 'http.metodo', 'metodo');
       }
 
       const contentType = String(req.headers?.['content-type'] || '').toLowerCase();
       if (!contentType.startsWith('application/json')) {
-        throw new HttpError(415, 'Envie o corpo como application/json.', 'content_type');
+        throw new HttpError(415, 'http.contentType', 'content_type');
       }
 
       const corpo = lerCorpo(req);
       type = typeof corpo.type === 'string' ? corpo.type : '(sem type)';
       const acao = Object.hasOwn(actions, type) ? actions[type] : null;
-      if (!acao) throw new HttpError(400, 'Ação desconhecida', 'acao_desconhecida');
+      if (!acao) throw new HttpError(400, 'http.acaoDesconhecida', 'acao_desconhecida');
 
       let sessao = null;
       if (acao.auth !== false) {
         const token = lerToken(req);
-        if (!token) throw new HttpError(401, 'Faça login para continuar.', 'sem_token');
+        if (!token) throw new HttpError(401, 'http.semToken', 'sem_token');
         sessao = verificarSessao(token);
-        if (!sessao) throw new HttpError(401, 'Sua sessão expirou. Entre novamente.', 'sessao_invalida');
+        if (!sessao) throw new HttpError(401, 'http.sessaoInvalida', 'sessao_invalida');
         if (acao.papeis && !acao.papeis.includes(sessao.papel)) {
-          throw new HttpError(403, 'Você não tem permissão para esta ação.', 'papel');
+          throw new HttpError(403, 'http.papel', 'papel');
         }
       }
 
@@ -96,23 +113,24 @@ export function defineEndpoint({ actions }) {
         const { type: _ignorado, ...dados } = corpo;
         const resultado = acao.schema.safeParse(dados);
         if (!resultado.success) {
-          throw new HttpError(400, resultado.error.issues[0]?.message || 'Dados inválidos.', 'validacao');
+          const primeira = resultado.error.issues[0]?.message;
+          throw new HttpError(400, primeira ? traduzir(idioma, primeira) : 'http.dadosInvalidos', 'validacao');
         }
         input = resultado.data;
       }
 
-      const resultado = await acao.run({ input, sessao, req, res });
+      const resultado = await acao.run({ input, sessao, req, res, idioma, t });
       if (!res.writableEnded) enviar(res, 200, resultado ?? {});
     } catch (err) {
       if (res.writableEnded) return;
       if (err instanceof HttpError) {
-        const corpo = { message: err.message };
+        const corpo = { message: err.traduzida(idioma) };
         if (err.code) corpo.code = err.code;
         return enviar(res, err.status, corpo);
       }
       // Sem dados sensíveis: só o type, o id e o nome/mensagem interna do erro.
       console.error(`[api] ${type} falhou (req ${requestId}): ${err?.name || 'Error'}: ${err?.message || ''}`);
-      enviar(res, 500, { message: 'Erro interno', code: 'interno', requestId });
+      enviar(res, 500, { message: t('http.interno'), code: 'interno', requestId });
     }
   };
 }

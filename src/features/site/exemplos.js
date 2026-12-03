@@ -1,40 +1,46 @@
 /*
- * Exemplos fictícios, no formato exato que o iSendIt gera hoje (docs/api.md → sendFormFW / sendFormData).
- * Só ilustração: nada aqui chama a API.
+ * Exemplos fictícios, no formato exato que o iSendIt gera hoje (docs/api.md → createRegra / createObjeto).
+ * Só ilustração: nada aqui chama a API. O formato do script é o mesmo nos dois idiomas; os dados fictícios
+ * (nomes, localidade, comentário) vêm do dicionário (`site.exemplo`), para a versão em inglês não mostrar
+ * texto em português.
  */
-export const EXEMPLO_REGRA = {
-  localidade: 'Matriz SP',
-  nome: 'FILIAL-RJ-PARA-ERP',
-  origem: { interface: 'LAN', objetos: ['REDE_FILIAL_RJ'] },
-  destino: { interface: 'WAN', objetos: ['SRV_ERP'] },
-  portas: ['HTTPS'],
-  acao: 'accept',
-  nat: 'enable',
-  descricao: 'Acesso da filial RJ ao ERP',
-};
-
 const q = (lista) => lista.map((v) => `"${v}"`).join(' ');
 
-export const SCRIPT_REGRA = `config firewall policy
+export const scriptDaRegra = (r) => `config firewall policy
     edit 0
-    set name "${EXEMPLO_REGRA.nome}"
-    set srcintf "${EXEMPLO_REGRA.origem.interface}"
-    set dstintf "${EXEMPLO_REGRA.destino.interface}"
-    set action "${EXEMPLO_REGRA.acao}"
-    set srcaddr ${q(EXEMPLO_REGRA.origem.objetos)}
-    set dstaddr ${q(EXEMPLO_REGRA.destino.objetos)}
+    set name "${r.nome}"
+    set srcintf "${r.origem.interface}"
+    set dstintf "${r.destino.interface}"
+    set action "${r.acao}"
+    set srcaddr ${q(r.origem.objetos)}
+    set dstaddr ${q(r.destino.objetos)}
     set schedule "always"
-    set service ${q(EXEMPLO_REGRA.portas)}
-    set nat "${EXEMPLO_REGRA.nat}"
-    set comment "${EXEMPLO_REGRA.descricao}"
+    set service ${q(r.portas)}
+    set nat "${r.nat}"
+    set comment "${r.descricao}"
 next
 end`;
 
-export const EXEMPLO_OBJETO = { nome: 'SRV_ERP', ip: '10.20.0.15', prefixo: '/32', descricao: 'Servidor do ERP' };
-
-export const SCRIPT_OBJETO = `config firewall address
-    edit "${EXEMPLO_OBJETO.nome}"
-    set subnet "${EXEMPLO_OBJETO.ip}${EXEMPLO_OBJETO.prefixo}"
-    set comment "${EXEMPLO_OBJETO.descricao}"
+export const scriptDoObjeto = (o) => `config firewall address
+    edit "${o.nome}"
+    set subnet "${o.ip}${o.prefixo}"
+    set comment "${o.descricao}"
 next
 end`;
+
+/** Exemplo de regra e de objeto no idioma ativo (`t` do useI18n), com os scripts. */
+export function exemplosDo(t) {
+  const { regra: r, objeto: o } = t('site.exemplo');
+  const regra = {
+    localidade: r.localidade,
+    nome: r.nome,
+    origem: { interface: 'LAN', objetos: [r.objetoOrigem] },
+    destino: { interface: 'WAN', objetos: [r.objetoDestino] },
+    portas: ['HTTPS'],
+    acao: 'accept',
+    nat: 'enable',
+    descricao: r.descricao,
+  };
+  const objeto = { nome: o.nome, ip: '10.20.0.15', prefixo: '/32', descricao: o.descricao };
+  return { regra, objeto, scriptRegra: scriptDaRegra(regra), scriptObjeto: scriptDoObjeto(objeto) };
+}

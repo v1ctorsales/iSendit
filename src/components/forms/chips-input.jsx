@@ -1,6 +1,7 @@
 import { useMemo, useRef, useState } from 'react';
 import { Command as CommandPrimitive } from 'cmdk';
 import { Loader2, Plus, X } from 'lucide-react';
+import { useI18n } from '@/i18n';
 import { Badge } from '@/components/ui/badge';
 import { CommandEmpty, CommandGroup, CommandItem, CommandList } from '@/components/ui/command';
 import { Popover, PopoverAnchor, PopoverContent } from '@/components/ui/popover';
@@ -38,11 +39,13 @@ export function ChipsInput({
   allowFreeText = true,
   loading = false,
   placeholder,
-  emptyText = 'Nenhuma sugestão.',
+  emptyText: emptyTextProp,
   invalid = false,
   disabled = false,
   'aria-describedby': describedBy,
 }) {
+  const { t } = useI18n();
+  const emptyText = emptyTextProp ?? t('formularios.chips.nenhumaSugestao');
   const [localText, setLocalText] = useState('');
   const text = inputValue ?? localText;
   const setText = onInputValueChange ?? setLocalText;
@@ -80,13 +83,16 @@ export function ChipsInput({
   const showCreate =
     allowFreeText &&
     pendingTokens.length > 0 &&
-    !(pendingTokens.length === 1 && (selected.has(pendingTokens[0]) || matches.shown.some((o) => o.nome === pendingTokens[0])));
+    !(
+      pendingTokens.length === 1 &&
+      (selected.has(pendingTokens[0]) || matches.shown.some((o) => o.nome === pendingTokens[0]))
+    );
 
   const commit = (raw) => {
     const { value: next, rejected } = mergeTokens(value, raw, { transform, allowed });
     if (next.length !== value.length) onChange(next);
     setText('');
-    setNotice(rejected.length ? `Não encontrado nesta localidade: ${rejected.join(', ')}` : '');
+    setNotice(rejected.length ? t('formularios.chips.naoEncontrado', { itens: rejected.join(', ') }) : '');
   };
 
   const addOne = (nome) => {
@@ -139,13 +145,7 @@ export function ChipsInput({
   return (
     <div className="space-y-1">
       <Popover open={open && !disabled} onOpenChange={setOpen}>
-        <CommandPrimitive
-          label={label}
-          shouldFilter={false}
-          loop
-          vimBindings={false}
-          className="relative w-full"
-        >
+        <CommandPrimitive label={label} shouldFilter={false} loop vimBindings={false} className="relative w-full">
           <PopoverAnchor asChild>
             <div
               ref={anchorRef}
@@ -169,7 +169,7 @@ export function ChipsInput({
                       remove(chip);
                     }}
                     className="pointer-events-auto rounded-sm p-0.5 text-muted-foreground outline-none hover:bg-foreground/10 hover:text-foreground focus-visible:ring-[3px] focus-visible:ring-ring/50"
-                    aria-label={`Remover ${chip}`}
+                    aria-label={t('formularios.chips.remover', { item: chip })}
                   >
                     <X className="size-3" aria-hidden="true" />
                   </button>
@@ -210,13 +210,13 @@ export function ChipsInput({
             <CommandList>
               {loading ? (
                 <div className="flex items-center gap-2 px-3 py-4 text-sm text-muted-foreground">
-                  <Loader2 className="size-4 animate-spin" aria-hidden="true" /> Carregando…
+                  <Loader2 className="size-4 animate-spin" aria-hidden="true" /> {t('app.carregando')}
                 </div>
               ) : (
                 <>
                   {!hasItems && (
                     <CommandEmpty className="px-3 py-4 text-sm text-muted-foreground">
-                      {allowFreeText ? 'Digite e tecle Enter ou vírgula para adicionar.' : emptyText}
+                      {allowFreeText ? t('formularios.chips.digiteEnter') : emptyText}
                     </CommandEmpty>
                   )}
                   {showCreate && (
@@ -225,14 +225,14 @@ export function ChipsInput({
                         <Plus aria-hidden="true" />
                         <span className="truncate">
                           {pendingTokens.length > 1
-                            ? `Adicionar ${pendingTokens.length} itens`
-                            : `Adicionar "${pendingTokens[0]}"`}
+                            ? t('formularios.chips.adicionarVarios', { n: pendingTokens.length })
+                            : t('formularios.chips.adicionarUm', { item: pendingTokens[0] })}
                         </span>
                       </CommandItem>
                     </CommandGroup>
                   )}
                   {matches.shown.length > 0 && (
-                    <CommandGroup heading={allowFreeText ? 'Sugestões da localidade' : undefined}>
+                    <CommandGroup heading={allowFreeText ? t('formularios.chips.sugestoes') : undefined}>
                       {matches.shown.map((o) => (
                         <CommandItem key={o.nome} value={o.nome} onSelect={() => addOne(o.nome)}>
                           <div className="flex min-w-0 flex-col">
@@ -243,7 +243,10 @@ export function ChipsInput({
                       ))}
                       {matches.total > matches.shown.length && (
                         <p className="px-2 py-1.5 text-xs text-muted-foreground">
-                          Mostrando {matches.shown.length} de {matches.total}. Digite para filtrar.
+                          {t('formularios.chips.mostrando', {
+                            exibidos: matches.shown.length,
+                            total: matches.total,
+                          })}
                         </p>
                       )}
                     </CommandGroup>

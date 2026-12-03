@@ -3,6 +3,7 @@ import { toast } from 'sonner';
 import { useAuth } from '@/contexts/AuthContext';
 import { api } from '@/lib/api';
 import { chaves } from '@/lib/query-keys';
+import { useI18n } from '@/i18n';
 import { getStatus } from './constants';
 
 /** Troca o status de uma tarefa em todas as páginas de uma lista em cache (e ajusta as contagens). */
@@ -30,12 +31,13 @@ function comStatus(lista, taskId, status, anterior) {
  */
 export function useAtualizarStatus() {
   const { uuid } = useAuth();
+  const { t } = useI18n();
   const queryClient = useQueryClient();
   const listas = chaves.tarefas(uuid);
 
   return useMutation({
     mutationFn: ({ taskId, status }) =>
-      api('tasks', 'updateStatus', { taskId, status }, { fallback: 'Erro ao atualizar o status da tarefa' }),
+      api('tasks', 'updateStatus', { taskId, status }, { fallback: 'app.erros.atualizarStatus' }),
     onMutate: async ({ taskId, status, anterior }) => {
       const detalhe = chaves.tarefa(uuid, taskId);
       // Uma resposta antiga em voo não pode sobrescrever a mudança otimista.
@@ -57,12 +59,12 @@ export function useAtualizarStatus() {
         queryClient.setQueryData(chaves.tarefa(uuid, taskId), snapshot.detalhe);
       }
       console.error('Erro ao atualizar o status:', error);
-      toast.error(error.message || 'Erro ao atualizar o status da tarefa', {
-        description: 'O status voltou ao anterior.',
+      toast.error(error.message || t('app.erros.atualizarStatus'), {
+        description: t('tarefas.statusVoltou'),
       });
     },
     onSuccess: (_data, { status }) => {
-      toast.success(`Status alterado para “${getStatus(status).label}”`);
+      toast.success(t('tarefas.statusAlterado', { status: t(getStatus(status).chave) }));
     },
     onSettled: (_data, _error, { taskId, status }) => {
       queryClient.invalidateQueries({ queryKey: listas });
@@ -78,7 +80,7 @@ export function useCriarRegra() {
   const { uuid } = useAuth();
   const queryClient = useQueryClient();
   return useMutation({
-    mutationFn: (payload) => api('tasks', 'createRegra', payload, { fallback: 'Erro ao enviar a regra.' }),
+    mutationFn: (payload) => api('tasks', 'createRegra', payload, { fallback: 'app.erros.enviarRegra' }),
     onSuccess: () => queryClient.invalidateQueries({ queryKey: chaves.tarefas(uuid) }),
   });
 }
@@ -91,7 +93,7 @@ export function useCriarObjeto() {
   const { uuid } = useAuth();
   const queryClient = useQueryClient();
   return useMutation({
-    mutationFn: (payload) => api('tasks', 'createObjeto', payload, { fallback: 'Erro ao enviar o objeto.' }),
+    mutationFn: (payload) => api('tasks', 'createObjeto', payload, { fallback: 'app.erros.enviarObjeto' }),
     onSuccess: (_data, payload) => {
       queryClient.invalidateQueries({ queryKey: chaves.tarefas(uuid) });
       queryClient.invalidateQueries({ queryKey: chaves.objetos(uuid, payload.localidade) });

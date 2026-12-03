@@ -12,9 +12,12 @@ import {
 import { Input } from '@/components/ui/input';
 import { Label } from '@/components/ui/label';
 import { useEsqueciSenha } from '@/features/conta/mutations';
+import { useI18n } from '@/i18n';
 
 /** "Esqueci minha senha": account/forgotPassword, resultado mostrado no próprio Dialog. */
 export function ForgotPasswordDialog({ open, onOpenChange, defaultEmail = '' }) {
+  const { t } = useI18n();
+  const e = (chave) => t(`auth.esqueci.${chave}`);
   const [email, setEmail] = useState(defaultEmail);
   const [status, setStatus] = useState('idle'); // idle | sending | success | error
   const [errorMessage, setErrorMessage] = useState('');
@@ -31,11 +34,13 @@ export function ForgotPasswordDialog({ open, onOpenChange, defaultEmail = '' }) 
   }
 
   const handleOpenChange = (next) => onOpenChange(next);
+  // "Pronto! Se <strong>email</strong> estiver cadastrado…": o {email} fica sem valor e marca onde entra o <strong>.
+  const [prontoAntes, prontoDepois] = e('pronto').split('{email}');
 
   const { mutateAsync: esqueciSenha } = useEsqueciSenha();
 
-  const handleSubmit = async (e) => {
-    e.preventDefault();
+  const handleSubmit = async (evento) => {
+    evento.preventDefault();
     if (!email.trim()) return;
     setStatus('sending');
     setErrorMessage('');
@@ -45,11 +50,7 @@ export function ForgotPasswordDialog({ open, onOpenChange, defaultEmail = '' }) 
       setStatus('success');
     } catch (error) {
       setStatus('error');
-      setErrorMessage(
-        error.status === 0
-          ? 'Ocorreu um erro ao enviar o e-mail de recuperação. Verifique sua conexão.'
-          : error.message || 'Não foi possível enviar as instruções de recuperação.'
-      );
+      setErrorMessage(error.status === 0 ? e('erroConexao') : error.message || e('erroPadrao'));
     }
   };
 
@@ -57,10 +58,8 @@ export function ForgotPasswordDialog({ open, onOpenChange, defaultEmail = '' }) 
     <Dialog open={open} onOpenChange={handleOpenChange}>
       <DialogContent className="sm:max-w-md">
         <DialogHeader>
-          <DialogTitle>Esqueci minha senha</DialogTitle>
-          <DialogDescription>
-            Informe o e-mail da sua empresa. Se ele estiver cadastrado, enviaremos um link para criar uma nova senha.
-          </DialogDescription>
+          <DialogTitle>{e('titulo')}</DialogTitle>
+          <DialogDescription>{e('descricao')}</DialogDescription>
         </DialogHeader>
 
         {status === 'success' ? (
@@ -68,20 +67,21 @@ export function ForgotPasswordDialog({ open, onOpenChange, defaultEmail = '' }) 
             <div role="status" className="flex items-start gap-3 rounded-md bg-success/10 p-3 text-sm text-foreground">
               <CheckCircle2 className="mt-0.5 size-5 shrink-0 text-success" aria-hidden="true" />
               <p>
-                Pronto! Se <strong className="font-semibold">{email.trim()}</strong> estiver cadastrado, você vai
-                receber as instruções em alguns minutos. O link vale por 30 minutos.
+                {prontoAntes}
+                <strong className="font-semibold">{email.trim()}</strong>
+                {prontoDepois}
               </p>
             </div>
             <DialogFooter>
               <Button className="h-10" onClick={() => handleOpenChange(false)}>
-                Voltar ao login
+                {e('voltar')}
               </Button>
             </DialogFooter>
           </div>
         ) : (
           <form onSubmit={handleSubmit} className="space-y-4" noValidate>
             <div className="space-y-2">
-              <Label htmlFor="forgot-email">E-mail</Label>
+              <Label htmlFor="forgot-email">{e('email')}</Label>
               <Input
                 id="forgot-email"
                 type="email"
@@ -89,7 +89,7 @@ export function ForgotPasswordDialog({ open, onOpenChange, defaultEmail = '' }) 
                 inputMode="email"
                 className="h-10"
                 value={email}
-                onChange={(e) => setEmail(e.target.value)}
+                onChange={(evento) => setEmail(evento.target.value)}
                 disabled={status === 'sending'}
                 aria-invalid={status === 'error' || undefined}
                 aria-describedby={status === 'error' ? 'forgot-error' : undefined}
@@ -117,11 +117,11 @@ export function ForgotPasswordDialog({ open, onOpenChange, defaultEmail = '' }) 
                 onClick={() => handleOpenChange(false)}
                 disabled={status === 'sending'}
               >
-                Cancelar
+                {e('cancelar')}
               </Button>
               <Button type="submit" className="h-10" disabled={!email.trim() || status === 'sending'}>
                 {status === 'sending' && <Loader2 className="animate-spin" aria-hidden="true" />}
-                {status === 'sending' ? 'Enviando…' : 'Enviar link'}
+                {status === 'sending' ? e('enviando') : e('enviar')}
               </Button>
             </DialogFooter>
           </form>

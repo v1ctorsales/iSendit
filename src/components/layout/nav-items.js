@@ -1,20 +1,16 @@
 import { Flame, Box, ListChecks, Settings, LifeBuoy } from 'lucide-react';
 
-/** Itens da navegação. `roles` diz quem vê; sem `roles` = todos. */
+/** Itens da navegação (rótulo em `app.nav.itens.<chave>`). `roles` diz quem vê; sem `roles` = todos. */
 export const NAV_ITEMS = [
-  { to: '/firewall', label: 'Enviar regra', icon: Flame, roles: ['filha'] },
-  { to: '/objetos', label: 'Enviar objeto', icon: Box, roles: ['filha'] },
-  { to: '/tarefas', label: 'Tarefas', icon: ListChecks },
-  { to: '/configuracoes', label: 'Configurações', icon: Settings },
-  { to: '/ajuda', label: 'Ajuda', icon: LifeBuoy },
+  { to: '/firewall', chave: 'firewall', icon: Flame, roles: ['filha'] },
+  { to: '/objetos', chave: 'objetos', icon: Box, roles: ['filha'] },
+  { to: '/tarefas', chave: 'tarefas', icon: ListChecks },
+  { to: '/configuracoes', chave: 'configuracoes', icon: Settings },
+  { to: '/ajuda', chave: 'ajuda', icon: LifeBuoy },
 ];
 
 export function navItemsFor(role) {
   return NAV_ITEMS.filter((item) => !item.roles || item.roles.includes(role));
 }
 
-export const ROLE_LABEL = { pai: 'Pai', filha: 'Filha' };
-export const ROLE_DESCRIPTION = {
-  pai: 'Recebe e executa as tarefas',
-  filha: 'Envia regras e objetos',
-};
+// Papel: `app.papel.<role>` (curto), `app.papel.empresa.<role>` e `app.papel.descricao.<role>`.

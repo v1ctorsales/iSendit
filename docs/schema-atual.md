@@ -24,6 +24,9 @@ Todas as tabelas têm `id bigint` (PK) e `created_at timestamptz default now()`.
 | `senha` | text (hash bcrypt) | sim | |
 | `destinataria` | boolean | | |
 | `isDemo` | boolean | sim | `false` |
+| `idioma` | text, `CHECK (idioma is null or idioma in ('pt-BR', 'en'))` | | (null = automático) |
+
+`idioma` vem da migration `005_idioma.sql` (i18n fase 2): idioma da área logada e dos e-mails que a empresa recebe.
 
 ### `tasks`
 | Coluna | Tipo |

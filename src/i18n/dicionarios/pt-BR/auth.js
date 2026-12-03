@@ -1,0 +1,67 @@
+// Login, redefinição de senha, "Esqueci minha senha" e o painel da marca dessas telas.
+export default {
+  layout: {
+    frase: 'Do pedido ao script de firewall, sem ruído.',
+    destaques: [
+      'Chamados de regras e objetos entre o cliente e quem administra o firewall',
+      'Script FortiOS pronto para colar, gerado a partir do pedido',
+      'Interfaces e objetos importados direto do config do FortiGate',
+    ],
+    rodape: 'iSendIt · chamados de segurança da informação',
+  },
+  login: {
+    titulo: 'Entrar',
+    subtitulo: 'Use o e-mail e a senha da sua empresa.',
+    email: 'E-mail',
+    senha: 'Senha',
+    esqueci: 'Esqueci minha senha',
+    mostrarSenha: 'Mostrar senha',
+    ocultarSenha: 'Ocultar senha',
+    verificando: 'Verificando…',
+    entrar: 'Entrar',
+    semConta: 'Ainda não tem conta?',
+    criarConta: 'Criar uma conta',
+    sucesso: 'Login realizado com sucesso!',
+    credenciais: 'Usuário ou senha incorretos',
+    erroAutenticacao: 'Erro na autenticação',
+  },
+  reset: {
+    titulo: 'Redefinir senha',
+    subtitulo: 'Crie uma nova senha para acessar o iSendIt.',
+    validando: 'Validando o link…',
+    invalidoTitulo: 'Link inválido ou expirado',
+    invalidoTexto: 'Solicite um novo link em “Esqueci minha senha”, na tela de login. O link vale por 30 minutos.',
+    // Mesmo texto do servidor (code reset_invalido), para mostrar no idioma ativo.
+    invalidoToast: 'Link inválido ou expirado. Peça um novo em "Esqueci minha senha".',
+    voltarLogin: 'Voltar para o login',
+    redefinida: 'Senha redefinida',
+    levando: 'Levando você para o login…',
+    novaSenha: 'Nova senha',
+    confirmar: 'Confirme a senha',
+    regraTamanho: 'Pelo menos {n} caracteres',
+    regraIguais: 'As duas senhas são iguais',
+    atendida: '(atendida)',
+    pendente: '(pendente)',
+    redefinindo: 'Redefinindo…',
+    redefinir: 'Redefinir senha',
+    erroTamanho: 'A senha deve ter pelo menos {n} caracteres.',
+    erroIguais: 'As senhas não coincidem.',
+    sucesso: 'Senha redefinida com sucesso!',
+    erroPadrao: 'Ocorreu um erro ao redefinir a senha.',
+  },
+  esqueci: {
+    titulo: 'Esqueci minha senha',
+    descricao:
+      'Informe o e-mail da sua empresa. Se ele estiver cadastrado, enviaremos um link para criar uma nova senha.',
+    // {email} vira um <strong> no componente.
+    pronto:
+      'Pronto! Se {email} estiver cadastrado, você vai receber as instruções em alguns minutos. O link vale por 30 minutos.',
+    voltar: 'Voltar ao login',
+    email: 'E-mail',
+    cancelar: 'Cancelar',
+    enviando: 'Enviando…',
+    enviar: 'Enviar link',
+    erroConexao: 'Ocorreu um erro ao enviar o e-mail de recuperação. Verifique sua conexão.',
+    erroPadrao: 'Não foi possível enviar as instruções de recuperação.',
+  },
+};

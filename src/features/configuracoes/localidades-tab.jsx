@@ -5,10 +5,12 @@ import { EditableList } from '@/components/editable-list';
 import { FormSection } from '@/components/forms/form-layout';
 import { useLocalidades } from '@/features/rede/hooks';
 import { useCriarItem, useExcluirItem, useRenomearItem } from '@/features/rede/mutations';
+import { useI18n } from '@/i18n';
 
 const TYPE = 'localidades';
 
 export function LocalidadesTab() {
+  const { t } = useI18n();
   const { data, loading, error, reload } = useLocalidades();
   const nomes = useMemo(() => data.map((l) => l.nome), [data]);
   const { mutateAsync: criar } = useCriarItem(TYPE);
@@ -18,26 +20,26 @@ export function LocalidadesTab() {
   const onAdd = useCallback(
     async (nome) => {
       await criar({ nome });
-      toast.success(`Localidade "${nome}" adicionada.`);
+      toast.success(t('configuracoes.localidades.adicionada', { nome }));
     },
-    [criar]
+    [criar, t]
   );
 
   const onRename = useCallback(
     async (oldName, newName) => {
       await renomear({ oldName, newName });
-      toast.success(`Localidade renomeada para "${newName}".`);
+      toast.success(t('configuracoes.localidades.renomeada', { nome: newName }));
     },
-    [renomear]
+    [renomear, t]
   );
 
   const onDelete = useCallback((nome) => excluir({ nome }), [excluir]);
 
   return (
     <FormSection
-      title="Localidades"
+      title={t('configuracoes.abas.localidades')}
       icon={MapPin}
-      description="Cada localidade é um firewall (site). As Filhas escolhem a localidade ao enviar regras e objetos."
+      description={t('configuracoes.localidades.descricao')}
     >
       <EditableList
         items={nomes}
@@ -47,13 +49,13 @@ export function LocalidadesTab() {
         onAdd={onAdd}
         onRename={onRename}
         onDelete={onDelete}
-        addLabel="Nova localidade"
-        addPlaceholder="Ex.: Matriz, Filial SP"
-        itemNoun="localidade"
-        emptyText="Nenhuma localidade cadastrada. Adicione a primeira acima."
-        deleteDescription={(nome) =>
-          `A localidade "${nome}" será apagada junto com as interfaces e os objetos desta localidade (as tarefas continuam no histórico). Esta ação não pode ser desfeita.`
-        }
+        addLabel={t('configuracoes.localidades.nova')}
+        addPlaceholder={t('configuracoes.localidades.placeholder')}
+        emptyText={t('configuracoes.localidades.vazio')}
+        deleteTitle={(nome) => t('configuracoes.localidades.tituloExcluir', { nome })}
+        deleteDescription={(nome) => t('configuracoes.localidades.excluirDescricao', { nome })}
+        deletedMessage={(nome) => t('configuracoes.localidades.excluida', { nome })}
+        deleteError={t('configuracoes.localidades.erroExcluir')}
       />
     </FormSection>
   );

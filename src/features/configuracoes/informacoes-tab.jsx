@@ -5,8 +5,10 @@ import { Badge } from '@/components/ui/badge';
 import { Card, CardContent, CardDescription, CardHeader, CardTitle } from '@/components/ui/card';
 import { Skeleton } from '@/components/ui/skeleton';
 import { useMe } from '@/features/conta/queries';
+import { useI18n } from '@/i18n';
 
 function Campo({ icon: Icon, label, value }) {
+  const { t } = useI18n();
   return (
     <div className="grid min-w-0 gap-1">
       <dt className="flex items-center gap-1.5 text-xs font-medium text-muted-foreground">
@@ -14,13 +16,14 @@ function Campo({ icon: Icon, label, value }) {
         {label}
       </dt>
       <dd className="text-sm break-words text-foreground">
-        {value || <span className="text-muted-foreground">Não informado</span>}
+        {value || <span className="text-muted-foreground">{t('app.naoInformado')}</span>}
       </dd>
     </div>
   );
 }
 
 function EmpresaCard({ title, description, icon: Icon, empresa, badge }) {
+  const { t } = useI18n();
   return (
     <Card className="gap-4 py-5">
       <CardHeader className="px-4 sm:px-6">
@@ -33,8 +36,8 @@ function EmpresaCard({ title, description, icon: Icon, empresa, badge }) {
       </CardHeader>
       <CardContent className="px-4 sm:px-6">
         <dl className="grid gap-4 sm:grid-cols-2">
-          <Campo icon={Building2} label="Nome" value={empresa?.nome} />
-          <Campo icon={Mail} label="E-mail" value={empresa?.email} />
+          <Campo icon={Building2} label={t('configuracoes.informacoes.nome')} value={empresa?.nome} />
+          <Campo icon={Mail} label={t('configuracoes.informacoes.email')} value={empresa?.email} />
         </dl>
       </CardContent>
     </Card>
@@ -42,8 +45,9 @@ function EmpresaCard({ title, description, icon: Icon, empresa, badge }) {
 }
 
 function CardsSkeleton() {
+  const { t } = useI18n();
   return (
-    <div className="grid gap-4" aria-busy="true" aria-label="Carregando informações">
+    <div className="grid gap-4" aria-busy="true" aria-label={t('configuracoes.informacoes.carregando')}>
       {[0, 1].map((i) => (
         <Card key={i} className="gap-4 py-5">
           <CardHeader className="px-4 sm:px-6">
@@ -61,6 +65,7 @@ function CardsSkeleton() {
 
 export function InformacoesTab() {
   const { role } = useAuth();
+  const { t } = useI18n();
   const { data, error, refetch } = useMe();
 
   // Sem dados ainda: erro (com "Tentar de novo") ou carregando. Com dados, uma falha numa
@@ -73,13 +78,13 @@ export function InformacoesTab() {
   return (
     <div className="grid gap-4">
       <EmpresaCard
-        title="Minha empresa"
+        title={t('configuracoes.informacoes.minhaEmpresa')}
         icon={Building2}
         empresa={data.propria}
-        badge={role === 'pai' ? 'Pai' : 'Filha'}
-        description={
-          role === 'pai' ? 'Recebe as tarefas e administra o firewall.' : 'Envia regras e objetos para a empresa Pai.'
-        }
+        badge={t(role === 'pai' ? 'app.papel.pai' : 'app.papel.filha')}
+        description={t(
+          role === 'pai' ? 'configuracoes.informacoes.descricaoPai' : 'configuracoes.informacoes.descricaoFilha'
+        )}
       />
 
       {role === 'pai' ? (
@@ -87,21 +92,21 @@ export function InformacoesTab() {
           <CardHeader className="px-4 sm:px-6">
             <CardTitle className="flex items-center gap-2 text-base">
               <Users className="size-4 text-primary" aria-hidden="true" />
-              Empresas filhas
+              {t('configuracoes.informacoes.filhas')}
               <Badge variant="secondary">{data.filhas.length}</Badge>
             </CardTitle>
-            <CardDescription>Empresas que enviam tarefas para você.</CardDescription>
+            <CardDescription>{t('configuracoes.informacoes.filhasDescricao')}</CardDescription>
           </CardHeader>
           <CardContent className="px-4 sm:px-6">
             {data.filhas.length === 0 ? (
               <p className="rounded-lg border border-dashed px-4 py-6 text-center text-sm text-muted-foreground">
-                Nenhuma empresa filha vinculada.
+                {t('configuracoes.informacoes.semFilhas')}
               </p>
             ) : (
               <ul className="grid gap-2 sm:grid-cols-2">
                 {data.filhas.map((filha, i) => (
                   <li key={`${filha.email}-${i}`} className="min-w-0 rounded-lg border bg-muted/40 px-3 py-2.5">
-                    <p className="truncate text-sm font-medium">{filha.nome || 'Sem nome'}</p>
+                    <p className="truncate text-sm font-medium">{filha.nome || t('app.semNome')}</p>
                     {filha.email ? (
                       <a
                         href={`mailto:${filha.email}`}
@@ -110,7 +115,9 @@ export function InformacoesTab() {
                         {filha.email}
                       </a>
                     ) : (
-                      <p className="text-xs text-muted-foreground">E-mail não informado</p>
+                      <p className="text-xs text-muted-foreground">
+                        {t('configuracoes.informacoes.emailNaoInformado')}
+                      </p>
                     )}
                   </li>
                 ))}
@@ -120,14 +127,14 @@ export function InformacoesTab() {
         </Card>
       ) : data.pai ? (
         <EmpresaCard
-          title="Empresa Pai"
+          title={t('configuracoes.informacoes.empresaPai')}
           icon={Handshake}
           empresa={data.pai}
-          description="Recebe suas tarefas e aplica no firewall."
+          description={t('configuracoes.informacoes.empresaPaiDescricao')}
         />
       ) : (
         <p className="rounded-lg border border-dashed px-4 py-6 text-center text-sm text-muted-foreground">
-          Nenhuma empresa Pai vinculada.
+          {t('configuracoes.informacoes.semPai')}
         </p>
       )}
     </div>
