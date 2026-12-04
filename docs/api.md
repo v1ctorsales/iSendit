@@ -14,8 +14,9 @@ Reescrito na **backend fase 1** e atualizado na **fase 2** (dados, integridade e
 ```
 api/
   account.js       login | forgotPassword | validateResetToken (alias validateToken) | setNewPassword | me | regiao | updatePreferencias
+                   listClientes | createCliente | updateCliente | resendConvite | deleteCliente | validateConvite | acceptConvite
   tasks.js         list | get | createRegra | createObjeto | updateStatus | delete
-  localidades.js   list | create | rename | delete | import
+  localidades.js   list | create | update | rename | delete | import
   interfaces.js    list | create | rename | delete
   objetos.js       list
 server/
@@ -25,6 +26,7 @@ server/
   i18n.js          mensagens e e-mails em pt-BR e en: msg, bloco, m (marcador zod), traduzir
   auth.js          tokens de sessão (8h) e de reset (30 min, uso único)
   empresa.js       empresaDona(sessao)
+  acesso.js        exigirLocalidade(sessao, nome): Filha só usa localidade dela (`filha_uuid = sub`; 404 se não)
   mailer.js        enviarEmail() pela API do Resend (fetch, devolve { id }), escapeHtml()
   segundo-plano.js emSegundoPlano(promessa): waitUntil da Vercel, ou await onde não houver
   validar.js       helpers zod (texto, textoOpcional com { linha }, chave, taskId, STATUS, CONTROLE)
@@ -33,6 +35,8 @@ server/
   fortios/parser.js   parseFortigateConfig(texto) → { zonas, interfaces, objetos }
   fortios/__fixtures__/script-html-legado.js   gerador HTML antigo, congelado, só para o teste de equivalência
   actions/account.js, actions/tasks.js, actions/rede.js   as ações de cada endpoint
+  actions/clientes.js   clientes da Administradora e convite (espalhadas em accountActions)
+  actions/conta-comum.js   regra da senha, colunas e resposta do login (compartilhadas por login e convite)
   test/            Supabase falso em memória (com as 4 funções SQL em JS) e helper para chamar handlers
 ```
 
@@ -57,16 +61,34 @@ server/
 | Segredo | `JWT_SECRET` | `JWT_SECRET + hash atual da senha` |
 | Validade | 8h | 30 min, e morre quando a senha muda (uso único) |
 
+**Token de convite** (009): `{ sub: uuid, purpose: 'convite' }`, segredo `JWT_SECRET + hash atual da senha`, **7 dias**. A conta
+pendente tem uma senha aleatória que ninguém conhece; reenviar o convite troca essa senha (o link anterior morre) e aceitar grava
+a senha escolhida (o link morre). Reset, sessão e convite nunca valem uns pelos outros (`purpose` e segredos diferentes).
+
 Um token de um tipo nunca é aceito no lugar do outro (assinaturas e `purpose` diferentes). Corrige S6.
 
 `empresaDona(sessao)`: `sub` para Pai, `pai` para Filha (dona de localidades, interfaces e objetos). Filha sem Pai = 403.
 
 ### Códigos (`code`) usados
 
-`metodo` 405 · `content_type` 415 · `json_invalido` 400 · `acao_desconhecida` 400 · `validacao` 400 · `sem_token` 401 · `sessao_invalida` 401 · `papel` 403 · `sem_pai` 403 · `login_invalido` 401 · `reset_invalido` 400 · `nao_encontrada` 404 · `duplicado` 409 · `arquivo_grande` 413 · `vazio` 400 · `configuracao` 500 · `interno` 500.
+`email_em_uso` 409 · `email_bloqueado` 400 · `ja_ativo` 400 · `aguarde_reenvio` 429 (com `segundos`) · `limite_convites` 429 · `convite_invalido` 400 ·
+`metodo` 405 · `content_type` 415 · `json_invalido` 400 · `acao_desconhecida` 400 · `validacao` 400 · `filha_invalida` 400 · `sem_token` 401 · `sessao_invalida` 401 · `papel` 403 · `sem_pai` 403 · `login_invalido` 401 · `reset_invalido` 400 · `nao_encontrada` 404 · `duplicado` 409 · `arquivo_grande` 413 · `vazio` 400 · `configuracao` 500 · `interno` 500.
 
-Erros das funções SQL: o SQLSTATE `IS404` vira 404 `nao_encontrada`, e `IS409` ou `23505` (UNIQUE) viram 409 `duplicado`.
+Erros das funções SQL: o SQLSTATE `IS404` vira 404 `nao_encontrada`, `IS409` ou `23505` (UNIQUE) viram 409 `duplicado`, e
+`IS422` (a Filha informada não é Filha da Pai da sessão, ou não foi informada) vira 400 `filha_invalida`.
 Qualquer outro erro do banco vira 500 sem detalhe.
+
+### Uma Filha por localidade (migration 008)
+
+Cada localidade é da Pai (`localidades.empresa`) e **pertence a uma Filha** (`localidades.filha_uuid`, FK `on delete set null`).
+Só essa Filha vê e usa a localidade. Sem Filha (`null`, por exemplo depois da conversão da 007 ou de apagar a Filha): ninguém vê,
+e a Pai escolhe uma no painel. A Filha é obrigatória no servidor ao criar e ao salvar (não no banco). A tabela N:N da 007
+(`localidades_filhas`) não é mais usada; sai depois do deploy (`supabase/sql/pos-deploy-localidades-filhas.sql`).
+O servidor garante o acesso em todas as ações (`server/acesso.js`, `exigirLocalidade`, uma consulta `empresa = pai, nome, filha_uuid = sub`):
+`localidades.list`, `interfaces.list`, `objetos.list`, `tasks.createRegra` e `tasks.createObjeto`. Sem acesso e "não existe"
+dão a **mesma resposta** (404 `nao_encontrada`), inclusive no lugar do 409 de objeto duplicado: a Filha não descobre nomes de
+localidades nem de objetos de outra Filha. A permissão é lida do banco a cada chamada (não vai no token): trocar a Filha de uma localidade
+vale no próximo pedido da Filha anterior. As tarefas antigas continuam na lista de quem as enviou.
 
 ---
 
@@ -79,10 +101,35 @@ Qualquer outro erro do banco vira 500 sem detalhe.
 | `validateResetToken` / `validateToken` | público | `{ token }` | `{ valid: boolean }` | |
 | `setNewPassword` | público | `{ token, newPassword }` (6 a 200 caracteres, a mesma regra do front) | `{ message }` | 400 `reset_invalido` (inválido, expirado, já usado ou token de login) |
 | `regiao` | público | (nada) | `{ pais }`: o header `x-vercel-ip-country` da Vercel (ISO 3166-1, duas letras maiúsculas) ou `null` se ausente ou fora do formato (no `vercel dev` e nos testes o header não existe). Só serve para o site escolher a moeda (BR = BRL, resto = USD) e o idioma padrão; ver `docs/i18n.md`. | |
-| `me` | pai, filha | (nada) | `{ uuid, nome, email, papel, idioma, pai: { nome, email } \| null, filhas: [{ nome, email }] }` (filhas só para Pai) | 404 se a empresa sumiu |
+| `me` | pai, filha | (nada) | `{ uuid, nome, email, papel, idioma, pai: { nome, email } \| null, filhas }`. Pai: `filhas: [{ uuid, nome, email, localidades, status }]` (`status` como em `listClientes`) (`localidades` = quantas são de cada Filha, contadas pela coluna `filha_uuid` numa consulta só, sem N+1). Filha: `filhas: []` e `localidades: [nome]` (as dela). | **401 `sessao_invalida`** se a empresa não existe mais (cliente excluído): o front faz logout |
 | `updatePreferencias` | pai, filha | `{ idioma: 'pt-BR' \| 'en' \| null }` (`null` = automático) | `{ idioma, message }` (message no idioma novo; com `null`, no da requisição) | 400 `validacao` com outro valor. Grava **só** em `empresas.uuid = sessao.sub`: um `uuid`/`empresa` no body é descartado |
 
 O e-mail de recuperação leva `${NEXT_PUBLIC_BASE_URL}/reset-password?token=…`.
+
+**Conta pendente (convite ainda não aceito):** `login` responde o mesmo 401 genérico (`login_invalido`), mesmo com a senha
+"certa"; `forgotPassword` reenvia o **convite** (não o reset), respeitando os 60 s, com a mesma resposta genérica.
+
+### Clientes da Administradora e convite (migration 009)
+
+Na interface, a Pai é a **administradora** e a Filha é o **cliente**. Todo `uuid` de cliente no body é conferido no banco
+contra a Administradora do token (`"empresaPai_uuid" = sub` e `destinataria` não true); de outra Administradora, uma Administradora
+ou inexistente: 404 `nao_encontrada`. Status do cliente: `ativo` (criou a senha), `pendente` (convite enviado há menos de 7 dias),
+`expirado` (7 dias ou mais) e `nao_enviado` (o envio falhou ou nunca houve).
+
+| `type` | Papéis | Entrada | Saída / erros |
+|---|---|---|---|
+| `listClientes` | pai | (nada) | `[{ uuid, nome, email, status, conviteEnviadoEm, localidades: [nome] }]` por nome. Duas consultas em paralelo (empresas e localidades), sem N+1. |
+| `createCliente` | pai | `{ nome (1..100), email, idioma: 'pt-BR'\|'en' }` | `{ cliente, convite: { enviado }, message }`. E-mail em minúsculas; 409 `email_em_uso` se qualquer empresa já usa (sem diferenciar maiúsculas); 429 `limite_convites` (30 convites/hora por Administradora). Se o Resend falhar, o cliente **fica criado** com `convite.enviado = false` e `status: 'nao_enviado'`. |
+| `updateCliente` | pai | `{ uuid, nome?, email? }` | `{ cliente, convite?, message }`. Nome sempre. E-mail só com o convite pendente (senão 400 `email_bloqueado`); e-mail novo reenvia o convite para ele (mesmas regras de 60 s e 30/hora; 409 `email_em_uso`). |
+| `resendConvite` | pai | `{ uuid }` | `{ convite: { enviado }, message }`. 400 `ja_ativo`; 429 `aguarde_reenvio` com `segundos` (60 s desde o último envio); 429 `limite_convites`. |
+| `deleteCliente` | pai | `{ uuid, excluirLocalidades?: boolean }` (padrão false) | `{ message, localidadesExcluidas, localidadesSemCliente, interfaces, objetos }` via `excluir_cliente`. Sem a caixa, as localidades ficam com a Administradora, sem cliente; com, saem com interfaces e objetos. As tarefas ficam. O token do cliente excluído passa a dar 401 no `me` e 404 nas localidades. |
+| `validateConvite` | público | `{ token }` | `{ valid: true, nome, email, administradora, idioma }` ou `{ valid: false }` (inválido, expirado, já usado, conta ativa, token de reset/sessão). |
+| `acceptConvite` | público | `{ token, newPassword }` (mesma regra do reset: 6 a 200) | resposta igual à do `login` (já entra). Update atômico (`convite_pendente = true` e o hash do token ainda vale); 400 `convite_invalido` em qualquer outro caso. |
+
+**E-mail do convite:** no idioma escolhido pela Administradora (gravado em `empresas.idioma` do cliente); assunto
+"{Administradora} convidou você para o iSendIt" / "{Administradora} invited you to iSendIt"; `replyTo` = e-mail da Administradora;
+HTML com `escapeHtml` e versão texto; tag `tipo: convite`; link `${NEXT_PUBLIC_BASE_URL}/convite?token=…`. É **esperado**
+(não vai para o `waitUntil`): a resposta precisa dizer se o convite saiu. Logs com o e-mail mascarado e nunca o link.
 
 ## `POST /api/tasks`
 
@@ -90,8 +137,8 @@ O e-mail de recuperação leva `${NEXT_PUBLIC_BASE_URL}/reset-password?token=…
 |---|---|---|---|
 | `list` | pai, filha | `{ status?, busca?, cursor?, limite? }` | `{ tasks, nextCursor, counts? }` (detalhes abaixo). Sem tarefas: `tasks: []` (B3). |
 | `get` | pai, filha | `{ taskId }` | `{ task }` com as colunas do detalhe. A Pai recebe também `script` e `script_formato`; a Filha não recebe nenhum dos dois, nem `autor` ou os uuids. De outra empresa: 404. |
-| `createRegra` | filha | `{ nomeRegra, porta, interfaceOrigem, interfaceDestino, objetoorigem, objetodestino, objetouser?, objetogrupo?, desc?, obs?, action: accept\|deny, localidade, nat?: enable\|disable }` (listas como `"a,b"`) | `{ message, taskId }` |
-| `createObjeto` | filha | `{ formType: ip\|fqdn\|addressGroup, nomeObj, localidade, ip?, masc?, fqdn?, membros?, desc?, obs? }`. `ip` + `masc` (`/0`-`/32`) obrigatórios só para `ip`; `fqdn` para `fqdn`; `membros` (`"a, b"`) para `addressGroup`. | `{ message, taskId }`; 409 se já existe objeto com o nome na localidade |
+| `createRegra` | filha | (404 se a localidade não for da Filha; nada é gravado nem enviado) `{ nomeRegra, porta, interfaceOrigem, interfaceDestino, objetoorigem, objetodestino, objetouser?, objetogrupo?, desc?, obs?, action: accept\|deny, localidade, nat?: enable\|disable }` (listas como `"a,b"`) | `{ message, taskId }` |
+| `createObjeto` | filha | (404 se a localidade não for da Filha, antes do 409) `{ formType: ip\|fqdn\|addressGroup, nomeObj, localidade, ip?, masc?, fqdn?, membros?, desc?, obs? }`. `ip` + `masc` (`/0`-`/32`) obrigatórios só para `ip`; `fqdn` para `fqdn`; `membros` (`"a, b"`) para `addressGroup`. | `{ message, taskId }`; 409 se já existe objeto com o nome na localidade |
 | `updateStatus` | pai | `{ taskId, status: aberto\|em_andamento\|concluido\|cancelado }` | `{ message, task: { id, status } }`; 404 se não for da Pai (S2). `cancelado` também remove o objeto criado pela tarefa (abaixo). |
 | `delete` | pai | `{ taskId }` | `{ message }`; 404 se não for da Pai. O front não usa. |
 
@@ -140,8 +187,9 @@ O e-mail de recuperação leva `${NEXT_PUBLIC_BASE_URL}/reset-password?token=…
 
 | `type` | Papéis | Entrada | Saída |
 |---|---|---|---|
-| `list` | pai, filha | (nada) | `[{ nome }]` de `empresaDona` |
-| `create` | pai | `{ nome }` | `{ success, message }`; 409 se já existe (UNIQUE `(empresa, nome)` no banco) |
+| `list` | pai, filha | (nada) | Pai: `[{ nome, filha: { uuid, nome } \| null }]` (todas as localidades dela, por nome; o nome das Filhas vem de uma consulta só, em paralelo). Filha: `[{ nome }]` só das dela (nunca ids nem a Filha). |
+| `create` | pai | `{ nome, filha: uuid }` (**obrigatória**) | `{ success, message }`; 400 `validacao` "Escolha a empresa Filha da localidade." sem `filha` ou com formato inválido; 400 `filha_invalida` se não for Filha da Pai (de outra Pai, uma Pai, inexistente) e nada é criado; 409 se o nome já existe. Via `criar_localidade`. Filha: 403. |
+| `update` | pai | `{ nome, novoNome, filha: uuid }` (`novoNome` = `nome` para trocar só a Filha) | `{ message, nome, filha, filhaAnterior, interfaces, objetos, tarefas }`. Nome e Filha numa transação (`atualizar_localidade`); se o nome muda, interfaces, objetos e tarefas acompanham (como o `rename`). 404 se a localidade não é da Pai; 409 se `novoNome` existe; 400 `filha_invalida`. Em qualquer erro **nada muda** (nem o nome, nem a Filha). Filha: 403. |
 | `rename` | pai | `{ oldName, newName }` | `{ message, interfaces, objetos, tarefas }` (quantas linhas mudaram); 409 se `newName` existe; 404 se `oldName` não existe |
 | `delete` | pai | `{ nome }` | `{ success, message, localidades, interfaces, objetos }` |
 | `import` | pai | `{ localidade, conteudo }` (texto do arquivo, até 4 MB) | `{ success, message, interfaces: string[], objetos: string[], objetosDeTarefaMantidos }` |
@@ -149,6 +197,7 @@ O e-mail de recuperação leva `${NEXT_PUBLIC_BASE_URL}/reset-password?token=…
 - `rename` chama `renomear_localidade` (uma transação): a localidade, as interfaces, os objetos e as tarefas recebidas pela Pai
   passam para o nome novo (B7). Interfaces/objetos órfãos que já tinham o nome novo (de renomes do código antigo) são apagados antes.
 - `delete` chama `excluir_localidade` (uma transação): interfaces, **objetos** e a localidade. As tarefas ficam (histórico com o nome).
+  A Filha deixa de vê-la junto. `rename` e `import` não mexem na Filha da localidade.
 
 `import`:
 - 413 acima de 4 MB (o corpo de uma função na Vercel aceita 4,5 MB). O front confere antes de enviar.
@@ -176,7 +225,7 @@ O snapshot do config de exemplo da fase 1 não mudou.
 
 | `type` | Papéis | Entrada | Saída |
 |---|---|---|---|
-| `list` | pai, filha | `{ localidade }` | `[{ nome, created_at }]` de `empresaDona` (sem `any`/`virtual-wan-link`; o front acrescenta) |
+| `list` | pai, filha | `{ localidade }` | `[{ nome, created_at }]` de `empresaDona` (sem `any`/`virtual-wan-link`; o front acrescenta). Filha: 404 se a localidade não for dela. |
 | `create` | pai | `{ localidade, nome }` | `{ success, message }`; 409 se já existe na localidade |
 | `rename` | pai | `{ localidade, oldName, newName }` | `{ message }`; 409 duplicado, 404 se não existe |
 | `delete` | pai | `{ localidade, nome }` | `{ success, message }` |
@@ -185,7 +234,7 @@ O snapshot do config de exemplo da fase 1 não mudou.
 
 | `type` | Papéis | Entrada | Saída |
 |---|---|---|---|
-| `list` | pai, filha | `{ localidade }` | `[{ nome, info }]` de `empresaDona` (autocomplete) |
+| `list` | pai, filha | `{ localidade }` | `[{ nome, info }]` de `empresaDona` (autocomplete). Filha: 404 se a localidade não for dela. |
 
 ---
 
@@ -214,7 +263,10 @@ Vitest, ambiente `node`, só `server/**/*.test.js`, variáveis falsas em `vitest
 - `auth.test.js`: sessão x reset, expiração, reset morre após troca de senha.
 - `http.test.js`: 405, 415, 400, 401, 403, 409, 500 sem vazar detalhe, `no-store`.
 - `segundo-plano.test.js`: com `waitUntil` a resposta não espera o e-mail; sem ele, espera.
-- `actions/endpoints.test.js`: os 5 endpoints com Supabase falso: isolamento entre duas Pais, papéis, S2-S8, B3, B7-B9, B12, B14, B19 (paginação sem pular nem repetir, busca literal, contagens), uma consulta de empresas, e-mail escapado.
+- `actions/endpoints.test.js`: os 5 endpoints com Supabase falso: isolamento entre duas Pais, papéis, S2-S8, B3, B7-B9, B12, B14, B19 (paginação sem pular nem repetir, busca literal, contagens), uma consulta de empresas, e-mail escapado,
+  e uma Filha por localidade (008): cada Filha só vê as dela, sem Filha ninguém vê, 404 (e não 409) na localidade de outra Filha sem gravar nem enviar e-mail,
+  `create` sem Filha / com Filha de outra Pai / com uuid de Pai, `update` (só Filha, só nome, os dois, 409 e 400 sem mudar nada, outra Pai = 404),
+  troca de Filha valendo na hora com as tarefas antigas na lista, import sem mexer na Filha, Filha apagada = `filha_uuid` null, `me`.
 
 As funções SQL são reimplementadas em JS no Supabase falso. As de verdade foram testadas ao vivo (conta Pai, localidade de teste
 apagada no fim): paginação com timestamps reais, busca com aspas e vírgulas, UNIQUE, `renomear_localidade`, `excluir_localidade`,

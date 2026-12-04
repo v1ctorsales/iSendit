@@ -16,8 +16,13 @@ constraint/índice único vem com a consulta que confere os dados antes.
 | 002 | `002_integridade.sql` | `UNIQUE (empresa, nome)` em localidades; `CHECK NOT VALID` em `tasks.status` e `tasks.type` | 02/12/2026 |
 | 003 | `003_colunas.sql` | `tasks.script_formato`, `objetos.origem`, `objetos.tarefa_id` (FK `on delete set null`) | 02/12/2026 |
 | 004 | `004_funcoes.sql` | `renomear_localidade`, `excluir_localidade`, `importar_config`, `contar_tarefas` | 02/12/2026 |
+| 005 | `005_idioma.sql` | `empresas.idioma` | (i18n fase 2) |
+| 007 | `007_localidades_filhas.sql` | tabela `localidades_filhas` (N:N localidade ↔ Filha), backfill, funções `listar_localidades`, `filha_acessa_localidade`, `definir_filhas_localidade`, `criar_localidade` (+ `_conferir_filhas`). Substituída pela 008 | aplicada (12/2026) |
+| 008 | `008_localidade_uma_filha.sql` | `localidades.filha_uuid` (FK `empresas(uuid) on delete set null`, índice `(empresa, filha_uuid)`), conversão do N:N (um vínculo → essa Filha; Pai com uma Filha só → essa Filha; o resto sem Filha), remove as 5 funções da 007, cria `criar_localidade(uuid, text, uuid)` e `atualizar_localidade(uuid, text, text, uuid)` | **pendente**: rodar pouco antes do deploy (`docs/deploy-localidades-filhas.md`) |
+| 009 | `009_clientes_convite.sql` | `empresas.convite_pendente` (default false), `empresas.convite_enviado_em`, índice `lower(email)`, funções `criar_cliente` e `excluir_cliente` | **pendente**: depois da 008, antes do deploy (`docs/deploy-clientes.md`) |
 
-Depois do deploy: `supabase/sql/pos-deploy-rls.sql` (liga o RLS sem policies).
+Depois do deploy: `supabase/sql/pos-deploy-rls.sql` (liga o RLS sem policies) e, conferida a 008 no ar,
+`supabase/sql/pos-deploy-localidades-filhas.sql` (apaga a tabela `localidades_filhas`, irreversível).
 
 ## Tabelas
 
@@ -28,10 +33,13 @@ Depois do deploy: `supabase/sql/pos-deploy-rls.sql` (liga o RLS sem policies).
 | `nome` | text | exibido nas tarefas e e-mails |
 | `email` | text (único?) | **login** e destino dos e-mails de tarefa |
 | `senha` | text | hash bcrypt (custo 10) |
-| `destinataria` | bool | `true` = Pai (recebe tarefas), `false` = Filha (envia) |
+| `destinataria` | bool | `true` = Pai (recebe tarefas), `false` = Filha (envia). Na interface: **administradora** e **cliente** |
+| `convite_pendente` | bool, default false (009) | conta criada pela Administradora que ainda não criou a senha pelo convite |
+| `convite_enviado_em` | timestamptz null (009) | quando o último convite saiu |
 | `empresaPai_uuid` | uuid → empresas.uuid | só nas filhas (camelCase com aspas no Postgres) |
 
-Não há usuários individuais: uma empresa tem uma senha só. Não há cadastro; as contas são criadas à mão.
+Não há usuários individuais: uma empresa tem uma senha só. Não há cadastro self-service: as Administradoras são criadas à mão;
+os clientes, pela Administradora (Configurações > Clientes), com convite por e-mail (009).
 
 ### `tasks` (chamados)
 | Coluna | Tipo provável | Preenchido por | Observação |
@@ -58,7 +66,9 @@ Não há usuários individuais: uma empresa tem uma senha só. Não há cadastro
 Tabela larga e esparsa (colunas de regra e de objeto na mesma linha). Candidata a `tasks` + `payload jsonb` ou tabelas por tipo.
 
 ### `localidades`
-| `nome` text | `empresa` uuid (pai) |
+| `nome` text | `empresa` uuid (pai) | `filha_uuid` uuid null → `empresas.uuid` (`on delete set null`, migration 008) |
+Cada localidade pertence a **uma** Filha: só ela vê. `null` = ninguém vê (a Pai escolhe no painel). A tabela N:N
+`localidades_filhas` (007) fica no banco só até a limpeza pós-deploy; o código não a usa.
 Provavelmente tem `id`. Unicidade (`nome`, `empresa`) checada só no update, via código.
 
 ### `interfaces`
@@ -73,6 +83,10 @@ Inclui zonas importadas. O alias fica embutido no nome; deveria ser coluna próp
 | Endpoint / ação | empresas | tasks | localidades | interfaces | objetos |
 |---|---|---|---|---|---|
 | `account` login, forgotPassword, me | R | | | | |
+| `account` listClientes | R | | R (`filha_uuid`) | | |
+| `account` createCliente (`criar_cliente`), updateCliente, resendConvite | R, W/U (nome, e-mail, senha aleatória, `convite_enviado_em`) | | | | |
+| `account` deleteCliente (`excluir_cliente`) | D | | U (`filha_uuid` null) ou D | (D com as localidades) | (D com as localidades) |
+| `account` validateConvite, acceptConvite | R, U (senha, `convite_pendente = false`) | | | | |
 | `account` setNewPassword | R, U(senha) | | | | |
 | `tasks` list | | R (+ `contar_tarefas`) | | | |
 | `tasks` get | | R | | | |
@@ -80,18 +94,24 @@ Inclui zonas importadas. O alias fica embutido no nome; deveria ser coluna próp
 | `tasks` createObjeto | R | W | | | R, W (`origem = 'tarefa'`) |
 | `tasks` updateStatus | | U | | | D (se `cancelado`) |
 | `tasks` delete | | D | | | (`tarefa_id` vira null) |
-| `localidades` list, create | | | R, W | | |
+| `localidades` list | R (nomes das Filhas, Pai) | | R | | |
+| `localidades` create (`criar_localidade`) | R (confere a Filha) | | W | | |
+| `localidades` update (`atualizar_localidade`) | R (confere a Filha) | U(localidade, se o nome muda) | U (nome, `filha_uuid`) | U (se o nome muda) | U (se o nome muda) |
 | `localidades` rename (`renomear_localidade`) | | U(localidade) | U | U | U |
 | `localidades` delete (`excluir_localidade`) | | | D | D | D |
 | `localidades` import (`importar_config`) | | R | R | D, W | D, W |
-| `interfaces` list, create, rename, delete | | | | R, W, U, D | |
-| `objetos` list | | | | | R |
+| `interfaces` list, create, rename, delete | | | (Filha: R `filha_uuid = sub`) | R, W, U, D | |
+| `objetos` list | | | (Filha: R `filha_uuid = sub`) | | R |
+| `tasks` createRegra / createObjeto | | | (R `filha_uuid = sub` antes de gravar) | | |
+| `account` me | R | | R (contagem por `filha_uuid` / as da Filha) | | |
 
 ## Problemas de integridade
 - As relações continuam por **nome** (sem FK de localidade), mas renomear e excluir uma localidade agora atualizam ou apagam
   tudo numa transação (B7). Renomes feitos pelo código antigo antes da fase 2 deixaram 3 interfaces órfãs, que ficam até um
   rename para aquele nome ou uma limpeza manual.
-- `empresa` em localidades/interfaces/objetos é sempre a **pai**. A filha só lê via `empresaPai`.
+- `empresa` em localidades/interfaces/objetos é sempre a **pai**. A filha só lê via `empresaPai`, e só as localidades
+  dela (`localidades.filha_uuid`, 008). A Filha da localidade é por uuid (renomear não mexe; apagar a Filha deixa `null`);
+  o resto continua ligado pelo nome.
 - Um objeto criado por tarefa entra em `objetos` na abertura (`origem = 'tarefa'`, `tarefa_id`), sai se a tarefa for cancelada
   e sobrevive ao import enquanto a tarefa estiver aberta ou em andamento (B14).
 - `set member` nas tarefas novas segue o formato do import (`a, b`). As linhas antigas criadas por tarefa ainda têm `"a, b"` até o próximo import.

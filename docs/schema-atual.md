@@ -163,3 +163,81 @@ as 8 tarefas existentes já passavam).
 
 Continuam valendo: RLS desligado até o deploy (`supabase/sql/pos-deploy-rls.sql`), relações por nome (sem FK de localidade:
 o renomear e o excluir agora as mantêm em dia), `empresas.email` sem UNIQUE.
+
+## Migration 007 `localidades_filhas` (aplicada; a remover depois do deploy da 008)
+
+Aplicada em produção. A 008 a substitui: as 5 funções abaixo saem na 008 e a tabela sai depois do deploy
+(`supabase/sql/pos-deploy-localidades-filhas.sql`). Mantida aqui como registro.
+
+**Tabela `localidades_filhas`** (RLS ligado, sem policies: só a service role acessa; **a remover depois do deploy**):
+
+| Coluna | Tipo | |
+|---|---|---|
+| `localidade_id` | bigint not null | FK `localidades(id) on delete cascade` |
+| `filha_uuid` | uuid not null | FK `empresas(uuid) on delete cascade` (usa o UNIQUE `empresas_uuid_key`) |
+| `created_at` | timestamptz not null | `now()` |
+
+PK `(localidade_id, filha_uuid)`; índice `localidades_filhas_filha_idx (filha_uuid)`. Quais Filhas veem cada localidade da
+Pai: **sem linha = nenhuma Filha vê**. O vínculo é pelo id: renomear a localidade não mexe nele, excluir apaga em cascata.
+A localidade continua da Pai (`localidades.empresa`) e o nome continua único por Pai; interfaces, objetos, tarefas e as funções
+da 004 não mudam.
+
+**Backfill** (idempotente): (1) localidade → Filhas que já enviaram tarefa para ela (`tasks.empresa_origem_uuid`, mesma Pai,
+`destinataria` não `true`); (2) Pai com uma Filha só: todas as localidades dela para essa Filha. O resto fica sem Filha.
+Bloco opcional comentado: liberar as que sobraram para todas as Filhas da Pai (o comportamento antigo).
+
+**Funções** (todas `security invoker`, `search_path = public`, `execute` só para `service_role`):
+
+| Função | Faz | Erros |
+|---|---|---|
+| `listar_localidades(p_pai uuid, p_filha uuid default null) → table(id, nome, filhas uuid[])` | Pai: todas, com as Filhas (`{}` se nenhuma), por nome. Filha: só as vinculadas a ela e da Pai | |
+| `filha_acessa_localidade(p_pai uuid, p_filha uuid, p_nome text) → boolean` | a localidade da Pai existe e está liberada para a Filha | |
+| `definir_filhas_localidade(p_pai uuid, p_nome text, p_filhas uuid[]) → jsonb` | troca o conjunto de Filhas (vazio = nenhuma); devolve `{ filhas }` | `IS404`, `IS422` |
+| `criar_localidade(p_pai uuid, p_nome text, p_filhas uuid[]) → jsonb` | cria a localidade e os vínculos numa transação | `IS409`/`23505`, `IS422` |
+| `_conferir_filhas(p_pai uuid, p_filhas uuid[]) → uuid[]` | uso interno: cada uuid é Filha da Pai (`"empresaPai_uuid" = p_pai::text`, `destinataria` não `true`) | `IS422` |
+
+## Migration 008 `localidade_uma_filha` (pendente: rodar pouco antes do deploy)
+
+Roteiro em `docs/deploy-localidades-filhas.md`. Cada localidade pertence a **uma** Filha.
+
+| Tabela | Coluna | Tipo | |
+|---|---|---|---|
+| `localidades` | `filha_uuid` | uuid null, sem default | FK `empresas(uuid) on delete set null`; índice `localidades_empresa_filha_idx (empresa, filha_uuid)` |
+
+Nullable de propósito: o código antigo não grava a coluna, e a conversão deixa sem Filha as localidades com vários vínculos
+(ou nenhum, numa Pai com várias Filhas). Sem Filha = ninguém vê. A obrigatoriedade é do servidor (create/update).
+
+**Conversão** (só onde `filha_uuid is null`, pode rodar de novo): (1) um vínculo só em `localidades_filhas` e a empresa ainda é
+Filha da mesma Pai → essa Filha; (2) Pai com uma Filha só → essa Filha. Bloco opcional comentado: com vários vínculos, a Filha com
+mais tarefas na localidade.
+
+**Funções**: saem `listar_localidades(uuid, uuid)`, `filha_acessa_localidade(uuid, uuid, text)`, `_conferir_filhas(uuid, uuid[])`,
+`definir_filhas_localidade(uuid, text, uuid[])` e `criar_localidade(uuid, text, uuid[])`. Entram (security invoker,
+`search_path = public`, `execute` só para `service_role`):
+
+| Função | Faz | Erros |
+|---|---|---|
+| `criar_localidade(p_pai uuid, p_nome text, p_filha uuid) → jsonb` | cria a localidade com a Filha | `IS422` (Filha nula ou não é Filha da Pai), `IS409`/`23505` |
+| `atualizar_localidade(p_pai uuid, p_nome text, p_novo_nome text, p_filha uuid) → jsonb` | nome e Filha numa transação; nome novo chama `renomear_localidade`; devolve `{ nome, filha_uuid, filha_anterior, interfaces, objetos, tarefas }` | `IS404`, `IS409`, `IS422` |
+
+Listar e conferir acesso são consultas simples no servidor (`.eq('empresa', pai).eq('filha_uuid', filha)`).
+
+## Migration 009 `clientes_convite` (pendente: rodar depois da 008 e antes do deploy)
+
+Roteiro em `docs/deploy-clientes.md`. A Administradora (Pai) cadastra os clientes (Filhas) e cada um recebe um convite por e-mail.
+
+| Tabela | Coluna | Tipo | |
+|---|---|---|---|
+| `empresas` | `convite_pendente` | boolean not null default false | conta criada por convite que ainda não criou a senha; não entra pelo login |
+| `empresas` | `convite_enviado_em` | timestamptz null | último convite enviado (60 s entre envios, 30 por hora por Administradora, "expirado" depois de 7 dias) |
+
+Índice `empresas_email_lower_idx (lower(email))`. **Sem** índice único: a produção pode ter e-mails duplicados antigos (a prévia
+da 009 lista). As contas que já existem ficam `convite_pendente = false` (o default).
+
+| Função | Faz | Erros |
+|---|---|---|
+| `criar_cliente(p_pai uuid, p_nome text, p_email text, p_idioma text, p_senha_hash text) → jsonb` | cria a conta pendente (e-mail em minúsculas, `destinataria = false`, `"empresaPai_uuid" = p_pai`), com `pg_advisory_xact_lock` por e-mail; devolve `{ uuid, nome, email }` | `IS404` (Administradora não existe), `IS409` (e-mail usado por qualquer empresa, sem diferenciar maiúsculas) |
+| `excluir_cliente(p_pai uuid, p_cliente uuid, p_excluir_localidades boolean) → jsonb` | numa transação: com a caixa, `excluir_localidade` em cada localidade do cliente; apaga a empresa (as localidades restantes ficam com `filha_uuid` null pela FK da 008; as tarefas ficam). Devolve `{ localidades_excluidas, localidades_sem_cliente, interfaces, objetos }` | `IS404` (não é cliente desta Administradora) |
+
+Security invoker, `search_path = public`, `execute` só para `service_role`. A senha da conta pendente é um hash bcrypt de bytes
+aleatórios (ninguém a conhece); reenviar o convite troca esse hash, o que invalida o link anterior.

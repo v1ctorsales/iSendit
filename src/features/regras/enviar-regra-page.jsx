@@ -15,6 +15,7 @@ import { Label } from '@/components/ui/label';
 import { Switch } from '@/components/ui/switch';
 import { Textarea } from '@/components/ui/textarea';
 import { ToggleGroup, ToggleGroupItem } from '@/components/ui/toggle-group';
+import { useSemLocalidadesTexto } from '@/features/conta/queries';
 import { useInterfaces, useLocalidades, useObjetos, usePrefetchLocalidade } from '@/features/rede/hooks';
 import { useCriarRegra } from '@/features/tarefas/mutations';
 import { useI18n } from '@/i18n';
@@ -92,6 +93,7 @@ export function EnviarRegraPage() {
   const set = (field) => (value) => dispatch({ type: 'set', field, value });
 
   const localidades = useLocalidades();
+  const semLocalidadesTexto = useSemLocalidadesTexto();
   const interfaces = useInterfaces(form.localidade);
   const objetos = useObjetos(form.localidade);
 
@@ -157,6 +159,9 @@ export function EnviarRegraPage() {
       setShowErrors(false);
     } catch (err) {
       toast.error(err.message || t('app.erros.enviarRegra'));
+      // 404: a localidade deixou de ser desta Filha. Limpa só a localidade (e o que depende dela);
+      // o resto do que foi digitado fica.
+      if (err.status === 404) dispatch({ type: 'localidade', value: '' });
     }
   };
 
@@ -186,7 +191,7 @@ export function EnviarRegraPage() {
                 label={t('formularios.localidade')}
                 required
                 error={errorFor('regra-localidade', t('formularios.escolhaLocalidade'))}
-                help={!localidades.loading && !localidades.data.length ? t('formularios.semLocalidades') : undefined}
+                help={!localidades.loading && !localidades.data.length ? semLocalidadesTexto : undefined}
                 className="sm:max-w-md"
               >
                 <LocalidadeSelect

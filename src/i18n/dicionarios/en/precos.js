@@ -71,7 +71,7 @@ export default {
     mensalidades: 'billed as {n} months',
     firewalls: { one: '1 firewall', other: 'Up to {n} firewalls' },
     filhasIlimitadas: 'Unlimited clients and branches',
-    usuarios: { one: '{n} team user', other: '{n} team users' },
+    usuarios: { one: '{n} provider user', other: '{n} provider users' },
     usuariosIlimitados: 'Unlimited team users',
     tarefas: '{n} tasks per month',
     tarefasIlimitadas: 'Unlimited tasks',

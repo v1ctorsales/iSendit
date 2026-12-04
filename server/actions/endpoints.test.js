@@ -33,26 +33,33 @@ import objetos from '../../api/objetos.js';
 const db = () => banco.atual;
 const hash = (s) => bcrypt.hashSync(s, 4);
 
+// uuids válidos: o zod de `filhas` (localidades) aceita só uuid.
+const PAI_A = 'aaaaaaaa-0000-4000-8000-00000000000a';
+const PAI_B = 'bbbbbbbb-0000-4000-8000-00000000000b';
+const FILHA_A = 'aaaaaaaa-1111-4000-8000-0000000000a1';
+const FILHA_B = 'bbbbbbbb-1111-4000-8000-0000000000b1';
+const ORFA = 'cccccccc-2222-4000-8000-0000000000c0';
+
 const EMPRESAS = {
-  paiA: { id: 1, uuid: 'pai-a', nome: 'MSP A', email: 'a@pai', destinataria: true, empresaPai_uuid: null },
-  paiB: { id: 2, uuid: 'pai-b', nome: 'MSP B', email: 'b@pai', destinataria: true, empresaPai_uuid: null },
+  paiA: { id: 1, uuid: PAI_A, nome: 'MSP A', email: 'a@pai', destinataria: true, empresaPai_uuid: null },
+  paiB: { id: 2, uuid: PAI_B, nome: 'MSP B', email: 'b@pai', destinataria: true, empresaPai_uuid: null },
   filhaA: {
     id: 3,
-    uuid: 'filha-a',
+    uuid: FILHA_A,
     nome: 'Cliente A',
     email: 'a@filha',
     destinataria: false,
-    empresaPai_uuid: 'pai-a',
+    empresaPai_uuid: PAI_A,
   },
   filhaB: {
     id: 4,
-    uuid: 'filha-b',
+    uuid: FILHA_B,
     nome: 'Cliente B',
     email: 'b@filha',
     destinataria: false,
-    empresaPai_uuid: 'pai-b',
+    empresaPai_uuid: PAI_B,
   },
-  orfa: { id: 5, uuid: 'orfa', nome: 'Órfã', email: 'o@filha', destinataria: false, empresaPai_uuid: null },
+  orfa: { id: 5, uuid: ORFA, nome: 'Órfã', email: 'o@filha', destinataria: false, empresaPai_uuid: null },
 };
 const SENHA = 'senha-forte';
 const HASH = hash(SENHA);
@@ -63,17 +70,18 @@ function semear() {
   db().reset({
     empresas: Object.values(EMPRESAS).map((e) => ({ ...e, senha: HASH, isDemo: false })),
     localidades: [
-      { id: 10, nome: 'MATRIZ', empresa: 'pai-a' },
-      { id: 11, nome: 'MATRIZ', empresa: 'pai-b' },
-      { id: 12, nome: 'SO-B', empresa: 'pai-b' },
+      // Migration 008: cada localidade pertence a uma Filha (filha_uuid); sem Filha, nenhuma Filha vê.
+      { id: 10, nome: 'MATRIZ', empresa: PAI_A, filha_uuid: FILHA_A },
+      { id: 11, nome: 'MATRIZ', empresa: PAI_B, filha_uuid: FILHA_B },
+      { id: 12, nome: 'SO-B', empresa: PAI_B, filha_uuid: null },
     ],
     interfaces: [
-      { id: 20, nome: 'port1', localidade: 'MATRIZ', empresa: 'pai-a' },
-      { id: 21, nome: 'port9', localidade: 'MATRIZ', empresa: 'pai-b' },
+      { id: 20, nome: 'port1', localidade: 'MATRIZ', empresa: PAI_A },
+      { id: 21, nome: 'port9', localidade: 'MATRIZ', empresa: PAI_B },
     ],
     objetos: [
-      { id: 30, nome: 'SRV_A', info: 'set subnet 10.0.0.1 255.255.255.255', localidade: 'MATRIZ', empresa: 'pai-a' },
-      { id: 31, nome: 'SRV_B', info: 'set subnet 10.9.0.1 255.255.255.255', localidade: 'MATRIZ', empresa: 'pai-b' },
+      { id: 30, nome: 'SRV_A', info: 'set subnet 10.0.0.1 255.255.255.255', localidade: 'MATRIZ', empresa: PAI_A },
+      { id: 31, nome: 'SRV_B', info: 'set subnet 10.9.0.1 255.255.255.255', localidade: 'MATRIZ', empresa: PAI_B },
     ],
     tasks: [
       {
@@ -84,8 +92,8 @@ function semear() {
         script: 'SCRIPT-A',
         script_formato: 'html',
         localidade: 'MATRIZ',
-        empresa_origem_uuid: 'filha-a',
-        empresa_destino_uuid: 'pai-a',
+        empresa_origem_uuid: FILHA_A,
+        empresa_destino_uuid: PAI_A,
       },
       {
         id: 2,
@@ -95,8 +103,8 @@ function semear() {
         script: 'SCRIPT-B',
         script_formato: 'html',
         localidade: 'MATRIZ',
-        empresa_origem_uuid: 'filha-b',
-        empresa_destino_uuid: 'pai-b',
+        empresa_origem_uuid: FILHA_B,
+        empresa_destino_uuid: PAI_B,
       },
     ],
   });
@@ -132,7 +140,8 @@ describe('autenticação e papéis', () => {
     [tasks, { type: 'updateStatus', taskId: 1, status: 'concluido' }],
     [tasks, { type: 'delete', taskId: 1 }],
     [localidades, { type: 'import', localidade: 'MATRIZ', conteudo: 'x' }],
-    [localidades, { type: 'create', nome: 'NOVA' }],
+    [localidades, { type: 'create', nome: 'NOVA', filha: FILHA_A }],
+    [localidades, { type: 'update', nome: 'MATRIZ', novoNome: 'X', filha: FILHA_A }],
     [localidades, { type: 'rename', oldName: 'MATRIZ', newName: 'X' }],
     [localidades, { type: 'delete', nome: 'MATRIZ' }],
     [interfaces, { type: 'create', localidade: 'MATRIZ', nome: 'port2' }],
@@ -148,7 +157,7 @@ describe('autenticação e papéis', () => {
 });
 
 describe('isolamento entre Pais (uuid de outra empresa no body é ignorado)', () => {
-  const outra = { uuid: 'pai-b', empresa: 'pai-b', empresaPai: 'pai-b', destinataria: true };
+  const outra = { uuid: PAI_B, empresa: PAI_B, empresaPai: PAI_B, destinataria: true };
 
   it('tasks.list só traz as tarefas da Pai A', async () => {
     const r = await chamar(tasks, { body: { type: 'list', ...outra }, token: token.paiA });
@@ -179,7 +188,7 @@ describe('isolamento entre Pais (uuid de outra empresa no body é ignorado)', ()
 
   it('localidades, interfaces e objetos: só da Pai A', async () => {
     const loc = await chamar(localidades, { body: { type: 'list', ...outra }, token: token.paiA });
-    expect(loc.body).toEqual([{ nome: 'MATRIZ' }]);
+    expect(loc.body).toEqual([{ nome: 'MATRIZ', filha: { uuid: FILHA_A, nome: 'Cliente A' } }]);
     const ifs = await chamar(interfaces, { body: { type: 'list', localidade: 'MATRIZ', ...outra }, token: token.paiA });
     expect(ifs.body.map((i) => i.nome)).toEqual(['port1']);
     const objs = await chamar(objetos, { body: { type: 'list', localidade: 'MATRIZ', ...outra }, token: token.paiA });
@@ -210,12 +219,12 @@ describe('isolamento entre Pais (uuid de outra empresa no body é ignorado)', ()
     expect(r.status).toBe(200);
     expect(r.body).toMatchObject({ success: true, interfaces: ['ZONA_NOVA'], objetos: [] });
     const ifs = db().linhas('interfaces');
-    expect(ifs.filter((i) => i.empresa === 'pai-a').map((i) => i.nome)).toEqual(['ZONA_NOVA']);
-    expect(ifs.filter((i) => i.empresa === 'pai-b').map((i) => i.nome)).toEqual(['port9']);
+    expect(ifs.filter((i) => i.empresa === PAI_A).map((i) => i.nome)).toEqual(['ZONA_NOVA']);
+    expect(ifs.filter((i) => i.empresa === PAI_B).map((i) => i.nome)).toEqual(['port9']);
     expect(
       db()
         .linhas('objetos')
-        .filter((o) => o.empresa === 'pai-b')
+        .filter((o) => o.empresa === PAI_B)
     ).toHaveLength(1);
   });
 
@@ -228,17 +237,17 @@ describe('isolamento entre Pais (uuid de outra empresa no body é ignorado)', ()
       db()
         .linhas('localidades')
         .map((l) => `${l.empresa}/${l.nome}`)
-    ).toEqual(['pai-b/MATRIZ', 'pai-b/SO-B']);
+    ).toEqual([`${PAI_B}/MATRIZ`, `${PAI_B}/SO-B`]);
     expect(
       db()
         .linhas('interfaces')
         .map((i) => i.empresa)
-    ).toEqual(['pai-b']);
+    ).toEqual([PAI_B]);
   });
 
   it('Filha lê a rede da própria Pai, nunca da Pai do body', async () => {
     const r = await chamar(objetos, {
-      body: { type: 'list', localidade: 'MATRIZ', empresa: 'pai-b' },
+      body: { type: 'list', localidade: 'MATRIZ', empresa: PAI_B },
       token: token.filhaA,
     });
     expect(r.body.map((o) => o.nome)).toEqual(['SRV_A']);
@@ -280,7 +289,7 @@ describe('tasks', () => {
 
   it('createRegra: destino = Pai do banco, mesmo com empresaPai de outra no body (S4)', async () => {
     const r = await chamar(tasks, {
-      body: { type: 'createRegra', ...regra, uuid: 'filha-b', empresaPai: 'pai-b' },
+      body: { type: 'createRegra', ...regra, uuid: FILHA_B, empresaPai: PAI_B },
       token: token.filhaA,
     });
     expect(r).toMatchObject({ status: 200, body: { message: 'Regra de firewall enviada.' } });
@@ -290,8 +299,8 @@ describe('tasks', () => {
       type: 'regrafw',
       status: 'aberto',
       autor: 'a@filha',
-      empresa_origem_uuid: 'filha-a',
-      empresa_destino_uuid: 'pai-a',
+      empresa_origem_uuid: FILHA_A,
+      empresa_destino_uuid: PAI_A,
       empresa_destino: 'MSP A',
       interface_origem: 'port1',
       nat: 1,
@@ -356,7 +365,7 @@ describe('tasks', () => {
     expect(db().linhas('objetos').at(-1)).toMatchObject({
       nome: 'NOVO',
       info: 'set subnet 10.1.0.0 255.255.255.0',
-      empresa: 'pai-a',
+      empresa: PAI_A,
     });
   });
 
@@ -388,12 +397,14 @@ describe('tasks', () => {
 
 describe('localidades e interfaces', () => {
   it('create e rename checam duplicidade (409)', async () => {
-    expect((await chamar(localidades, { body: { type: 'create', nome: 'MATRIZ' }, token: token.paiA })).status).toBe(
-      409
-    );
-    expect((await chamar(localidades, { body: { type: 'create', nome: 'FILIAL' }, token: token.paiA })).status).toBe(
-      200
-    );
+    expect(
+      (await chamar(localidades, { body: { type: 'create', nome: 'MATRIZ', filha: FILHA_A }, token: token.paiA }))
+        .status
+    ).toBe(409);
+    expect(
+      (await chamar(localidades, { body: { type: 'create', nome: 'FILIAL', filha: FILHA_A }, token: token.paiA }))
+        .status
+    ).toBe(200);
     expect(
       (await chamar(localidades, { body: { type: 'rename', oldName: 'FILIAL', newName: 'MATRIZ' }, token: token.paiA }))
         .status
@@ -427,13 +438,17 @@ describe('account', () => {
     const r = await chamar(account, { body: { type: 'login', username: 'a@pai', password: SENHA } });
     expect(r.body).toMatchObject({
       success: true,
-      uuid: 'pai-a',
+      uuid: PAI_A,
       destinataria: true,
       empresaPai_uuid: null,
       nome: 'MSP A',
     });
     const me = await chamar(account, { body: { type: 'me' }, token: r.body.token });
-    expect(me.body).toMatchObject({ papel: 'pai', filhas: [{ nome: 'Cliente A', email: 'a@filha' }], pai: null });
+    expect(me.body).toMatchObject({
+      papel: 'pai',
+      filhas: [{ uuid: FILHA_A, nome: 'Cliente A', email: 'a@filha', localidades: 1 }],
+      pai: null,
+    });
   });
 
   it('login com senha ou e-mail errado = 401 com a mesma mensagem', async () => {
@@ -535,7 +550,7 @@ describe('account', () => {
   });
 
   it('link de reset vale uma vez só', async () => {
-    const reset = assinarReset({ uuid: 'pai-a', senhaHash: HASH });
+    const reset = assinarReset({ uuid: PAI_A, senhaHash: HASH });
     expect((await chamar(account, { body: { type: 'validateToken', token: reset } })).body).toEqual({ valid: true });
 
     const r1 = await chamar(account, { body: { type: 'setNewPassword', token: reset, newPassword: 'nova-senha' } });
@@ -548,7 +563,7 @@ describe('account', () => {
   });
 
   it('setNewPassword valida o tamanho no servidor', async () => {
-    const reset = assinarReset({ uuid: 'pai-a', senhaHash: HASH });
+    const reset = assinarReset({ uuid: PAI_A, senhaHash: HASH });
     const r = await chamar(account, { body: { type: 'setNewPassword', token: reset, newPassword: '123' } });
     expect(r).toMatchObject({ status: 400, body: { message: 'A senha deve ter pelo menos 6 caracteres.' } });
   });
@@ -570,8 +585,8 @@ function semearMuitasTarefas() {
     type: 'regrafw',
     status: i % 4 === 0 ? 'concluido' : 'aberto',
     script: 'SEGREDO',
-    empresa_origem_uuid: 'filha-a',
-    empresa_destino_uuid: 'pai-a',
+    empresa_origem_uuid: FILHA_A,
+    empresa_destino_uuid: PAI_A,
   }));
   db().reset({ ...base, tasks: [...base.tasks, ...muitas] });
 }
@@ -710,13 +725,13 @@ describe('tasks: script em texto, escape e validação (S7, S8)', () => {
     await chamar(tasks, { body: { type: 'createRegra', ...regra }, token: token.filhaA });
     const empresas = db().log.filter((l) => l.tabela === 'empresas');
     expect(empresas).toHaveLength(1);
-    expect(empresas[0].filtros).toEqual([['uuid', ['filha-a', 'pai-a']]]);
+    expect(empresas[0].filtros).toEqual([['uuid', [FILHA_A, PAI_A]]]);
   });
 
   it('Pai do token diferente da Pai do banco = 401 (entre de novo) e nada é gravado', async () => {
     db()
       .linhas('empresas')
-      .find((e) => e.uuid === 'filha-a').empresaPai_uuid = 'pai-b';
+      .find((e) => e.uuid === FILHA_A).empresaPai_uuid = PAI_B;
     const r = await chamar(tasks, { body: { type: 'createRegra', ...regra }, token: token.filhaA });
     expect(r).toMatchObject({ status: 401, body: { code: 'sessao_invalida' } });
     expect(db().linhas('tasks')).toHaveLength(2);
@@ -745,7 +760,7 @@ describe('objetos criados por tarefa (B14)', () => {
       info: 'set member SRV_A, OUTRO',
       origem: 'tarefa',
       tarefa_id: r.body.taskId,
-      empresa: 'pai-a',
+      empresa: PAI_A,
     });
     expect(db().linhas('tasks').at(-1)).toMatchObject({ membros: 'SRV_A, OUTRO', script_formato: 'texto' });
   });
@@ -790,8 +805,8 @@ describe('localidades: renomear, excluir e importar numa transação (B7, B12)',
       nome: 'T-A2',
       status: 'aberto',
       localidade: 'MATRIZ',
-      empresa_origem_uuid: 'filha-a',
-      empresa_destino_uuid: 'pai-a',
+      empresa_origem_uuid: FILHA_A,
+      empresa_destino_uuid: PAI_A,
     });
   });
 
@@ -806,18 +821,18 @@ describe('localidades: renomear, excluir e importar numa transação (B7, B12)',
         .linhas(tabela)
         .filter((x) => x[coluna] === empresa)
         .map((x) => x.localidade);
-    expect(de('interfaces', 'pai-a')).toEqual(['SEDE']);
-    expect(de('objetos', 'pai-a')).toEqual(['SEDE']);
-    expect(de('tasks', 'pai-a', 'empresa_destino_uuid')).toEqual(['SEDE', 'SEDE']);
-    expect(de('interfaces', 'pai-b')).toEqual(['MATRIZ']);
-    expect(de('objetos', 'pai-b')).toEqual(['MATRIZ']);
+    expect(de('interfaces', PAI_A)).toEqual(['SEDE']);
+    expect(de('objetos', PAI_A)).toEqual(['SEDE']);
+    expect(de('tasks', PAI_A, 'empresa_destino_uuid')).toEqual(['SEDE', 'SEDE']);
+    expect(de('interfaces', PAI_B)).toEqual(['MATRIZ']);
+    expect(de('objetos', PAI_B)).toEqual(['MATRIZ']);
 
     const ifs = await chamar(interfaces, { body: { type: 'list', localidade: 'SEDE' }, token: token.filhaA });
     expect(ifs.body.map((i) => i.nome)).toEqual(['port1']);
   });
 
   it('renomear: 409 se o nome novo existe, 404 se o antigo não existe', async () => {
-    await chamar(localidades, { body: { type: 'create', nome: 'FILIAL' }, token: token.paiA });
+    await chamar(localidades, { body: { type: 'create', nome: 'FILIAL', filha: FILHA_A }, token: token.paiA });
     const dup = await chamar(localidades, {
       body: { type: 'rename', oldName: 'MATRIZ', newName: 'FILIAL' },
       token: token.paiA,
@@ -837,16 +852,19 @@ describe('localidades: renomear, excluir e importar numa transação (B7, B12)',
       db()
         .linhas('objetos')
         .map((o) => o.empresa)
-    ).toEqual(['pai-b']);
+    ).toEqual([PAI_B]);
     expect(
       db()
         .linhas('tasks')
-        .filter((t) => t.empresa_destino_uuid === 'pai-a')
+        .filter((t) => t.empresa_destino_uuid === PAI_A)
     ).toHaveLength(2);
   });
 
   it('criar duplicada: o UNIQUE do banco vira 409', async () => {
-    const r = await chamar(localidades, { body: { type: 'create', nome: 'MATRIZ' }, token: token.paiA });
+    const r = await chamar(localidades, {
+      body: { type: 'create', nome: 'MATRIZ', filha: FILHA_A },
+      token: token.paiA,
+    });
     expect(r).toMatchObject({ status: 409, body: { code: 'duplicado' } });
   });
 
@@ -894,7 +912,7 @@ describe('localidades: renomear, excluir e importar numa transação (B7, B12)',
     expect(
       db()
         .linhas('objetos')
-        .filter((o) => o.empresa === 'pai-a')
+        .filter((o) => o.empresa === PAI_A)
         .map((o) => o.nome)
         .sort()
     ).toEqual(['DE_TAREFA_ABERTA', 'GRP']);
@@ -960,7 +978,7 @@ describe('idiomas (X-Idioma, idioma da empresa e e-mails)', () => {
   it('login e me devolvem o idioma salvo (null = automático)', async () => {
     const login = await chamar(account, { body: { type: 'login', username: 'a@pai', password: SENHA } });
     expect(login.body.idioma).toBeNull();
-    linhaEmpresa('pai-a').idioma = 'en';
+    linhaEmpresa(PAI_A).idioma = 'en';
     const me = await chamar(account, { body: { type: 'me' }, token: token.paiA });
     expect(me.body.idioma).toBe('en');
     const login2 = await chamar(account, { body: { type: 'login', username: 'a@pai', password: SENHA } });
@@ -969,17 +987,17 @@ describe('idiomas (X-Idioma, idioma da empresa e e-mails)', () => {
 
   it('updatePreferencias grava só na empresa da sessão (uuid no body é ignorado)', async () => {
     const r = await chamar(account, {
-      body: { type: 'updatePreferencias', idioma: 'en', uuid: 'pai-a', empresa: 'pai-a' },
+      body: { type: 'updatePreferencias', idioma: 'en', uuid: PAI_A, empresa: PAI_A },
       token: token.filhaA,
     });
     expect(r).toMatchObject({ status: 200, body: { idioma: 'en', message: 'Preferences saved.' } });
-    expect(linhaEmpresa('filha-a').idioma).toBe('en');
-    expect(linhaEmpresa('pai-a').idioma).toBeUndefined();
-    expect(linhaEmpresa('filha-b').idioma).toBeUndefined();
+    expect(linhaEmpresa(FILHA_A).idioma).toBe('en');
+    expect(linhaEmpresa(PAI_A).idioma).toBeUndefined();
+    expect(linhaEmpresa(FILHA_B).idioma).toBeUndefined();
 
     const auto = await chamar(account, { body: { type: 'updatePreferencias', idioma: null }, token: token.filhaA });
     expect(auto).toMatchObject({ status: 200, body: { idioma: null, message: 'Preferências salvas.' } });
-    expect(linhaEmpresa('filha-a').idioma).toBeNull();
+    expect(linhaEmpresa(FILHA_A).idioma).toBeNull();
   });
 
   it('updatePreferencias recusa idioma fora da lista ou ausente (400) e exige login', async () => {
@@ -987,14 +1005,14 @@ describe('idiomas (X-Idioma, idioma da empresa e e-mails)', () => {
       const r = await chamar(account, { body: { type: 'updatePreferencias', ...body }, token: token.paiA });
       expect(r).toMatchObject({ status: 400, body: { code: 'validacao' } });
     }
-    expect(linhaEmpresa('pai-a').idioma).toBeUndefined();
+    expect(linhaEmpresa(PAI_A).idioma).toBeUndefined();
     const anonimo = await chamar(account, { body: { type: 'updatePreferencias', idioma: 'en' } });
     expect(anonimo.status).toBe(401);
   });
 
   it('e-mail de nova tarefa sai no idioma da Pai, não no da Filha que enviou', async () => {
-    linhaEmpresa('pai-a').idioma = 'en';
-    linhaEmpresa('filha-a').idioma = 'pt-BR';
+    linhaEmpresa(PAI_A).idioma = 'en';
+    linhaEmpresa(FILHA_A).idioma = 'pt-BR';
     const r = await chamar(tasks, {
       body: { type: 'createRegra', ...regra, obs: 'olá <b>' },
       token: token.filhaA,
@@ -1011,13 +1029,13 @@ describe('idiomas (X-Idioma, idioma da empresa e e-mails)', () => {
     expect(emails[0].html).toContain('config firewall policy');
 
     emails.length = 0;
-    linhaEmpresa('pai-a').idioma = null;
+    linhaEmpresa(PAI_A).idioma = null;
     await chamar(tasks, { body: { type: 'createRegra', ...regra }, token: token.filhaA, headers: en });
     expect(emails[0].subject).toBe('[ISENDIT] Nova solicitação de regra de Firewall criada');
   });
 
   it('e-mail de objeto no idioma da Pai', async () => {
-    linhaEmpresa('pai-a').idioma = 'en';
+    linhaEmpresa(PAI_A).idioma = 'en';
     const r = await chamar(tasks, {
       body: { type: 'createObjeto', formType: 'fqdn', nomeObj: 'SITE_X', fqdn: 'x.com', localidade: 'MATRIZ' },
       token: token.filhaA,
@@ -1033,7 +1051,7 @@ describe('idiomas (X-Idioma, idioma da empresa e e-mails)', () => {
     expect(emails[0].text).toContain('valid for 30 minutes');
 
     emails.length = 0;
-    linhaEmpresa('pai-a').idioma = 'pt-BR';
+    linhaEmpresa(PAI_A).idioma = 'pt-BR';
     await chamar(account, { body: { type: 'forgotPassword', email: 'a@pai' }, headers: en });
     expect(emails[0].subject).toBe('Recuperação de Senha');
   });
@@ -1043,5 +1061,246 @@ describe('idiomas (X-Idioma, idioma da empresa e e-mails)', () => {
     const naoExiste = await chamar(account, { body: { type: 'forgotPassword', email: 'x@nada' }, headers: en });
     expect(existe.body).toEqual(naoExiste.body);
     expect(existe.body.message).toBe('If this email is registered, the recovery instructions have been sent.');
+  });
+});
+
+/* ------------------------------------------------------------------ */
+/* Uma Filha por localidade (migration 008)                            */
+/* ------------------------------------------------------------------ */
+
+describe('localidades: uma Filha por localidade (008)', () => {
+  // Pai A com duas Filhas (A e A2); a Pai B (com a Filha B) é a "outra Pai".
+  const FILHA_A2 = 'aaaaaaaa-2222-4000-8000-0000000000a2';
+  const filhaA2 = {
+    id: 6,
+    uuid: FILHA_A2,
+    nome: 'Cliente A2',
+    email: 'a2@filha',
+    destinataria: false,
+    empresaPai_uuid: PAI_A,
+  };
+  const tokenA2 = assinarSessao(filhaA2);
+
+  beforeEach(() => {
+    const t = db().tabelas;
+    t.empresas.push({ ...filhaA2, senha: HASH });
+    t.localidades.push(
+      { id: 13, nome: 'FILIAL-A2', empresa: PAI_A, filha_uuid: FILHA_A2 },
+      { id: 14, nome: 'SEM-FILHA', empresa: PAI_A, filha_uuid: null }
+    );
+    t.interfaces.push({ id: 22, nome: 'port7', localidade: 'FILIAL-A2', empresa: PAI_A });
+    t.objetos.push({ id: 32, nome: 'SRV_A2', info: 'set fqdn "a2"', localidade: 'FILIAL-A2', empresa: PAI_A });
+  });
+
+  const listar = async (tk) => (await chamar(localidades, { body: { type: 'list' }, token: tk })).body;
+  const loc = (nome, empresa = PAI_A) =>
+    db()
+      .linhas('localidades')
+      .find((l) => l.nome === nome && l.empresa === empresa);
+  const atualizar = (body, tk = token.paiA, headers) =>
+    chamar(localidades, { body: { type: 'update', ...body }, token: tk, headers });
+
+  describe('localidades.list', () => {
+    it('cada Filha vê só as dela; sem Filha não aparece para ninguém', async () => {
+      expect(await listar(token.filhaA)).toEqual([{ nome: 'MATRIZ' }]);
+      expect(await listar(tokenA2)).toEqual([{ nome: 'FILIAL-A2' }]);
+      expect(await listar(token.filhaB)).toEqual([{ nome: 'MATRIZ' }]);
+    });
+
+    it('a Pai vê todas, por nome, com a Filha (ou null), sem ids', async () => {
+      expect(await listar(token.paiA)).toEqual([
+        { nome: 'FILIAL-A2', filha: { uuid: FILHA_A2, nome: 'Cliente A2' } },
+        { nome: 'MATRIZ', filha: { uuid: FILHA_A, nome: 'Cliente A' } },
+        { nome: 'SEM-FILHA', filha: null },
+      ]);
+    });
+
+    it('nomes das Filhas numa consulta só (sem N+1)', async () => {
+      db().log.length = 0;
+      await listar(token.paiA);
+      expect(db().log.filter((l) => l.tabela === 'empresas')).toHaveLength(1);
+    });
+  });
+
+  describe('acesso da Filha', () => {
+    const ifs = (tk, localidade) => chamar(interfaces, { body: { type: 'list', localidade }, token: tk });
+    const objs = (tk, localidade) => chamar(objetos, { body: { type: 'list', localidade }, token: tk });
+
+    it('interfaces.list e objetos.list de localidade de outra Filha, sem Filha ou inexistente = 404', async () => {
+      for (const nome of ['FILIAL-A2', 'SEM-FILHA', 'NAO-EXISTE']) {
+        expect(await ifs(token.filhaA, nome)).toMatchObject({ status: 404, body: { code: 'nao_encontrada' } });
+        expect(await objs(token.filhaA, nome)).toMatchObject({ status: 404, body: { code: 'nao_encontrada' } });
+      }
+      expect((await ifs(tokenA2, 'FILIAL-A2')).body.map((i) => i.nome)).toEqual(['port7']);
+      expect((await objs(tokenA2, 'FILIAL-A2')).body.map((o) => o.nome)).toEqual(['SRV_A2']);
+    });
+
+    it('createRegra e createObjeto na localidade de outra Filha = 404, nada gravado, sem e-mail', async () => {
+      const [tAntes, oAntes] = [db().linhas('tasks').length, db().linhas('objetos').length];
+      const { enviarEmail } = await import('../mailer.js');
+      enviarEmail.mockClear();
+      const r1 = await chamar(tasks, {
+        body: { type: 'createRegra', ...regra, localidade: 'FILIAL-A2' },
+        token: token.filhaA,
+      });
+      const r2 = await chamar(tasks, {
+        body: { type: 'createObjeto', formType: 'fqdn', nomeObj: 'NOVO', fqdn: 'x.com', localidade: 'FILIAL-A2' },
+        token: token.filhaA,
+      });
+      for (const r of [r1, r2]) expect(r).toMatchObject({ status: 404, body: { code: 'nao_encontrada' } });
+      expect(db().linhas('tasks')).toHaveLength(tAntes);
+      expect(db().linhas('objetos')).toHaveLength(oAntes);
+      expect(enviarEmail).not.toHaveBeenCalled();
+    });
+
+    it('objeto que já existe na localidade de outra Filha = 404, não 409; na própria, 409', async () => {
+      const body = {
+        type: 'createObjeto',
+        formType: 'fqdn',
+        nomeObj: 'SRV_A2',
+        fqdn: 'x.com',
+        localidade: 'FILIAL-A2',
+      };
+      expect(await chamar(tasks, { body, token: token.filhaA })).toMatchObject({ status: 404 });
+      expect(await chamar(tasks, { body, token: tokenA2 })).toMatchObject({ status: 409, body: { code: 'duplicado' } });
+    });
+  });
+
+  describe('create', () => {
+    const criar = (body, tk = token.paiA) => chamar(localidades, { body: { type: 'create', ...body }, token: tk });
+
+    it('com a Filha: a localidade nasce dela', async () => {
+      const r = await criar({ nome: 'NOVA', filha: FILHA_A2 });
+      expect(r).toMatchObject({ status: 200, body: { success: true, message: 'Localidade criada com sucesso' } });
+      expect(loc('NOVA').filha_uuid).toBe(FILHA_A2);
+      expect(await listar(tokenA2)).toContainEqual({ nome: 'NOVA' });
+      expect(await listar(token.filhaA)).not.toContainEqual({ nome: 'NOVA' });
+    });
+
+    it('sem filha ou com formato inválido = 400 com mensagem', async () => {
+      for (const filha of [undefined, null, '', 'nao-e-uuid']) {
+        const r = await criar({ nome: 'NOVA', filha });
+        expect(r).toMatchObject({
+          status: 400,
+          body: { code: 'validacao', message: 'Escolha o cliente da localidade.' },
+        });
+      }
+      const en = await chamar(localidades, {
+        body: { type: 'create', nome: 'NOVA' },
+        token: token.paiA,
+        headers: { 'x-idioma': 'en' },
+      });
+      expect(en.body.message).toBe("Choose the site's client.");
+      expect(loc('NOVA')).toBeUndefined();
+    });
+
+    it('Filha de outra Pai, uuid de uma Pai ou inexistente = 400 filha_invalida e nada criado', async () => {
+      for (const filha of [FILHA_B, PAI_A, 'dddddddd-0000-4000-8000-000000000000']) {
+        const r = await criar({ nome: 'NOVA', filha });
+        expect(r).toMatchObject({
+          status: 400,
+          body: { code: 'filha_invalida', message: 'O cliente escolhido não é um cliente da sua empresa.' },
+        });
+      }
+      expect(loc('NOVA')).toBeUndefined();
+    });
+
+    it('Filha chamando = 403', async () => {
+      expect((await criar({ nome: 'NOVA', filha: FILHA_A }, token.filhaA)).status).toBe(403);
+    });
+  });
+
+  describe('update', () => {
+    it('só a Filha: a anterior perde o acesso na hora, a nova ganha; as tarefas antigas ficam', async () => {
+      expect((await chamar(tasks, { body: { type: 'createRegra', ...regra }, token: token.filhaA })).status).toBe(200);
+      const r = await atualizar({ nome: 'MATRIZ', novoNome: 'MATRIZ', filha: FILHA_A2 });
+      expect(r).toMatchObject({
+        status: 200,
+        body: { message: 'Localidade atualizada com sucesso', nome: 'MATRIZ', filha: FILHA_A2, filhaAnterior: FILHA_A },
+      });
+      const deA = await chamar(tasks, { body: { type: 'createRegra', ...regra }, token: token.filhaA });
+      expect(deA).toMatchObject({ status: 404, body: { code: 'nao_encontrada' } });
+      expect((await chamar(tasks, { body: { type: 'createRegra', ...regra }, token: tokenA2 })).status).toBe(200);
+      const lista = await chamar(tasks, { body: { type: 'list' }, token: token.filhaA });
+      expect(lista.body.tasks.filter((t) => t.localidade === 'MATRIZ').length).toBeGreaterThanOrEqual(2);
+      expect(await listar(token.filhaA)).toEqual([]);
+    });
+
+    it('só o nome: interfaces, objetos e tarefas acompanham; a Filha continua', async () => {
+      const r = await atualizar({ nome: 'MATRIZ', novoNome: 'SEDE', filha: FILHA_A });
+      expect(r).toMatchObject({ status: 200, body: { nome: 'SEDE', interfaces: 1, objetos: 1, tarefas: 1 } });
+      expect(loc('SEDE').filha_uuid).toBe(FILHA_A);
+      const ifs = await chamar(interfaces, { body: { type: 'list', localidade: 'SEDE' }, token: token.filhaA });
+      expect(ifs.body.map((i) => i.nome)).toEqual(['port1']);
+      expect(
+        db()
+          .linhas('tasks')
+          .find((t) => t.id === 1).localidade
+      ).toBe('SEDE');
+    });
+
+    it('nome e Filha juntos', async () => {
+      const r = await atualizar({ nome: 'SEM-FILHA', novoNome: 'LAB', filha: FILHA_A });
+      expect(r).toMatchObject({ status: 200, body: { nome: 'LAB', filha: FILHA_A, filhaAnterior: null } });
+      expect(await listar(token.filhaA)).toEqual([{ nome: 'LAB' }, { nome: 'MATRIZ' }]);
+    });
+
+    it('nome duplicado = 409 e nada muda (nem a Filha)', async () => {
+      const r = await atualizar({ nome: 'MATRIZ', novoNome: 'FILIAL-A2', filha: FILHA_A2 });
+      expect(r).toMatchObject({ status: 409, body: { code: 'duplicado' } });
+      expect(loc('MATRIZ').filha_uuid).toBe(FILHA_A);
+    });
+
+    it('Filha inválida = 400 e nada muda (nem o nome)', async () => {
+      const r = await atualizar({ nome: 'MATRIZ', novoNome: 'SEDE', filha: FILHA_B });
+      expect(r).toMatchObject({ status: 400, body: { code: 'filha_invalida' } });
+      expect(loc('MATRIZ')).toMatchObject({ filha_uuid: FILHA_A });
+      expect(loc('SEDE')).toBeUndefined();
+      expect((await atualizar({ nome: 'MATRIZ', novoNome: 'SEDE' })).status).toBe(400);
+    });
+
+    it('localidade de outra Pai = 404; Filha chamando = 403', async () => {
+      expect(await atualizar({ nome: 'SO-B', novoNome: 'X', filha: FILHA_A })).toMatchObject({ status: 404 });
+      expect(loc('SO-B', PAI_B).nome).toBe('SO-B');
+      expect((await atualizar({ nome: 'MATRIZ', novoNome: 'X', filha: FILHA_A }, token.filhaA)).status).toBe(403);
+    });
+  });
+
+  describe('delete, import e Filha apagada', () => {
+    it('delete apaga a localidade (a Filha deixa de vê-la); import não mexe na Filha', async () => {
+      const r = await chamar(localidades, {
+        body: { type: 'import', localidade: 'FILIAL-A2', conteudo: 'config system zone\n edit "Z"\n next\nend' },
+        token: token.paiA,
+      });
+      expect(r.status).toBe(200);
+      expect(loc('FILIAL-A2').filha_uuid).toBe(FILHA_A2);
+      await chamar(localidades, { body: { type: 'delete', nome: 'FILIAL-A2' }, token: token.paiA });
+      expect(await listar(tokenA2)).toEqual([]);
+    });
+
+    it('apagar a Filha deixa a localidade sem Filha (on delete set null), sem perder o inventário', async () => {
+      await db().from('empresas').delete().eq('uuid', FILHA_A2);
+      expect(loc('FILIAL-A2').filha_uuid).toBeNull();
+      expect(
+        db()
+          .linhas('interfaces')
+          .some((i) => i.localidade === 'FILIAL-A2')
+      ).toBe(true);
+    });
+  });
+
+  describe('account.me', () => {
+    it('Pai recebe uuid e a contagem de localidades por Filha', async () => {
+      const r = await chamar(account, { body: { type: 'me' }, token: token.paiA });
+      expect(r.body.filhas).toEqual([
+        { uuid: FILHA_A, nome: 'Cliente A', email: 'a@filha', status: 'ativo', localidades: 1 },
+        { uuid: FILHA_A2, nome: 'Cliente A2', email: 'a2@filha', status: 'ativo', localidades: 1 },
+      ]);
+      expect(r.body).not.toHaveProperty('localidades');
+    });
+
+    it('Filha recebe as próprias localidades', async () => {
+      expect((await chamar(account, { body: { type: 'me' }, token: tokenA2 })).body.localidades).toEqual(['FILIAL-A2']);
+    });
   });
 });

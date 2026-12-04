@@ -1,7 +1,8 @@
 /**
  * Supabase falso em memória, só para os testes. Implementa o pedaço do query builder que o
- * servidor usa: from().select/insert/update/delete + eq/in/or/match/order/limit + maybeSingle/single,
- * e rpc() com as funções de supabase/migrations/004_funcoes.sql reescritas em JS.
+ * servidor usa: from().select/insert/update/delete + eq/in/ilike/gte/or/match/order/limit + maybeSingle/single,
+ * e rpc() com as funções de supabase/migrations/004, 008 e 009 reescritas em JS
+ * (com o `on delete set null` de localidades.filha_uuid).
  *
  * As funções SQL de verdade são testadas contra o banco (roteiro manual em docs/api.md); aqui o foco
  * é o servidor: o que ele manda, como traduz os erros e o isolamento entre empresas.
@@ -12,6 +13,16 @@ const UNICOS = {
   localidades: [['empresa', 'nome']],
   objetos: [['nome', 'empresa', 'localidade']],
 };
+
+/**
+ * FK `localidades.filha_uuid → empresas.uuid on delete set null` (migration 008): apagar uma Filha devolve as
+ * localidades dela para a Pai, sem Filha. Rodado depois de todo delete que passa pelo banco falso.
+ */
+function cascata(banco) {
+  const t = banco.tabelas;
+  const empresas = new Set((t.empresas ?? []).map((e) => e.uuid));
+  for (const l of t.localidades ?? []) if (l.filha_uuid && !empresas.has(l.filha_uuid)) l.filha_uuid = null;
+}
 
 const projetar = (linha, colunas) => {
   if (!colunas || colunas.trim() === '*') return { ...linha };
@@ -125,6 +136,17 @@ class Consulta {
     this.filtros.push({ desc: [coluna, valor], f: (l) => String(l[coluna]) === String(valor) });
     return this;
   }
+  ilike(coluna, padrao) {
+    this.filtros.push({ desc: [coluna, 'ilike', padrao], f: (l) => ilike(l[coluna], padrao) });
+    return this;
+  }
+  gte(coluna, valor) {
+    this.filtros.push({
+      desc: [coluna, 'gte', valor],
+      f: (l) => l[coluna] != null && new Date(l[coluna]).getTime() >= new Date(valor).getTime(),
+    });
+    return this;
+  }
   in(coluna, valores) {
     const set = new Set(valores.map(String));
     this.filtros.push({ desc: [coluna, valores], f: (l) => set.has(String(l[coluna])) });
@@ -184,6 +206,7 @@ class Consulta {
     } else if (this.op === 'delete') {
       resultado = tabela.filter(casa);
       this.banco.tabelas[this.tabela] = tabela.filter((l) => !casa(l));
+      cascata(this.banco);
     } else {
       resultado = tabela.filter(casa);
       if (this.ordens.length) {
@@ -220,6 +243,11 @@ class Consulta {
 
 const erroSql = (code) => ({ data: null, error: { code, message: code } });
 
+/** A Filha é obrigatória e tem que ser Filha (destinataria não true) da Pai (008). */
+const ehFilhaDa = (banco, pai, filha) =>
+  Boolean(filha) &&
+  (banco.tabelas.empresas ?? []).some((e) => e.uuid === filha && e.empresaPai_uuid === pai && e.destinataria !== true);
+
 const FUNCOES = {
   renomear_localidade(banco, { p_empresa: e, p_antigo: antigo, p_novo: novo }) {
     const t = banco.tabelas;
@@ -252,14 +280,13 @@ const FUNCOES = {
       t[tabela] = (t[tabela] ?? []).filter((x) => !(x.empresa === e && x[coluna] === nome));
       return antes - t[tabela].length;
     };
-    return {
-      data: {
-        interfaces: tirar('interfaces', 'localidade'),
-        objetos: tirar('objetos', 'localidade'),
-        localidades: tirar('localidades', 'nome'),
-      },
-      error: null,
+    const data = {
+      interfaces: tirar('interfaces', 'localidade'),
+      objetos: tirar('objetos', 'localidade'),
+      localidades: tirar('localidades', 'nome'),
     };
+    cascata(banco);
+    return { data, error: null };
   },
 
   importar_config(banco, { p_empresa: e, p_localidade: loc, p_interfaces, p_objetos }) {
@@ -293,6 +320,86 @@ const FUNCOES = {
       data: { interfaces: nomesIf.length, objetos, objetos_de_tarefa_mantidos: mantidos },
       error: null,
     };
+  },
+
+  criar_localidade(banco, { p_pai: pai, p_nome: nome, p_filha: filha }) {
+    const t = banco.tabelas;
+    if (!ehFilhaDa(banco, pai, filha)) return erroSql('IS422');
+    if ((t.localidades ?? []).some((l) => l.empresa === pai && l.nome === nome)) return erroSql('IS409');
+    const id = ++banco.seq;
+    (t.localidades ??= []).push({ id, created_at: new Date().toISOString(), nome, empresa: pai, filha_uuid: filha });
+    return { data: { id, nome, filha_uuid: filha }, error: null };
+  },
+
+  /** Uma transação: qualquer erro (404, 409, 422) não muda nada (nem o nome nem a Filha). */
+  atualizar_localidade(banco, { p_pai: pai, p_nome: nome, p_novo_nome: novo, p_filha: filha }) {
+    const loc = (banco.tabelas.localidades ?? []).find((l) => l.empresa === pai && l.nome === nome);
+    if (!loc) return erroSql('IS404');
+    if (!ehFilhaDa(banco, pai, filha)) return erroSql('IS422');
+    const anterior = loc.filha_uuid ?? null;
+    let total = { interfaces: 0, objetos: 0, tarefas: 0 };
+    if (novo != null && novo !== nome) {
+      const r = FUNCOES.renomear_localidade(banco, { p_empresa: pai, p_antigo: nome, p_novo: novo });
+      if (r.error) return r;
+      total = r.data;
+    }
+    loc.filha_uuid = filha;
+    return { data: { nome: novo ?? nome, filha_uuid: filha, filha_anterior: anterior, ...total }, error: null };
+  },
+
+  /** 009: Administradora existe; e-mail livre em qualquer empresa (sem diferenciar maiúsculas); conta pendente. */
+  criar_cliente(banco, { p_pai: pai, p_nome: nome, p_email: emailBruto, p_idioma: idioma, p_senha_hash: senha }) {
+    const t = banco.tabelas;
+    const email = String(emailBruto).trim().toLowerCase();
+    if (!(t.empresas ?? []).some((e) => e.uuid === pai && e.destinataria === true)) return erroSql('IS404');
+    if (
+      (t.empresas ?? []).some(
+        (e) =>
+          String(e.email ?? '')
+            .trim()
+            .toLowerCase() === email
+      )
+    )
+      return erroSql('IS409');
+    const uuid = crypto.randomUUID();
+    t.empresas.push({
+      id: ++banco.seq,
+      created_at: new Date().toISOString(),
+      uuid,
+      nome,
+      email,
+      destinataria: false,
+      empresaPai_uuid: pai,
+      senha,
+      idioma,
+      convite_pendente: true,
+      convite_enviado_em: null,
+      isDemo: false,
+    });
+    return { data: { uuid, nome, email }, error: null };
+  },
+
+  /** 009: numa transação; com p_excluir_localidades, chama excluir_localidade para cada localidade do cliente. */
+  excluir_cliente(banco, { p_pai: pai, p_cliente: cliente, p_excluir_localidades: excluirLocs }) {
+    const t = banco.tabelas;
+    if (!(t.empresas ?? []).some((e) => e.uuid === cliente && e.empresaPai_uuid === pai && e.destinataria !== true)) {
+      return erroSql('IS404');
+    }
+    const dele = (t.localidades ?? []).filter((l) => l.empresa === pai && l.filha_uuid === cliente);
+    const total = { localidades_excluidas: 0, localidades_sem_cliente: 0, interfaces: 0, objetos: 0 };
+    if (excluirLocs) {
+      for (const l of dele) {
+        const r = FUNCOES.excluir_localidade(banco, { p_empresa: pai, p_nome: l.nome }).data;
+        total.localidades_excluidas += r.localidades;
+        total.interfaces += r.interfaces;
+        total.objetos += r.objetos;
+      }
+    } else {
+      total.localidades_sem_cliente = dele.length;
+    }
+    t.empresas = t.empresas.filter((e) => e.uuid !== cliente);
+    cascata(banco);
+    return { data: total, error: null };
   },
 
   contar_tarefas(banco, { p_empresa: e, p_papel: papel }) {

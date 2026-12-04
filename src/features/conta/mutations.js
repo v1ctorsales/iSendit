@@ -39,6 +39,32 @@ export function useNovaSenha() {
 }
 
 /**
+ * O convite ainda vale? `data` = { valid: true, nome, email, administradora, idioma } ou { valid: false }.
+ * Mesmas regras do reset: sem cache entre visitas, falha de rede ou 5xx repete, o resto é "inválido".
+ */
+export function useValidarConvite(token) {
+  return useQuery({
+    queryKey: chaves.convite(token),
+    queryFn: ({ signal }) =>
+      api('account', 'validateConvite', { token }, { auth: false, signal }).then((data) =>
+        data?.valid ? data : { valid: false }
+      ),
+    enabled: Boolean(token),
+    staleTime: Infinity,
+    gcTime: 0,
+    refetchOnWindowFocus: false,
+  });
+}
+
+/** Cria a senha do convite. mutateAsync({ token, newPassword }) → resposta no formato do login. */
+export function useAceitarConvite() {
+  return useMutation({
+    mutationFn: ({ token, newPassword }) =>
+      api('account', 'acceptConvite', { token, newPassword }, { auth: false, fallback: 'auth.convite.erroPadrao' }),
+  });
+}
+
+/**
  * Preferências da empresa logada (hoje só o idioma: 'pt-BR' | 'en' | null = automático). mutate(idioma).
  * Vale para todos que entram com este login e para os e-mails que a empresa recebe. A tela troca de idioma
  * sem recarregar e o toast já sai no idioma novo.

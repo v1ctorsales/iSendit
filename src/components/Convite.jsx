@@ -1,0 +1,152 @@
+import { useEffect, useRef, useState } from 'react';
+import { Link, useLocation, useNavigate } from 'react-router-dom';
+import { LogOut, TriangleAlert } from 'lucide-react';
+import { toast } from 'sonner';
+import { useAuth } from '@/contexts/AuthContext';
+import { useAceitarConvite, useValidarConvite } from '@/features/conta/mutations';
+import { AuthLayout } from '@/components/auth/auth-layout';
+import { NovaSenhaForm } from '@/components/auth/nova-senha-form';
+import { Button, buttonVariants } from '@/components/ui/button';
+import { Input } from '@/components/ui/input';
+import { Label } from '@/components/ui/label';
+import { Skeleton } from '@/components/ui/skeleton';
+import { useI18n } from '@/i18n';
+import { cn } from '@/lib/utils';
+
+/**
+ * /convite?token=…: o cliente cria a senha e já entra.
+ * - O token sai da barra de endereço assim que é lido (fica no state do histórico, que sobrevive ao refresh): não vai
+ *   para o histórico visível, favoritos nem capturas de tela.
+ * - A página usa o idioma escolhido pela administradora no convite (até a pessoa sair dela).
+ * - Já logado: aviso com "Sair" (aceitar com outra conta aberta misturaria as sessões).
+ */
+const Convite = () => {
+  const location = useLocation();
+  const navigate = useNavigate();
+  const { t, definirIdiomaDaEmpresa } = useI18n();
+  const { isAuthenticated, entrarComSessao, logout } = useAuth();
+  const c = (chave, vars) => t(`auth.convite.${chave}`, vars);
+
+  const daUrl = new URLSearchParams(location.search).get('token');
+  const token = daUrl || location.state?.token || null;
+  useEffect(() => {
+    if (daUrl) navigate(location.pathname, { replace: true, state: { token: daUrl } });
+  }, [daUrl, location.pathname, navigate]);
+
+  const validacao = useValidarConvite(isAuthenticated ? null : token);
+  const convite = validacao.data;
+  const { mutateAsync: aceitar } = useAceitarConvite();
+  // Ref para o cleanup do idioma; estado para o render (sem o aviso "já está conectado" logo depois de aceitar).
+  const entrou = useRef(false);
+  const [aceito, setAceito] = useState(false);
+
+  // Idioma do convite enquanto a página está aberta; ao sair sem aceitar, volta à regra do visitante.
+  const idiomaConvite = convite?.valid ? convite.idioma : null;
+  useEffect(() => {
+    if (!idiomaConvite || isAuthenticated) return undefined;
+    definirIdiomaDaEmpresa(idiomaConvite);
+    return () => {
+      if (!entrou.current) definirIdiomaDaEmpresa(null);
+    };
+  }, [idiomaConvite, isAuthenticated, definirIdiomaDaEmpresa]);
+
+  const criar = async (senha) => {
+    try {
+      const data = await aceitar({ token, newPassword: senha });
+      entrou.current = true;
+      setAceito(true);
+      entrarComSessao(data);
+      toast.success(c('sucesso'));
+      navigate(data.destinataria ? '/tarefas' : '/firewall', { replace: true, state: null });
+    } catch (error) {
+      toast.error(
+        error.code === 'convite_invalido'
+          ? c('invalidoToast')
+          : error.status === 0
+            ? t('comum.erros.conexao')
+            : error.message || c('erroPadrao')
+      );
+      if (error.code === 'convite_invalido') validacao.refetch();
+      throw error;
+    }
+  };
+
+  let titulo = c('titulo');
+  let texto = null;
+  let conteudo;
+
+  if (isAuthenticated && !aceito) {
+    titulo = c('logadoTitulo');
+    conteudo = (
+      <div className="space-y-6">
+        <p className="text-sm text-muted-foreground">{c('logadoTexto')}</p>
+        <Button type="button" className="h-10 w-full" onClick={logout}>
+          <LogOut aria-hidden="true" />
+          {c('sair')}
+        </Button>
+      </div>
+    );
+  } else if (token && validacao.isPending) {
+    conteudo = (
+      <div role="status" aria-live="polite" className="space-y-5">
+        <span className="sr-only">{c('validando')}</span>
+        <Skeleton className="h-4 w-24" />
+        <Skeleton className="h-10 w-full" />
+        <Skeleton className="h-4 w-32" />
+        <Skeleton className="h-10 w-full" />
+        <Skeleton className="h-10 w-full" />
+      </div>
+    );
+  } else if (!convite?.valid) {
+    conteudo = (
+      <div className="space-y-6">
+        <div role="alert" className="flex items-start gap-3 rounded-md bg-destructive/10 p-4 text-sm text-destructive">
+          <TriangleAlert className="mt-0.5 size-5 shrink-0" aria-hidden="true" />
+          <div className="space-y-1">
+            <p className="font-medium">{c('invalidoTitulo')}</p>
+            <p className="text-foreground/80">{c('invalidoTexto')}</p>
+          </div>
+        </div>
+        <Link to="/login" className={cn(buttonVariants(), 'h-10 w-full')}>
+          {c('irLogin')}
+        </Link>
+      </div>
+    );
+  } else {
+    texto = c('texto', { administradora: convite.administradora || 'iSendIt', cliente: convite.nome || convite.email });
+    conteudo = (
+      <NovaSenhaForm
+        idPrefix="convite"
+        onSubmit={criar}
+        rotuloEnviar={c('criar')}
+        rotuloEnviando={c('criando')}
+        antes={
+          <div className="space-y-2">
+            <Label htmlFor="convite-email">{c('email')}</Label>
+            <Input
+              id="convite-email"
+              type="email"
+              value={convite.email}
+              readOnly
+              autoComplete="username"
+              className="h-10 bg-muted text-muted-foreground"
+            />
+          </div>
+        }
+      />
+    );
+  }
+
+  return (
+    <AuthLayout>
+      <div className="mb-8 space-y-2 text-center lg:text-left">
+        <h1 className="text-2xl font-semibold tracking-tight">{titulo}</h1>
+        {texto && <p className="text-sm font-medium [overflow-wrap:anywhere]">{texto}</p>}
+        {texto && <p className="text-sm text-muted-foreground">{c('subtitulo')}</p>}
+      </div>
+      {conteudo}
+    </AuthLayout>
+  );
+};
+
+export default Convite;

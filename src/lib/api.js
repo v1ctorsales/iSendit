@@ -60,6 +60,8 @@ export async function api(
     const error = new Error(data?.message || traduzirAgora(fallback));
     error.status = response.status;
     error.code = data?.code;
+    // 429 aguarde_reenvio: quantos segundos faltam para poder reenviar o convite.
+    if (typeof data?.segundos === 'number') error.segundos = data.segundos;
     throw error;
   }
   return data;

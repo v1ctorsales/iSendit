@@ -1,4 +1,5 @@
 import { z } from 'zod';
+import { exigirLocalidade } from '../acesso.js';
 import { empresaDona } from '../empresa.js';
 import { HttpError } from '../http.js';
 import { parseFortigateConfig } from '../fortios/parser.js';
@@ -12,6 +13,12 @@ export const IMPORT_MAX_BYTES = 4 * 1024 * 1024;
 const nomeLocalidade = (rotulo = 'localidade') => chave(rotulo);
 const nomeInterface = (rotulo = 'nomeInterface') => chave(rotulo);
 
+/**
+ * Uuid da empresa Filha (create/update). Só formato aqui (`z.guid()`: qualquer uuid 8-4-4-4-12); a função SQL confere
+ * que é Filha da Pai da sessão (senão IS422 → 400 filha_invalida). Ausente ou malformado: 400 "Escolha a empresa Filha".
+ */
+const uuidFilha = z.guid({ error: m('validacao.filhaObrigatoria') }).transform((v) => v.toLowerCase());
+
 async function contar(tabela, filtros) {
   let q = supabase.from(tabela).select('id').limit(1);
   for (const [coluna, valor] of Object.entries(filtros)) q = q.eq(coluna, valor);
@@ -21,14 +28,15 @@ async function contar(tabela, filtros) {
 }
 
 /**
- * Erros de negócio das funções SQL (supabase/migrations/004_funcoes.sql) e do UNIQUE de localidades
- * viram HttpError; o resto vira 500 sem detalhe (falhaNoBanco).
+ * Erros de negócio das funções SQL (supabase/migrations/004_funcoes.sql e 008_localidade_uma_filha.sql) e do
+ * UNIQUE de localidades viram HttpError; o resto vira 500 sem detalhe (falhaNoBanco).
  */
 function erroDoBanco(contexto, error) {
   if (error?.code === 'IS404') return new HttpError(404, 'rede.localidadeNaoEncontrada', 'nao_encontrada');
   if (error?.code === 'IS409' || error?.code === '23505') {
     return new HttpError(409, 'rede.localidadeDuplicada', 'duplicado');
   }
+  if (error?.code === 'IS422') return new HttpError(400, 'rede.filhaInvalida', 'filha_invalida');
   return falhaNoBanco(contexto, error);
 }
 
@@ -44,23 +52,79 @@ async function rpc(nome, args, contexto) {
 /* ------------------------------------------------------------------ */
 
 export const localidadesActions = {
+  /**
+   * Pai: todas as localidades, por nome, com a Filha de cada uma: [{ nome, filha: { uuid, nome } | null }].
+   *   O nome da Filha vem de uma consulta só às Filhas da Pai, em paralelo (sem N+1).
+   * Filha: só as dela (`filha_uuid = sub`): [{ nome }] (nunca ids nem a Filha).
+   */
   list: {
     papeis: ['pai', 'filha'],
     run: async ({ sessao }) => {
-      const { data, error } = await supabase.from('localidades').select('nome').eq('empresa', empresaDona(sessao));
-      if (error) throw falhaNoBanco('Erro ao buscar localidades', error);
-      return data ?? [];
+      if (sessao.papel !== 'pai') {
+        const { data, error } = await supabase
+          .from('localidades')
+          .select('nome')
+          .eq('empresa', empresaDona(sessao))
+          .eq('filha_uuid', sessao.sub)
+          .order('nome', { ascending: true });
+        if (error) throw falhaNoBanco('Erro ao buscar localidades', error);
+        return (data ?? []).map((l) => ({ nome: l.nome }));
+      }
+
+      const [locs, filhas] = await Promise.all([
+        supabase
+          .from('localidades')
+          .select('nome, filha_uuid')
+          .eq('empresa', sessao.sub)
+          .order('nome', { ascending: true }),
+        supabase.from('empresas').select('uuid, nome').eq('empresaPai_uuid', sessao.sub),
+      ]);
+      if (locs.error) throw falhaNoBanco('Erro ao buscar localidades', locs.error);
+      if (filhas.error) throw falhaNoBanco('Erro ao buscar as empresas filhas', filhas.error);
+      const nomes = new Map((filhas.data ?? []).map((f) => [f.uuid, f.nome ?? null]));
+      return (locs.data ?? []).map((l) => ({
+        nome: l.nome,
+        filha: l.filha_uuid ? { uuid: l.filha_uuid, nome: nomes.get(l.filha_uuid) ?? null } : null,
+      }));
     },
   },
 
   create: {
     papeis: ['pai'],
-    schema: z.object({ nome: texto('nomeLocalidade') }),
+    schema: z.object({ nome: texto('nomeLocalidade'), filha: uuidFilha }),
     run: async ({ input, sessao, t }) => {
-      // O UNIQUE (empresa, nome) do banco garante a unicidade (23505 → 409), sem consulta antes.
-      const { error } = await supabase.from('localidades').insert([{ nome: input.nome, empresa: sessao.sub }]);
-      if (error) throw erroDoBanco('Erro ao criar localidade', error);
+      // Filha de outra Pai (ou uma Pai): IS422, nada é criado. Nome repetido: 409.
+      await rpc(
+        'criar_localidade',
+        { p_pai: sessao.sub, p_nome: input.nome, p_filha: input.filha },
+        'Erro ao criar localidade'
+      );
       return { success: true, message: t('rede.localidadeCriada') };
+    },
+  },
+
+  /**
+   * Nome e Filha num salvar só (uma transação, `atualizar_localidade`): se o nome muda, interfaces, objetos e tarefas
+   * acompanham (como o rename). Trocar a Filha tira o acesso da anterior na hora; as tarefas dela continuam no histórico.
+   */
+  update: {
+    papeis: ['pai'],
+    schema: z.object({ nome: nomeLocalidade(), novoNome: texto('novoNome'), filha: uuidFilha }),
+    run: async ({ input, sessao, t }) => {
+      const r = await rpc(
+        'atualizar_localidade',
+        { p_pai: sessao.sub, p_nome: input.nome, p_novo_nome: input.novoNome, p_filha: input.filha },
+        'Erro ao atualizar localidade'
+      );
+      return {
+        message: t('rede.localidadeAtualizada'),
+        nome: r.nome ?? input.novoNome,
+        filha: r.filha_uuid ?? input.filha,
+        filhaAnterior: r.filha_anterior ?? null,
+        interfaces: r.interfaces ?? 0,
+        objetos: r.objetos ?? 0,
+        tarefas: r.tarefas ?? 0,
+      };
     },
   },
 
@@ -141,6 +205,7 @@ export const interfacesActions = {
     papeis: ['pai', 'filha'],
     schema: z.object({ localidade: nomeLocalidade() }),
     run: async ({ input, sessao }) => {
+      await exigirLocalidade(sessao, input.localidade);
       const { data, error } = await supabase
         .from('interfaces')
         .select('nome, created_at')
@@ -211,6 +276,7 @@ export const objetosActions = {
     papeis: ['pai', 'filha'],
     schema: z.object({ localidade: nomeLocalidade() }),
     run: async ({ input, sessao }) => {
+      await exigirLocalidade(sessao, input.localidade);
       const { data, error } = await supabase
         .from('objetos')
         .select('nome, info')

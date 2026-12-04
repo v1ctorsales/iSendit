@@ -13,6 +13,7 @@ import { Label } from '@/components/ui/label';
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from '@/components/ui/select';
 import { Textarea } from '@/components/ui/textarea';
 import { ToggleGroup, ToggleGroupItem } from '@/components/ui/toggle-group';
+import { useSemLocalidadesTexto } from '@/features/conta/queries';
 import { useLocalidades, useObjetos, usePrefetchLocalidade } from '@/features/rede/hooks';
 import { useCriarObjeto } from '@/features/tarefas/mutations';
 import { useI18n } from '@/i18n';
@@ -85,6 +86,7 @@ export function EnviarObjetoPage() {
   const touch = (field) => () => setTouched((t) => (t[field] ? t : { ...t, [field]: true }));
 
   const localidades = useLocalidades();
+  const semLocalidadesTexto = useSemLocalidadesTexto();
   const objetos = useObjetos(form.tipo === 'addressGroup' ? form.localidade : '');
 
   const membrosValidos = useMemo(() => new Set(objetos.data.map((o) => o.nome)), [objetos.data]);
@@ -159,6 +161,9 @@ export function EnviarObjetoPage() {
       setTouched({});
     } catch (err) {
       toast.error(err.message || t('app.erros.enviarObjeto'));
+      // 404: a localidade deixou de ser desta Filha. Limpa só a localidade (e o que depende dela);
+      // o resto do que foi digitado fica.
+      if (err.status === 404) dispatch({ type: 'localidade', value: '' });
     }
   };
 
@@ -200,7 +205,7 @@ export function EnviarObjetoPage() {
                 label={t('formularios.localidade')}
                 required
                 error={errorFor('obj-localidade')}
-                help={!localidades.loading && !localidades.data.length ? t('formularios.semLocalidades') : undefined}
+                help={!localidades.loading && !localidades.data.length ? semLocalidadesTexto : undefined}
               >
                 <LocalidadeSelect
                   id="obj-localidade"

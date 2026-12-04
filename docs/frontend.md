@@ -22,10 +22,13 @@ guarda só a sessão. O único `fetch` é o de `src/lib/api.js`.
 | `src/lib/query-keys.js` | `chaves`: a fábrica de chaves (abaixo) |
 | `src/App.jsx` | `QueryClientProvider`; devtools só em dev (`import.meta.env.DEV` + `lazy`, fora do bundle de produção) |
 | `src/contexts/AuthContext.jsx` | sessão (`isAuthenticated`, `role`, `uuid`, `idioma` da empresa), `login`, `logout`, `setIdiomaDaEmpresa`. Login e logout fazem `queryClient.clear()` antes de mudar a sessão e navegar |
-| `src/features/conta/queries.js` | `useMe()` (`account/me`, 5 min; inclui `idioma`) |
+| `src/features/conta/queries.js` | `useMe()` (`account/me`, 5 min; inclui `idioma`, `filhas[].uuid/email/localidades` da Pai e `localidades` da Filha), `useSemLocalidadesTexto()` |
 | `src/features/conta/mutations.js` | `useAtualizarPreferencias()` (idioma da empresa), fluxos de senha |
 | `src/features/rede/hooks.js` | `useLocalidades`, `useInterfacesCadastradas`, `useInterfaces` (+ `any`, `virtual-wan-link`), `useObjetos` (5 min), `usePrefetchLocalidade` |
-| `src/features/rede/mutations.js` | `useCriarItem(type)`, `useRenomearItem(type)`, `useExcluirItem(type)` (`type` = `localidades` ou `interfaces`), `useImportarConfig`, `IMPORT_MAX_BYTES` |
+| `src/features/rede/mutations.js` | `useCriarItem(type)` (localidades exigem `filha`), `useAtualizarLocalidade()` (nome + Filha, otimista), `useRenomearItem(type)`, `useExcluirItem(type)` (`type` = `localidades` ou `interfaces`), `useImportarConfig` (devolve também `objetosDeTarefaMantidos`), `erroDeCampo`, `IMPORT_MAX_BYTES` |
+| `src/features/clientes/queries.js` | `useClientes()` (`account/listClientes`, 5 min, só a Administradora) |
+| `src/features/clientes/mutations.js` | `useCriarCliente`, `useAtualizarCliente` (otimista no nome), `useReenviarConvite`, `useExcluirCliente`, `erroDeCampoCliente` |
+| `src/features/clientes/regras.js` | limites (nome 100, e-mail 254), `emailValido`, `STATUS_CLIENTE`, `FILTROS_STATUS` |
 | `src/features/tarefas/queries.js` | `useTarefas({ status, busca })` (`useInfiniteQuery`), `useTarefa(id, resumo)`, `usePrefetchTarefa` |
 | `src/features/tarefas/mutations.js` | `useAtualizarStatus` (otimista), `useCriarRegra`, `useCriarObjeto` |
 
@@ -37,9 +40,11 @@ nenhum dado da conta anterior aparece, nem por um instante.
 | Chave | Dados | staleTime |
 |---|---|---|
 | `['empresa', uuid, 'me']` | `account/me` normalizado (`{ propria, filhas, pai }`) | 5 min |
+| `['empresa', uuid, 'clientes']` | `account/listClientes` (`[{ uuid, nome, email, status, conviteEnviadoEm, localidades }]`) | 5 min |
+| `['publico', 'convite', token]` | `account/validateConvite` (sem cache entre visitas, `gcTime: 0`) | ∞ |
 | `['empresa', uuid, 'tarefas', { status, busca }]` | páginas de `tasks.list` (`{ tasks, nextCursor, counts? }`) | 30 s |
 | `['empresa', uuid, 'tarefa', id]` | `tasks.get` | 30 s |
-| `['empresa', uuid, 'localidades']` | `[{ nome }]` | 5 min |
+| `['empresa', uuid, 'localidades']` | Pai: `[{ nome, filha: { uuid, nome } \| null }]`; Filha: `[{ nome }]` (só as dela) | 5 min |
 | `['empresa', uuid, 'interfaces', localidade]` | `[{ nome, created_at }]` (sem as extras) | 5 min |
 | `['empresa', uuid, 'objetos', localidade]` | `[{ nome, info }]` | 5 min |
 
@@ -51,15 +56,20 @@ de rede sejam da Pai (o servidor decide pelo token).
 
 | Escrita | Atualiza na hora (`setQueryData`) | Invalida |
 |---|---|---|
-| criar localidade | entra na lista | localidades |
+| criar localidade | entra na lista (com a `filha`) | localidades; `me` (contagem por Filha) |
+| salvar localidade (nome + Filha, Pai) | **otimista**: nome e `filha` da linha; rollback se falhar (toast, menos 409/Filha inválida, que aparecem no campo) | localidades; `me`; se o nome mudou: interfaces e objetos do nome antigo e do novo e todas as listas e detalhes de tarefa |
 | renomear localidade | nome trocado na lista | localidades; interfaces e objetos do nome antigo e do novo; todas as listas e detalhes de tarefa (`tasks.localidade` muda) |
-| excluir localidade | sai da lista | localidades; interfaces e objetos dela; tarefas |
+| excluir localidade | sai da lista | localidades; `me`; interfaces e objetos dela; tarefas |
+| criar cliente | entra na lista | clientes; `me` |
+| salvar cliente (nome, e-mail pendente) | **otimista** no nome; rollback + toast (menos erros de campo) | clientes; `me` |
+| reenviar convite | | clientes (status e data) |
+| excluir cliente | sai da lista | clientes; `me`; localidades; com as localidades junto, interfaces e objetos |
 | criar / renomear / excluir interface | na lista da localidade | interfaces da localidade |
 | importar config | | interfaces e objetos da localidade |
 | salvar preferências (idioma) | `me.idioma` | `me` |
 | mudar status (Pai) | **otimista**: a linha em todas as listas em cache, as contagens dos chips e o detalhe; rollback + toast se falhar | todas as listas (contagens refeitas no servidor) e o detalhe; `cancelado` também invalida os objetos (o objeto da tarefa sai do inventário) |
-| criar regra (Filha) | | listas de tarefas |
-| criar objeto (Filha) | | listas de tarefas; objetos da localidade |
+| criar regra (Filha) | | listas de tarefas. Em **404** (a localidade deixou de ser da Filha): localidades, interfaces e objetos, e o formulário limpa só a localidade |
+| criar objeto (Filha) | | listas de tarefas; objetos da localidade. Em **404**: como na regra |
 
 ### Comportamentos
 
@@ -77,6 +87,35 @@ de rede sejam da Pai (o servidor decide pelo token).
 - **Formulários de regra e objeto:** trocar de localidade e voltar não refaz a requisição enquanto o cache estiver fresco.
   Destacar uma localidade no seletor (mouse ou setas) faz `prefetch` das interfaces e objetos dela (no formulário de objeto,
   só dos objetos e só na aba Grupo). `Combobox` aceita `onHighlight(value)` para isso.
+- **Configurações > Localidades (Pai):** as abas Interfaces e Importar saíram (links antigos `?aba=interfaces&localidade=X`
+  e `?aba=importar` abrem a aba Localidades e o painel de X na seção certa). A lista tem busca por localidade ou Filha
+  (`?busca=`), filtro por Filha com busca (`?filha=` todas / uuid / `nenhuma`), alerta "N localidades não têm empresa Filha…"
+  com "Mostrar", e cada linha mostra a Filha ou o selo "Sem empresa Filha" e o botão "Configurar" (só ícone no celular, com
+  `aria-label`). "Adicionar localidade" abre um Dialog com Nome e Empresa Filha (obrigatórios; uma Filha só = já escolhida;
+  409 aparece no campo Nome). Depois de criar, o Dialog mostra o sucesso com "Configurar interfaces e importar" (abre o painel
+  da localidade nova em Interfaces): fica à vista e no teclado, o que um toast com ação não garante. Pai sem Filhas: botão
+  desabilitado com "Cadastre uma empresa Filha para criar localidades."
+- **Painel da localidade** (`localidade-painel.jsx`, Sheet à direita `sm:max-w-xl`, tela cheia no celular; `?localidade=X&secao=`):
+  Geral (Nome + Empresa Filha num Salvar só via `useAtualizarLocalidade`, aviso ao trocar a Filha, zona de perigo com Excluir),
+  Interfaces (`interfaces-secao.jsx`, a antiga aba) e Importar config (`importar-config.jsx`, embutido, com o resumo e os objetos
+  de tarefa mantidos). Fechar com alterações não salvas em Geral pede confirmação. Foco no título ao abrir e de volta no botão
+  "Configurar" da linha ao fechar. Ao renomear, a URL troca para o nome novo junto com a atualização otimista.
+- **Configurações > Clientes (Administradora)** (`clientes-tab.jsx`, entre Preferências e Localidades): busca (`?busca=`), filtro
+  de status (`?status=ativos|pendente|sem_convite`), linhas com nome, e-mail, selo de status, "N localidades" e "Gerenciar" (só ícone
+  no celular, com `aria-label`). `?novo=1` abre "Adicionar cliente" (nome, e-mail, idioma do convite; 409 no campo E-mail). Criado:
+  toast "Convite enviado para {email}." ou aviso com a ação "Reenviar", e o painel do cliente abre em Localidades.
+  Painel "Gerenciar" (`cliente-painel.jsx`, `?cliente=<uuid>&secao=geral|localidades`): Geral (nome; e-mail editável só com o convite
+  pendente; bloco Convite com "Reenviar" e contagem regressiva de 60 s; zona de perigo com AlertDialog que pede o nome digitado e a
+  caixa opcional, desmarcada, "Excluir também as N localidades"), Localidades (as do cliente com "Configurar", que abre a aba
+  Localidades, e "Nova localidade para este cliente", com o cliente já escolhido). Fechar com alterações pede confirmação.
+  Informações mostra só o resumo "N clientes (M com convite pendente)" e "Gerenciar clientes". Em Localidades, a Administradora
+  sem clientes vê "Cadastrar cliente", e o seletor de cliente mostra "Convite pendente" ao lado do e-mail.
+- **`/convite?token=`** (`src/components/Convite.jsx`, rota pública): o token sai da URL na hora (`replace`, guardado no state do
+  histórico); válido: "Crie sua senha", "{Administradora} convidou {cliente} para o iSendIt.", e-mail só leitura e o formulário de senha
+  (`components/auth/nova-senha-form.jsx`, o mesmo do reset), no idioma do convite; aceito: `entrarComSessao` (AuthContext) e
+  `/firewall` com "Conta criada. Bem-vindo ao iSendIt!". Inválido: aviso e "Ir para o login". Já logado: aviso com "Sair".
+- **Filha sem localidades:** o seletor mostra "Nenhuma localidade associada à sua empresa. Peça à empresa Pai ({nome}) …";
+  Informações lista as localidades da Filha (do `me`).
 - **Telas de rede:** os hooks mantêm a interface antiga (`data`, `loading`, `error` em texto, `reload`). Uma falha numa
   atualização em segundo plano mantém os dados na tela; o erro só aparece sem dados.
 

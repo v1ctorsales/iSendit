@@ -8,6 +8,7 @@ import {
   ComoFuncionaPage,
   ConfiguracoesPage,
   ContatoPage,
+  ConvitePage,
   EnviosPage,
   FirewallPage,
   LandingPage,
@@ -78,6 +79,8 @@ function App() {
             }
           />
           <Route path="/reset-password" element={<ResetPW />} />
+          {/* Convite do cliente: público (a página trata quem já está logado). */}
+          <Route path="/convite" element={<ConvitePage />} />
 
           {/* Logadas: dentro do AppShell */}
           <Route

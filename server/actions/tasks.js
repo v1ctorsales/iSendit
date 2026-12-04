@@ -1,4 +1,5 @@
 import { z } from 'zod';
+import { exigirLocalidade } from '../acesso.js';
 import { HttpError } from '../http.js';
 import { enviarEmail, escapeHtml } from '../mailer.js';
 import { cidrToMask } from '../net.js';
@@ -140,6 +141,24 @@ async function filhaEPai(sessao) {
 
   return { filha, pai };
 }
+
+/**
+ * Roda as consultas em paralelo e, se alguma falhar, lança o erro na ORDEM da lista (não na ordem em que
+ * chegaram): a resposta não depende de qual consulta terminou primeiro.
+ */
+async function todasEmOrdem(promessas) {
+  const resultados = await Promise.allSettled(promessas);
+  const falha = resultados.find((r) => r.status === 'rejected');
+  if (falha) throw falha.reason;
+  return resultados.map((r) => r.value);
+}
+
+/**
+ * Antes de gravar qualquer coisa: a Filha e a Pai do banco (401/403 se a sessão não vale mais) e o acesso à
+ * localidade (404 se ela não é desta Filha, a mesma resposta de "não existe").
+ */
+const filhaEPaiComAcesso = (sessao, localidade, ...extras) =>
+  todasEmOrdem([filhaEPai(sessao), exigirLocalidade(sessao, localidade), ...extras]);
 
 /**
  * E-mail para a Pai, depois da resposta (B11). Nunca rejeita: a tarefa já existe, então a falha
@@ -293,7 +312,7 @@ export const tasksActions = {
     papeis: ['filha'],
     schema: regraSchema,
     run: async ({ input, sessao, t }) => {
-      const { filha, pai } = await filhaEPai(sessao);
+      const [{ filha, pai }] = await filhaEPaiComAcesso(sessao, input.localidade);
       const interfaceOrigem = cleanAlias(input.interfaceOrigem);
       const interfaceDestino = cleanAlias(input.interfaceDestino);
       const natBinary = input.nat === 'enable' ? 1 : 0;
@@ -371,8 +390,9 @@ export const tasksActions = {
       const { formType, nomeObj, localidade } = input;
       const ehIp = formType === 'ip';
 
-      // Empresas e duplicidade em paralelo. A duplicidade usa a Pai do token; filhaEPai confere que é
-      // a mesma do banco (senão 401), então o resultado vale.
+      // Empresas, acesso à localidade e duplicidade em paralelo. A duplicidade usa a Pai do token; filhaEPai
+      // confere que é a mesma do banco (senão 401), então o resultado vale. O 404 de acesso vem antes do 409:
+      // sem acesso, a Filha nunca descobre que o objeto existe numa localidade de outra Filha.
       const duplicado = async () => {
         if (!sessao.pai) return false;
         const { data, error } = await supabase
@@ -385,7 +405,7 @@ export const tasksActions = {
         if (error) throw falhaNoBanco('Erro ao verificar objeto duplicado', error);
         return Boolean(data?.length);
       };
-      const [{ filha, pai }, jaExiste] = await Promise.all([filhaEPai(sessao), duplicado()]);
+      const [{ filha, pai }, , jaExiste] = await filhaEPaiComAcesso(sessao, localidade, duplicado());
       if (jaExiste) throw new HttpError(409, 'tarefas.objetoDuplicado', 'duplicado');
 
       const script = buildObjetoScript(input);

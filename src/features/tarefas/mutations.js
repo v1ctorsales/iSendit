@@ -76,12 +76,24 @@ export function useAtualizarStatus() {
 }
 
 /** Filha abre uma regra. A lista de tarefas enviadas é invalidada. mutateAsync(payload) → { message, taskId }. */
+/**
+ * 404 ao criar regra ou objeto = a localidade deixou de ser da Filha (a Pai trocou a Filha com o
+ * formulário aberto). A lista de localidades e os dados de rede em cache estão velhos: invalida tudo de rede.
+ */
+function invalidarRedeSe404(queryClient, uuid, err) {
+  if (err?.status !== 404) return;
+  queryClient.invalidateQueries({ queryKey: chaves.localidades(uuid) });
+  queryClient.invalidateQueries({ queryKey: chaves.interfaces(uuid) });
+  queryClient.invalidateQueries({ queryKey: chaves.objetos(uuid) });
+}
+
 export function useCriarRegra() {
   const { uuid } = useAuth();
   const queryClient = useQueryClient();
   return useMutation({
     mutationFn: (payload) => api('tasks', 'createRegra', payload, { fallback: 'app.erros.enviarRegra' }),
     onSuccess: () => queryClient.invalidateQueries({ queryKey: chaves.tarefas(uuid) }),
+    onError: (err) => invalidarRedeSe404(queryClient, uuid, err),
   });
 }
 
@@ -98,5 +110,6 @@ export function useCriarObjeto() {
       queryClient.invalidateQueries({ queryKey: chaves.tarefas(uuid) });
       queryClient.invalidateQueries({ queryKey: chaves.objetos(uuid, payload.localidade) });
     },
+    onError: (err) => invalidarRedeSe404(queryClient, uuid, err),
   });
 }

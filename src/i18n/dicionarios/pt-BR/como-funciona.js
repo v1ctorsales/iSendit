@@ -7,19 +7,19 @@ export default {
   },
   eyebrow: 'Como funciona',
   titulo: 'Do config importado ao script aplicado',
-  texto: 'A empresa filha pede. O iSendIt gera o script. A empresa Pai revisa, aplica e atualiza o status.',
+  texto: 'O cliente pede. O iSendIt gera o script. A administradora revisa, aplica e atualiza o status.',
   passosTitulo: 'Os 4 passos',
   passo: 'Passo {n}',
   detalhes: [
     {
-      quem: 'Empresa Pai',
+      quem: 'Administradora',
       paragrafos: [
         'No console do FortiGate, rode os comandos de exportação (abaixo), salve a saída num arquivo .txt e importe na localidade correspondente.',
         'Importar de novo substitui as interfaces e os objetos daquela localidade pelos do arquivo novo.',
       ],
     },
     {
-      quem: 'Empresa filha',
+      quem: 'Cliente',
       paragrafos: [
         'Para uma regra: localidade, interfaces de origem e destino, objetos, usuários e grupos, portas e serviços, ação (permitir ou negar), NAT, nome, descrição e uma observação para quem vai aplicar.',
         'Para um objeto: endereço IP ou subnet, FQDN, ou grupo com membros que já existem na localidade.',
@@ -30,21 +30,21 @@ export default {
       quem: 'iSendIt',
       paragrafos: [
         'O pedido vira uma tarefa aberta e um bloco de CLI do FortiOS, sempre no mesmo formato: portas em maiúsculas, NAT só quando a ação é permitir, a descrição como comentário da regra.',
-        'A empresa Pai recebe um e-mail com o script e os detalhes do pedido.',
+        'A administradora recebe um e-mail com o script e os detalhes do pedido.',
       ],
     },
     {
-      quem: 'Empresa Pai',
+      quem: 'Administradora',
       paragrafos: [
         'Revise o script, copie e aplique no firewall. O iSendIt não se conecta ao FortiGate: quem aplica é sempre o seu time.',
-        'Depois, atualize o status da tarefa: aberto, em andamento, concluído ou cancelado. A filha vê o status na lista de tarefas dela.',
+        'Depois, atualize o status da tarefa: aberto, em andamento, concluído ou cancelado. O cliente vê o status na lista de tarefas dele.',
       ],
     },
   ],
   papeisTitulo: 'Cada lado faz a sua parte',
   papeis: [
     {
-      titulo: 'Para quem pede (empresa filha)',
+      titulo: 'Para quem pede (cliente)',
       itens: [
         'Pede regras e objetos num formulário guiado.',
         'Escolhe interfaces e objetos reais, sem precisar saber os nomes de cor.',
@@ -53,7 +53,7 @@ export default {
       ],
     },
     {
-      titulo: 'Para quem administra (empresa Pai)',
+      titulo: 'Para quem administra (administradora)',
       itens: [
         'Importa o config de cada firewall (localidade).',
         'Recebe cada pedido por e-mail, com o script pronto.',

@@ -21,12 +21,14 @@ O iSendIt é um sistema de **chamados de segurança da informação** que **gera
 ### Papéis (coluna `empresas.destinataria`)
 | | Empresa **Pai** (`destinataria = true`) | Empresa **Filha** (`destinataria = false`) |
 |---|---|---|
-| Quem é | MSP / time que administra o firewall | Cliente / área solicitante |
+| Quem é | MSP / time que administra o firewall. **Na interface: "administradora" / "provider"** | Cliente / área solicitante. **Na interface: "cliente" / "client"** |
 | Vê no menu | Ver Tarefas, Configurações, Ajuda | Enviar Regras, Enviar Objetos, Ver Tarefas, Configurações, Ajuda |
-| Faz | Recebe as tarefas, copia o script, muda o status. Cadastra localidades e interfaces e **importa o config do FortiGate**. | Abre tarefas de **regra** ou **objeto** (IP, FQDN, Address Group) para uma localidade da pai |
-| Dono dos dados de rede | Sim (localidades, interfaces e objetos têm `empresa = uuid da pai`) | Lê via `empresaPai` |
+| Faz | Recebe as tarefas, copia o script, muda o status. **Cadastra os clientes (convite por e-mail, migration 009)**, cadastra localidades e interfaces, **importa o config do FortiGate** e **associa cada localidade a uma Filha**. | Abre tarefas de **regra** ou **objeto** (IP, FQDN, Address Group) para uma localidade **dela** (associada pela Pai) |
+| Dono dos dados de rede | Sim (localidades, interfaces e objetos têm `empresa = uuid da pai`) | Lê via `empresaPai`, só das localidades dela: **cada localidade pertence a uma Filha** (`localidades.filha_uuid`, migration 008; sem Filha = ninguém vê) |
 
-Login = empresa: não existem usuários individuais. Não há cadastro self-service (`/signup` é só uma página de preços).
+Login = empresa: não existem usuários individuais. Não há cadastro self-service (`/signup` é só uma página de preços): as Pais são
+criadas à mão e as Filhas pela Pai (Configurações > Clientes), que recebem um convite e criam a senha em `/convite`.
+No código, no banco e no token os nomes continuam Pai/Filha (`papel`, `destinataria`, `filha_uuid`); só o texto visível mudou (glossário em `docs/i18n.md`).
 
 ### Fluxo central
 Pai importa o config → Filha escolhe localidade, interfaces e objetos (autocomplete) → API gera o script, grava em `tasks` (`aberto`) e manda e-mail para a pai → Pai copia, aplica e muda o status (`em_andamento`, `concluido`, `cancelado`). Os detalhes de cada passo estão em `docs/fluxos.md`.
@@ -39,16 +41,17 @@ React 18 (Vite, JS) + React Router 6 + Tailwind 4 + shadcn/ui (Radix) + sonner +
 ```
 api/                            5 funções (backend fase 1), uma por recurso, POST { type, ... }
   account.js                    login | forgotPassword | validateResetToken | setNewPassword | me | regiao | updatePreferencias
+                                listClientes | createCliente | updateCliente | resendConvite | deleteCliente | validateConvite | acceptConvite
   tasks.js                      list | get | createRegra | createObjeto | updateStatus | delete
-  localidades.js                list | create | rename | delete | import (config FortiGate em JSON)
+  localidades.js                list | create | update (nome + Filha) | rename | delete | import (config FortiGate em JSON)
   interfaces.js                 list | create | rename | delete
   objetos.js                    list
 server/                         código compartilhado (fora de /api: não vira função)
   http.js (defineEndpoint), auth.js (sessão 8h / reset), env.js, supabase.js (service role),
-  mailer.js, segundo-plano.js (waitUntil), empresa.js, validar.js (zod), net.js,
+  mailer.js, segundo-plano.js (waitUntil), empresa.js, acesso.js (exigirLocalidade), validar.js (zod), net.js,
   fortios/{script,parser}.js (script em texto puro e escapado), actions/*.js
-supabase/migrations/            001 índices, 002 integridade, 003 colunas, 004 funções (aplicadas em 02/12/2026)
-supabase/sql/pos-deploy-rls.sql liga o RLS: só depois do deploy
+supabase/migrations/            001 índices, 002 integridade, 003 colunas, 004 funções (aplicadas em 02/12/2026), 005 idioma, 007 localidades_filhas (aplicada), 008 uma Filha por localidade, 009 clientes e convite (as duas antes do deploy, nessa ordem: `docs/deploy-clientes.md`)
+supabase/sql/pos-deploy-rls.sql liga o RLS: só depois do deploy; pos-deploy-localidades-filhas.sql apaga a tabela N:N da 007
 src/
   index.js, App.js (rotas + guarda), router.jsx (wrappers; /tarefas escolhe a página pelo papel)
   contexts/AuthContext.js       sessão (localStorage), login(), logout() (nunca chamado)
@@ -65,6 +68,7 @@ src/
 ```
 
 > O mapa de `src/` acima é de antes da refatoração do front; o atual está no próprio código (`src/features`, `src/components`).
+> Configurações (Pai) tem Informações, Preferências, Clientes (`clientes-tab.jsx`, painel `cliente-painel.jsx`) e Localidades: interfaces e import ficam no painel "Configurar" de cada localidade (`src/features/configuracoes/localidade-painel.jsx`, seções Geral, Interfaces e Importar config; links antigos `?aba=interfaces|importar` são redirecionados).
 > Camada de dados do front (TanStack Query: `src/lib/query-client.js`, `src/lib/query-keys.js`, `queries.js`/`mutations.js` em `src/features/{conta,rede,tarefas}`): `docs/frontend.md`, "Camada de dados". Deploy: `docs/deploy-backend.md`.
 
 ## 4. Contratos que a refatoração NÃO pode quebrar sem migração

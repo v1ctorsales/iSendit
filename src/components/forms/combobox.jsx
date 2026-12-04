@@ -24,6 +24,7 @@ export function Combobox({
   invalid = false,
   'aria-describedby': describedBy,
   onHighlight,
+  className,
 }) {
   const { t } = useI18n();
   const placeholder = placeholderProp ?? t('formularios.seletores.selecione');
@@ -57,7 +58,11 @@ export function Combobox({
           aria-invalid={invalid || undefined}
           aria-describedby={describedBy}
           disabled={disabled || loading}
-          className={cn('h-10 w-full min-w-0 justify-between px-3 font-normal', !current && 'text-muted-foreground')}
+          className={cn(
+            'h-10 w-full min-w-0 justify-between px-3 font-normal',
+            !current && 'text-muted-foreground',
+            className
+          )}
         >
           <span className="flex min-w-0 items-baseline gap-2">
             {loading ? (

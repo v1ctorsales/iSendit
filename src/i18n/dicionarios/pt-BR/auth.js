@@ -64,4 +64,23 @@ export default {
     erroConexao: 'Ocorreu um erro ao enviar o e-mail de recuperação. Verifique sua conexão.',
     erroPadrao: 'Não foi possível enviar as instruções de recuperação.',
   },
+  convite: {
+    titulo: 'Crie sua senha',
+    texto: '{administradora} convidou {cliente} para o iSendIt.',
+    subtitulo: 'Com o e-mail abaixo e esta senha, você pede regras e objetos de firewall e acompanha cada pedido.',
+    email: 'E-mail (seu login)',
+    validando: 'Validando o convite…',
+    invalidoTitulo: 'Convite inválido ou expirado',
+    invalidoTexto:
+      'O link vale por 7 dias e só uma vez. Peça um novo convite à sua administradora. Se você já criou a senha, entre pelo login.',
+    invalidoToast: 'Convite inválido ou expirado. Peça um novo à sua administradora.',
+    irLogin: 'Ir para o login',
+    criando: 'Criando a conta…',
+    criar: 'Criar senha e entrar',
+    sucesso: 'Conta criada. Bem-vindo ao iSendIt!',
+    erroPadrao: 'Não foi possível criar a senha.',
+    logadoTitulo: 'Você já está conectado',
+    logadoTexto: 'Para aceitar este convite, saia da conta atual e abra o link de novo.',
+    sair: 'Sair',
+  },
 };

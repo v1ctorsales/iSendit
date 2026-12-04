@@ -6,10 +6,10 @@ import { ehChave, idiomaDaRequisicao, msg, traduzir } from './i18n.js';
 /**
  * Erro esperado: vira `{ message, code }` com o status, sem log de erro.
  * `mensagem` é uma chave de server/i18n.js (traduzida no idioma da requisição, com `vars`) ou um texto pronto.
- * `message` guarda o texto em pt-BR (logs e testes).
+ * `message` guarda o texto em pt-BR (logs e testes). `dados`: campos extras na resposta (ex.: `{ segundos }` do 429).
  */
 export class HttpError extends Error {
-  constructor(status, mensagem, code, vars) {
+  constructor(status, mensagem, code, vars, dados) {
     const chave = ehChave(mensagem) ? mensagem : null;
     super(chave ? msg('pt-BR', chave, vars) : mensagem);
     this.name = 'HttpError';
@@ -17,6 +17,7 @@ export class HttpError extends Error {
     this.code = code;
     this.chave = chave;
     this.vars = vars;
+    this.dados = dados;
   }
 
   /** Texto no idioma da requisição. */
@@ -126,6 +127,7 @@ export function defineEndpoint({ actions }) {
       if (err instanceof HttpError) {
         const corpo = { message: err.traduzida(idioma) };
         if (err.code) corpo.code = err.code;
+        if (err.dados) Object.assign(corpo, err.dados);
         return enviar(res, err.status, corpo);
       }
       // Sem dados sensíveis: só o type, o id e o nome/mensagem interna do erro.

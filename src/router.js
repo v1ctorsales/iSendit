@@ -6,6 +6,7 @@ const named = (loader, name) => lazy(() => loader().then((m) => ({ default: m[na
 
 export const LoginPage = lazy(() => import('./components/PageLogin'));
 export const ResetPW = lazy(() => import('./components/ResetPassword'));
+export const ConvitePage = lazy(() => import('./components/Convite'));
 export const AppShell = named(() => import('./components/layout/app-shell'), 'AppShell');
 export const FirewallPage = named(() => import('./features/regras/enviar-regra-page'), 'EnviarRegraPage');
 export const ObjetosPage = named(() => import('./features/objetos/enviar-objeto-page'), 'EnviarObjetoPage');

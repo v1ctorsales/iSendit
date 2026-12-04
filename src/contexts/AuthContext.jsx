@@ -78,14 +78,12 @@ export const AuthProvider = ({ children }) => {
   // existe para quando a sessão passar a ser validada no servidor.
   const [loading] = useState(false);
 
-  const login = async (username, password) => {
-    try {
-      const data = await api(
-        'account',
-        'login',
-        { username, password },
-        { auth: false, fallback: 'comum.erros.generico' }
-      );
+  /**
+   * Abre a sessão com uma resposta no formato do login (account/login ou account/acceptConvite):
+   * { token, uuid, destinataria, empresaPai_uuid, idioma }.
+   */
+  const entrarComSessao = useCallback(
+    (data) => {
       // Cache limpo antes de a nova sessão existir: nada de outra conta pode aparecer.
       queryClient.clear();
       setSession({
@@ -104,6 +102,19 @@ export const AuthProvider = ({ children }) => {
       gravarIdiomaEmpresa(idiomaValido(data.idioma));
       // A partir daqui vale o idioma da empresa (null = automático: escolha manual ou região).
       definirIdiomaDaEmpresa(idiomaValido(data.idioma));
+    },
+    [definirIdiomaDaEmpresa]
+  );
+
+  const login = async (username, password) => {
+    try {
+      const data = await api(
+        'account',
+        'login',
+        { username, password },
+        { auth: false, fallback: 'comum.erros.generico' }
+      );
+      entrarComSessao(data);
 
       return { success: true, uuid: data.uuid, destinataria: data.destinataria, empresaPai: data.empresaPai_uuid };
     } catch (error) {
@@ -162,6 +173,7 @@ export const AuthProvider = ({ children }) => {
         isAuthenticated: session.isAuthenticated,
         loading,
         login,
+        entrarComSessao,
         logout,
         role,
         uuid: session.uuid,

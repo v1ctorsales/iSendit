@@ -3,7 +3,7 @@ export default {
   site: {
     slogan: 'Pedidos de regra de firewall que já chegam com o script pronto.',
     descricao:
-      'O iSendIt organiza pedidos de mudança em firewall FortiGate entre quem pede e quem administra: a filha pede com interfaces e objetos reais, a Pai recebe o script FortiOS pronto e acompanha o status.',
+      'O iSendIt organiza pedidos de mudança em firewall FortiGate entre quem pede e quem administra: o cliente pede com interfaces e objetos reais, a administradora recebe o script FortiOS pronto e acompanha o status.',
     avisoFortinet: 'iSendIt não é afiliado à Fortinet, Inc. FortiGate, FortiOS e Fortinet são marcas da Fortinet, Inc.',
     paginaInicial: '{nome}: página inicial',
   },

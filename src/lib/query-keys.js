@@ -11,14 +11,17 @@
  */
 const raiz = (uuid) => ['empresa', uuid ?? null];
 
-// Exceções públicas (sem empresa logada): o reset de senha (a chave é o próprio token do link) e a região
+// Exceções públicas (sem empresa logada): o reset de senha e o convite (a chave é o próprio token do link) e a região
 // do visitante (account/regiao, para a moeda e o idioma do site).
 
 export const chaves = {
   empresa: raiz,
   reset: (token) => ['publico', 'reset', token],
+  convite: (token) => ['publico', 'convite', token],
   regiao: () => ['publico', 'regiao'],
   me: (uuid) => [...raiz(uuid), 'me'],
+  // Clientes da Administradora (account/listClientes).
+  clientes: (uuid) => [...raiz(uuid), 'clientes'],
 
   tarefas: (uuid) => [...raiz(uuid), 'tarefas'],
   listaTarefas: (uuid, { status = null, busca = '' } = {}) => [...raiz(uuid), 'tarefas', { status, busca }],

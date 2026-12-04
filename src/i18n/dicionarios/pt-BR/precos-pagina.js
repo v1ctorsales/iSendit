@@ -23,16 +23,16 @@ export default {
       firewallsIncluidos: 'Firewalls incluídos',
       adicional: 'Firewall adicional / mês',
       precoEfetivo: 'Preço efetivo por firewall / mês',
-      filhas: 'Empresas filhas',
-      usuariosPai: 'Usuários da Pai',
+      filhas: 'Clientes',
+      usuariosPai: 'Usuários da administradora',
       tarefasPorMes: 'Tarefas por mês',
       historico: 'Histórico de tarefas',
       nucleo: 'Importação do config, pedidos e script FortiOS',
       avisos: 'Aviso por e-mail e status da tarefa',
       aprovacao: 'Aprovação e exportação de auditoria',
-      marcaPai: 'Logo e cores da Pai na tela da filha',
+      marcaPai: 'Logo e cores da administradora na tela do cliente',
       ssoApi: 'SSO, API e suporte com prazo em contrato',
-      selo: '"Feito com iSendIt" na tela da filha',
+      selo: '"Feito com iSendIt" na tela do cliente',
     },
     ate: 'até {n}',
     ilimitadas: 'Ilimitadas',
@@ -62,11 +62,11 @@ export default {
     seo: {
       titulo: 'Preços',
       descricao:
-        'Planos do iSendIt cobrados por firewall gerenciado, com empresas filhas ilimitadas. Grátis, Starter, Pro e Enterprise, no mensal ou anual com 2 meses grátis.',
+        'Planos do iSendIt cobrados por firewall gerenciado, com clientes ilimitados. Grátis, Starter, Pro e Enterprise, no mensal ou anual com 2 meses grátis.',
     },
     eyebrow: 'Preços',
     titulo: 'Pague pelos firewalls que você gerencia',
-    texto: 'Só a empresa Pai paga. Empresas filhas são ilimitadas em todos os planos.',
+    texto: 'Só a administradora paga. Clientes são ilimitados em todos os planos.',
     teste: 'Teste o Pro por {dias} dias, sem cartão.',
     // Só aparece com preços em dólar (fora do Brasil, mesmo com o site em português).
     avisoUsd: 'Preços em dólares americanos. Podem incidir impostos.',
@@ -82,7 +82,7 @@ export default {
     {
       pergunta: 'O que conta como firewall?',
       resposta:
-        'Cada localidade em que a empresa Pai importa o config de um FortiGate. Empresas filhas, usuários e pedidos não entram nessa conta.',
+        'Cada localidade em que a administradora importa o config de um FortiGate. Clientes, usuários e pedidos não entram nessa conta.',
     },
     {
       pergunta: 'Como funciona o plano anual?',
@@ -94,8 +94,8 @@ export default {
         'Sim, nos planos pagos, com valor por firewall adicional por mês ({adicionais}). O plano Grátis é limitado a 1 firewall.',
     },
     {
-      pergunta: 'As empresas filhas pagam?',
-      resposta: 'Não. Só a empresa Pai assina. Empresas filhas são ilimitadas em todos os planos.',
+      pergunta: 'Os clientes pagam?',
+      resposta: 'Não. Só a administradora assina. Clientes são ilimitados em todos os planos.',
     },
     {
       pergunta: 'Como funciona o teste de {dias} dias do Pro?',

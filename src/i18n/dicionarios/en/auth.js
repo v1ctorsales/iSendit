@@ -60,4 +60,24 @@ export default {
     erroConexao: "Couldn't send the recovery email. Check your connection.",
     erroPadrao: "Couldn't send the recovery instructions.",
   },
+  convite: {
+    titulo: 'Create your password',
+    texto: '{administradora} invited {cliente} to iSendIt.',
+    subtitulo:
+      'With the email below and this password, you request firewall rules and objects and track every request.',
+    email: 'Email (your login)',
+    validando: 'Checking the invitation…',
+    invalidoTitulo: 'Invalid or expired invitation',
+    invalidoTexto:
+      'The link is valid for 7 days and works once. Ask your provider for a new invitation. If you have already created a password, sign in.',
+    invalidoToast: 'Invalid or expired invitation. Ask your provider for a new one.',
+    irLogin: 'Go to sign in',
+    criando: 'Creating your account…',
+    criar: 'Create password and sign in',
+    sucesso: 'Account created. Welcome to iSendIt!',
+    erroPadrao: 'Could not create the password.',
+    logadoTitulo: 'You are already signed in',
+    logadoTexto: 'To accept this invitation, sign out of the current account and open the link again.',
+    sair: 'Sign out',
+  },
 };

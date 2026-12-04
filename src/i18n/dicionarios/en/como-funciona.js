@@ -13,14 +13,14 @@ export default {
   passo: 'Step {n}',
   detalhes: [
     {
-      quem: 'Parent company (firewall team)',
+      quem: 'Provider (firewall team)',
       paragrafos: [
         'In the FortiGate console, run the export commands (below), save the output to a .txt file and import it into the matching location.',
         "Importing again replaces that location's interfaces and objects with the ones in the new file.",
       ],
     },
     {
-      quem: 'Child company (requester)',
+      quem: 'Client (requester)',
       paragrafos: [
         'For a rule: location, source and destination interfaces, objects, users and groups, ports and services, action (allow or deny), NAT, name, description and a note for whoever applies it.',
         'For an object: an IP address or subnet, an FQDN, or a group whose members already exist at that location.',
@@ -31,21 +31,21 @@ export default {
       quem: 'iSendIt',
       paragrafos: [
         'The request becomes an open task and a FortiOS CLI block, always in the same format: ports in uppercase, NAT only when the action is allow, and the description as the policy comment.',
-        'The parent company gets an email with the script and the request details.',
+        'The provider gets an email with the script and the request details.',
       ],
     },
     {
-      quem: 'Parent company (firewall team)',
+      quem: 'Provider (firewall team)',
       paragrafos: [
         'Review the script, copy it and apply it on the firewall. iSendIt never connects to the FortiGate: your team always applies the change.',
-        'Then update the task status: open, in progress, done or canceled. The child company sees the status in its own task list.',
+        'Then update the task status: open, in progress, done or canceled. The client sees the status in its own task list.',
       ],
     },
   ],
   papeisTitulo: 'Each side does its part',
   papeis: [
     {
-      titulo: 'For the requester (child company)',
+      titulo: 'For the requester (client)',
       itens: [
         'Requests rules and objects through a guided form.',
         'Picks real interfaces and objects, no need to memorize names.',
@@ -54,7 +54,7 @@ export default {
       ],
     },
     {
-      titulo: 'For the firewall team (parent company)',
+      titulo: 'For the firewall team (provider)',
       itens: [
         'Imports the config of each firewall (location).',
         'Gets every request by email, with the script ready.',

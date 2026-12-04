@@ -106,3 +106,20 @@ Não há notificação para a filha quando o status muda (nem e-mail, nem badge)
 - `Informacoes` → `POST getEmpresaInfo {uuid, destinataria}`: pai vê as filhas; filha vê a pai.
 - `PageAjuda`: contatos fixos e lorem ipsum.
 - `PagePlano` (`/signup`): preços fixos e WhatsApp. Não há fluxo de cadastro.
+
+## 12. Administradora cadastra um cliente (convite por e-mail, migration 009)
+```
+Configurações > Clientes > "Adicionar cliente" (nome, e-mail, idioma do convite)
+  → POST /api/account {type:'createCliente'}
+    → criar_cliente (conta pendente, senha aleatória, e-mail único sem diferenciar maiúsculas)
+    → token de convite (7 dias, segredo = JWT_SECRET + hash da senha aleatória) → Resend (no idioma escolhido, replyTo = Administradora)
+    → empresas.convite_enviado_em
+  ← { cliente, convite: { enviado } }  → toast + painel do cliente em Localidades ("Nova localidade para este cliente")
+Cliente abre /convite?token=…
+  → validateConvite → "Crie sua senha" → acceptConvite (grava a senha, convite_pendente = false, numa atualização só)
+  ← resposta de login → entra direto em /firewall
+Reenviar (painel ou "Esqueci minha senha" da conta pendente) → senha aleatória nova (o link anterior morre), 60 s entre envios,
+30 por hora por Administradora.
+Excluir (painel > zona de perigo, digitando o nome) → excluir_cliente: localidades ficam sem cliente (ou saem, com a caixa);
+tarefas ficam. O token do cliente excluído dá 401 no próximo `me` (logout).
+```

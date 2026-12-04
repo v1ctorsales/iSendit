@@ -1,5 +1,6 @@
+import { useEffect } from 'react';
 import { useSearchParams } from 'react-router-dom';
-import { FileUp, Info, MapPin, Network, SlidersHorizontal } from 'lucide-react';
+import { Info, MapPin, SlidersHorizontal, Users } from 'lucide-react';
 import { useAuth } from '@/contexts/AuthContext';
 import { PageContainer, PageHeader } from '@/components/layout/page-header';
 import { Label } from '@/components/ui/label';
@@ -9,17 +10,21 @@ import { useI18n } from '@/i18n';
 import { InformacoesTab } from './informacoes-tab';
 import { PreferenciasTab } from './preferencias-tab';
 import { LocalidadesTab } from './localidades-tab';
-import { InterfacesTab } from './interfaces-tab';
-import { ImportarTab } from './importar-tab';
+import { ClientesTab } from './clientes-tab';
 
 /** Abas (rótulo em configuracoes.abas.<value>). `roles` = quem vê (sem `roles` = todos). */
 const ABAS = [
   { value: 'informacoes', icon: Info, Component: InformacoesTab },
   { value: 'preferencias', icon: SlidersHorizontal, Component: PreferenciasTab },
+  { value: 'clientes', icon: Users, Component: ClientesTab, roles: ['pai'] },
   { value: 'localidades', icon: MapPin, Component: LocalidadesTab, roles: ['pai'] },
-  { value: 'interfaces', icon: Network, Component: InterfacesTab, roles: ['pai'] },
-  { value: 'importar', icon: FileUp, Component: ImportarTab, roles: ['pai'] },
 ];
+
+/**
+ * Abas antigas (Interfaces e Importar viraram seções do painel da localidade). Links salvos continuam valendo:
+ * ?aba=interfaces&localidade=X → aba Localidades com o painel de X na seção Interfaces (se X existir).
+ */
+const ABAS_ANTIGAS = { interfaces: 'interfaces', importar: 'importar' };
 
 export function ConfiguracoesPage() {
   const { role } = useAuth();
@@ -29,10 +34,22 @@ export function ConfiguracoesPage() {
 
   // Aba na URL (?aba=) para o refresh manter. Aba desconhecida ou sem permissão → Informações.
   const pedida = params.get('aba');
-  const ativa = abas.some((a) => a.value === pedida) ? pedida : abas[0].value;
+  const secaoAntiga = role === 'pai' ? ABAS_ANTIGAS[pedida] : undefined;
+  useEffect(() => {
+    if (!secaoAntiga) return;
+    setParams(
+      (prev) => {
+        const localidade = prev.get('localidade');
+        return localidade ? { aba: 'localidades', localidade, secao: secaoAntiga } : { aba: 'localidades' };
+      },
+      { replace: true }
+    );
+  }, [secaoAntiga, setParams]);
+
+  const ativa = secaoAntiga ? 'localidades' : abas.some((a) => a.value === pedida) ? pedida : abas[0].value;
 
   const setAba = (value) =>
-    // Trocar de aba descarta os filtros da aba anterior (ex.: ?localidade= de Interfaces).
+    // Trocar de aba descarta os filtros e o painel da aba anterior (?filha=, ?busca=, ?status=, ?localidade=, ?cliente=).
     setParams(value === abas[0].value ? {} : { aba: value }, { replace: true });
 
   return (

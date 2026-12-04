@@ -27,19 +27,19 @@ export default {
   passos: [
     {
       titulo: 'Importe o config',
-      texto: 'A empresa Pai importa o config exportado do FortiGate de cada localidade.',
+      texto: 'A administradora importa o config exportado do FortiGate de cada localidade.',
     },
     {
-      titulo: 'A filha faz o pedido',
+      titulo: 'O cliente faz o pedido',
       texto: 'Regra ou objeto, escolhendo interfaces e objetos que existem no firewall.',
     },
     {
       titulo: 'O script é gerado',
-      texto: 'O iSendIt monta o CLI do FortiOS e avisa a Pai por e-mail.',
+      texto: 'O iSendIt monta o CLI do FortiOS e avisa a administradora por e-mail.',
     },
     {
       titulo: 'Aplique e atualize',
-      texto: 'A Pai revisa, aplica no firewall e muda o status. A filha acompanha.',
+      texto: 'A administradora revisa, aplica no firewall e muda o status. O cliente acompanha.',
     },
   ],
 
@@ -47,16 +47,16 @@ export default {
     {
       pergunta: 'O que conta como firewall?',
       resposta:
-        'Cada localidade em que a empresa Pai importa o config de um FortiGate conta como um firewall gerenciado. É por esse número que o plano é cobrado.',
+        'Cada localidade em que a administradora importa o config de um FortiGate conta como um firewall gerenciado. É por esse número que o plano é cobrado.',
     },
     {
       pergunta: 'Preciso instalar algo no FortiGate?',
       resposta:
-        'Não. O iSendIt não se conecta ao firewall. Você exporta o config pelo console, importa o arquivo no iSendIt, e a empresa Pai aplica os scripts gerados como já faz hoje.',
+        'Não. O iSendIt não se conecta ao firewall. Você exporta o config pelo console, importa o arquivo no iSendIt, e a administradora aplica os scripts gerados como já faz hoje.',
     },
     {
-      pergunta: 'A empresa filha paga?',
-      resposta: 'Não. Só a empresa Pai assina. Empresas filhas são ilimitadas e não custam nada em nenhum plano.',
+      pergunta: 'O cliente paga?',
+      resposta: 'Não. Só a administradora assina. Clientes são ilimitados e não custam nada em nenhum plano.',
     },
     {
       pergunta: 'Funciona com outros fabricantes?',
@@ -105,7 +105,7 @@ export default {
       texto:
         'Quem pede escolhe interfaces e objetos que existem no FortiGate. Quem administra recebe o script FortiOS padronizado, aplica e atualiza o status.',
       verComoFunciona: 'Ver como funciona',
-      semCartao: 'Sem cartão. Empresas filhas não pagam.',
+      semCartao: 'Sem cartão. Clientes não pagam.',
     },
     problema: {
       eyebrow: 'O problema',
@@ -161,9 +161,9 @@ export default {
       emDesenvolvimento: 'Em desenvolvimento',
     },
     filhas: {
-      titulo: 'Empresas filhas ilimitadas, em todos os planos',
+      titulo: 'Clientes ilimitados, em todos os planos',
       texto:
-        'Só a empresa Pai paga. Convide quantos clientes, filiais ou áreas precisar: cada empresa filha tem o próprio acesso para pedir e acompanhar, sem custo.',
+        'Só a administradora paga. Convide quantos clientes, filiais ou áreas precisar: cada cliente tem o próprio acesso para pedir e acompanhar, sem custo.',
     },
     precos: {
       eyebrow: 'Preços',

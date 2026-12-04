@@ -24,7 +24,7 @@ export default {
       adicional: 'Extra firewall / month',
       precoEfetivo: 'Effective price per firewall / month',
       filhas: 'Clients and branches',
-      usuariosPai: 'Team users',
+      usuariosPai: 'Provider users',
       tarefasPorMes: 'Tasks per month',
       historico: 'Task history',
       nucleo: 'Config import, requests and FortiOS script',

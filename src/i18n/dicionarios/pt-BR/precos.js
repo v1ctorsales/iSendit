@@ -31,7 +31,7 @@ export default {
     },
     email: {
       titulo: 'Aviso por e-mail',
-      texto: 'A empresa Pai recebe o pedido com o script assim que ele é enviado.',
+      texto: 'A administradora recebe o pedido com o script assim que ele é enviado.',
     },
     status: {
       titulo: 'Status da tarefa',
@@ -42,7 +42,7 @@ export default {
       texto: 'Os pedidos ficam registrados, com data, localidade e quem pediu.',
     },
     filhas: {
-      titulo: 'Empresas filhas ilimitadas',
+      titulo: 'Clientes ilimitados',
       texto: 'Convide todos os clientes, filiais ou áreas sem custo adicional.',
     },
     responsivo: {
@@ -52,7 +52,7 @@ export default {
     usuarios: { titulo: 'Vários usuários por empresa' },
     aprovacao: { titulo: 'Aprovação antes de aplicar' },
     auditoria: { titulo: 'Exportação de auditoria (CSV/PDF)' },
-    marcaPai: { titulo: 'Logo e cores da Pai na tela da filha' },
+    marcaPai: { titulo: 'Logo e cores da administradora na tela do cliente' },
     dominio: { titulo: 'Domínio próprio' },
     sso: { titulo: 'SSO' },
     api: { titulo: 'API' },
@@ -72,16 +72,16 @@ export default {
     porFirewall: '{valor} por firewall{sufixo}',
     mensalidades: '{n} mensalidades',
     firewalls: { one: '1 firewall', other: 'Até {n} firewalls' },
-    filhasIlimitadas: 'Empresas filhas ilimitadas',
-    usuarios: { one: '{n} usuário da Pai', other: '{n} usuários da Pai' },
+    filhasIlimitadas: 'Clientes ilimitados',
+    usuarios: { one: '{n} usuário da administradora', other: '{n} usuários da administradora' },
     usuariosIlimitados: 'Usuários ilimitados',
     tarefas: '{n} tarefas por mês',
     tarefasIlimitadas: 'Tarefas ilimitadas',
     historico: 'Histórico: {valor}',
     adicional: 'Firewall adicional: {valor}/mês',
-    compacto: '{firewalls} · filhas ilimitadas',
+    compacto: '{firewalls} · clientes ilimitados',
     emBreve: {
-      pro: ['Aprovação e exportação de auditoria', 'Logo e cores da Pai na tela da filha'],
+      pro: ['Aprovação e exportação de auditoria', 'Logo e cores da administradora na tela do cliente'],
       enterprise: ['Aprovação e exportação de auditoria', 'Logo, cores e domínio próprio', 'SSO e API'],
     },
   },

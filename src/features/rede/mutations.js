@@ -1,4 +1,5 @@
 import { useMutation, useQueryClient } from '@tanstack/react-query';
+import { toast } from 'sonner';
 import { useAuth } from '@/contexts/AuthContext';
 import { traduzirAgora } from '@/i18n/nucleo';
 import { api } from '@/lib/api';
@@ -10,7 +11,8 @@ import { chaves } from '@/lib/query-keys';
  * Erros lançam Error com `status` (409 = nome duplicado, 404 = não existe mais).
  *
  * Invalidação (o que cada escrita muda no servidor):
- * - localidade criada: a lista de localidades;
+ * - localidade criada: a lista de localidades, o `me` (contagem de localidades por Filha) e os clientes (localidades de cada um);
+ * - localidade atualizada (nome e Filha): otimista na lista; localidades, `me`, clientes e, se o nome mudou, o mesmo do renomear;
  * - localidade renomeada ou excluída: localidades, interfaces e objetos daquela localidade (nome antigo e
  *   novo) e as tarefas (renomear_localidade muda `tasks.localidade`);
  * - interface criada, renomeada ou excluída: as interfaces da localidade;
@@ -34,6 +36,8 @@ const atualizarLista = (queryClient, chave, fn) =>
 /** Tudo que depende do nome de uma localidade. */
 function invalidarLocalidade(queryClient, uuid, ...nomes) {
   queryClient.invalidateQueries({ queryKey: chaves.localidades(uuid) });
+  queryClient.invalidateQueries({ queryKey: chaves.me(uuid) });
+  queryClient.invalidateQueries({ queryKey: chaves.clientes(uuid) });
   for (const nome of nomes) {
     queryClient.invalidateQueries({ queryKey: chaves.interfaces(uuid, nome) });
     queryClient.invalidateQueries({ queryKey: chaves.objetos(uuid, nome) });
@@ -42,24 +46,78 @@ function invalidarLocalidade(queryClient, uuid, ...nomes) {
   queryClient.invalidateQueries({ queryKey: chaves.tarefa(uuid) });
 }
 
-/** `type`: 'localidades' | 'interfaces'. mutateAsync({ nome, localidade? }). */
+/**
+ * `type`: 'localidades' | 'interfaces'. mutateAsync({ nome, localidade?, filha? }).
+ * `filha` (obrigatória para localidades): uuid da empresa Filha dona da localidade nova.
+ */
 export function useCriarItem(type) {
   const { uuid } = useAuth();
   const queryClient = useQueryClient();
   return useMutation({
-    mutationFn: ({ nome, localidade }) =>
+    mutationFn: ({ nome, localidade, filha }) =>
       api(
         ENDPOINT[type],
         'create',
-        { nome, ...comLocalidade(type, localidade) },
+        { nome, ...comLocalidade(type, localidade), ...(type === 'localidades' ? { filha } : {}) },
         {
           fallback: `app.erros.adicionar.${type}`,
         }
       ),
-    onSuccess: (_data, { nome, localidade }) => {
+    onSuccess: (_data, { nome, localidade, filha }) => {
       const chave = chaveDaLista(uuid, type, localidade);
-      atualizarLista(queryClient, chave, (lista) => [...lista, { nome }]);
+      const novo = type === 'localidades' ? { nome, filha: filha ? { uuid: filha, nome: null } : null } : { nome };
+      atualizarLista(queryClient, chave, (lista) => [...lista, novo]);
       queryClient.invalidateQueries({ queryKey: chave });
+      if (type === 'localidades') {
+        queryClient.invalidateQueries({ queryKey: chaves.me(uuid) });
+        queryClient.invalidateQueries({ queryKey: chaves.clientes(uuid) });
+      }
+    },
+  });
+}
+
+/** Erros que a tela mostra no próprio campo (nome duplicado, Filha inválida, validação): sem toast. */
+export const erroDeCampo = (err) => err?.status === 409 || err?.code === 'filha_invalida' || err?.code === 'validacao';
+
+/**
+ * Pai salva nome e Filha da localidade num pedido só (`localidades.update`, uma transação no banco).
+ * Otimista: a linha muda na hora; em erro, volta ao que era (toast, menos para erros de campo, que a tela mostra).
+ * mutateAsync({ nome, novoNome, filha }) → { nome, filha, filhaAnterior, interfaces, objetos, tarefas }.
+ */
+export function useAtualizarLocalidade() {
+  const { uuid } = useAuth();
+  const queryClient = useQueryClient();
+  const chave = chaves.localidades(uuid);
+  return useMutation({
+    mutationFn: ({ nome, novoNome, filha }) =>
+      api('localidades', 'update', { nome, novoNome, filha }, { fallback: 'app.erros.atualizarLocalidade' }),
+    onMutate: async ({ nome, novoNome, filha }) => {
+      await queryClient.cancelQueries({ queryKey: chave });
+      const anterior = queryClient.getQueryData(chave);
+      atualizarLista(queryClient, chave, (lista) =>
+        lista.map((item) =>
+          item.nome === nome
+            ? {
+                ...item,
+                nome: novoNome,
+                filha: { uuid: filha, nome: item.filha?.uuid === filha ? item.filha.nome : null },
+              }
+            : item
+        )
+      );
+      return { anterior };
+    },
+    onError: (err, _vars, contexto) => {
+      if (contexto?.anterior !== undefined) queryClient.setQueryData(chave, contexto.anterior);
+      if (!erroDeCampo(err)) toast.error(err.message || traduzirAgora('app.erros.atualizarLocalidade'));
+    },
+    onSuccess: (_data, { nome, novoNome }) => {
+      if (novoNome !== nome) invalidarLocalidade(queryClient, uuid, nome, novoNome);
+    },
+    onSettled: () => {
+      queryClient.invalidateQueries({ queryKey: chave });
+      queryClient.invalidateQueries({ queryKey: chaves.me(uuid) });
+      queryClient.invalidateQueries({ queryKey: chaves.clientes(uuid) });
     },
   });
 }
@@ -115,7 +173,7 @@ export function useExcluirItem(type) {
 /**
  * Importa o config do FortiGate para a localidade. O arquivo vai como texto no JSON.
  * A API APAGA as interfaces e os objetos de import da localidade e grava os do arquivo.
- * mutateAsync({ file, localidade }) → { interfaces: string[], objetos: string[] }.
+ * mutateAsync({ file, localidade }) → { interfaces: string[], objetos: string[], objetosDeTarefaMantidos: number }.
  */
 export function useImportarConfig() {
   const { uuid } = useAuth();
@@ -139,6 +197,7 @@ export function useImportarConfig() {
       return {
         interfaces: Array.isArray(data.interfaces) ? data.interfaces : [],
         objetos: Array.isArray(data.objetos) ? data.objetos : [],
+        objetosDeTarefaMantidos: Number(data.objetosDeTarefaMantidos) || 0,
       };
     },
     onSuccess: (_data, { localidade }) => {
