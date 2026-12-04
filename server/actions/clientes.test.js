@@ -23,7 +23,10 @@ vi.mock('../mailer.js', async (original) => ({
 }));
 
 import { assinarConvite, assinarReset, assinarSessao } from '../auth.js';
+import { cifrarLinha } from '../campos-cifrados.js';
+import { indiceEmail } from '../cripto.js';
 import { chamar } from '../test/chamar.js';
+import { claro, linhasCriptoChaves, textoPuroNoBanco } from '../test/cripto-banco.js';
 import account from '../../api/account.js';
 import tasks from '../../api/tasks.js';
 import { emailDeConvite } from './clientes.js';
@@ -54,6 +57,8 @@ const tk = { admA: assinarSessao(admA), admB: assinarSessao(admB), ativo: assina
 
 function semear() {
   db().reset({
+    // Impressões das chaves de teste (010): sem elas, toda escrita cifrada dá 500 configuracao.
+    cripto_chaves: linhasCriptoChaves(),
     empresas: [
       { id: 1, ...admA, senha: HASH, convite_pendente: false, convite_enviado_em: null },
       { id: 2, ...admB, senha: HASH, convite_pendente: false, convite_enviado_em: null },
@@ -173,7 +178,7 @@ describe('createCliente', () => {
       cliente: { nome: 'Cliente Novo', email: 'novo@cliente.example', status: 'pendente', localidades: [] },
       convite: { enviado: true },
     });
-    const c = empresa(r.body.cliente.uuid);
+    const c = claro('empresas', empresa(r.body.cliente.uuid));
     expect(c).toMatchObject({
       email: 'novo@cliente.example',
       destinataria: false,
@@ -479,5 +484,74 @@ describe('e-mail do convite', () => {
     expect(e.html).not.toContain('<b>MSP</b>');
     expect(e.text).toContain('http://l/convite?token=a"b');
     expect(e.text).toContain('Se você não esperava este convite, ignore este e-mail.');
+  });
+});
+
+describe('e-mails cifrados (010)', () => {
+  const LEGADO = { tasks: [1], objetos: [30] };
+  const cifrarEmpresas = () => {
+    db().tabelas.empresas = db().tabelas.empresas.map((e) => cifrarLinha('empresas', e));
+  };
+
+  it('createCliente grava o e-mail cifrado com o hash normalizado; nada em texto puro', async () => {
+    cifrarEmpresas();
+    const r = await acc(novo, tk.admA);
+    expect(r).toMatchObject({ status: 200, body: { cliente: { email: 'novo@cliente.example' } } });
+    const c = empresa(r.body.cliente.uuid);
+    expect(c.email).toMatch(/^enc:v1:/);
+    expect(c.email_hash).toBe(indiceEmail('NOVO@cliente.example'));
+    expect(JSON.stringify(db().linhas('empresas'))).not.toContain('cliente.example');
+    expect(textoPuroNoBanco(db(), { ignorar: LEGADO })).toEqual([]);
+    expect(db().log.filter((l) => l.rpc === 'criar_cliente')).toEqual([]);
+    expect(emails[0]).toMatchObject({ to: 'novo@cliente.example', replyTo: 'noc@msp-a.example' });
+  });
+
+  it.each([
+    ['cifrado', true],
+    ['legado', false],
+  ])('e-mail em uso (%s, em maiúsculas) = 409 e nada criado', async (_, cifrar) => {
+    if (cifrar) cifrarEmpresas();
+    const antes = db().linhas('empresas').length;
+    for (const email of ['ATIVO@cliente.example', ' noc@MSP-b.example', 'b@cliente.example']) {
+      expect(await acc({ ...novo, email }, tk.admA)).toMatchObject({ status: 409, body: { code: 'email_em_uso' } });
+    }
+    expect(db().linhas('empresas')).toHaveLength(antes);
+  });
+
+  it('listClientes, me, validateConvite e updateCliente com e-mails cifrados', async () => {
+    cifrarEmpresas();
+    const lista = await acc({ type: 'listClientes' }, tk.admA);
+    expect(lista.body.map((c) => c.email)).toEqual(['ativo@cliente.example', 'pend@cliente.example']);
+    const me = await acc({ type: 'me' }, tk.ativo);
+    expect(me.body).toMatchObject({ email: 'ativo@cliente.example', pai: { email: 'noc@msp-a.example' } });
+
+    const up = await acc({ type: 'updateCliente', uuid: CLI_PEND, email: 'Trocado@Cliente.example' }, tk.admA);
+    expect(up).toMatchObject({ status: 200, body: { cliente: { email: 'trocado@cliente.example' } } });
+    const c = empresa(CLI_PEND);
+    expect(c.email).toMatch(/^enc:v1:/);
+    expect(c.email_hash).toBe(indiceEmail('trocado@cliente.example'));
+    expect(emails.at(-1).to).toBe('trocado@cliente.example');
+
+    const v = await acc({ type: 'validateConvite', token: linkDo(emails.at(-1)) });
+    expect(v.body).toMatchObject({ valid: true, email: 'trocado@cliente.example', administradora: 'MSP A' });
+    expect(textoPuroNoBanco(db(), { ignorar: LEGADO })).toEqual([]);
+  });
+
+  it('esqueci a senha de conta pendente cifrada reenvia o convite para o e-mail decifrado', async () => {
+    cifrarEmpresas();
+    vi.setSystemTime(AGORA + 60 * 1000);
+    const r = await acc({ type: 'forgotPassword', email: 'PEND@cliente.example' });
+    expect(r.status).toBe(200);
+    expect(emails).toHaveLength(1);
+    expect(emails[0]).toMatchObject({ to: 'pend@cliente.example', tipo: 'convite', replyTo: 'noc@msp-a.example' });
+  });
+
+  it('aceitar o convite de conta cifrada entra pelo login sem diferenciar maiúsculas', async () => {
+    cifrarEmpresas();
+    const token = assinarConvite({ uuid: CLI_PEND, senhaHash: empresa(CLI_PEND).senha });
+    expect((await acc({ type: 'acceptConvite', token, newPassword: 'minha-senha' })).status).toBe(200);
+    const login = await acc({ type: 'login', username: ' Pend@Cliente.Example', password: 'minha-senha' });
+    expect(login).toMatchObject({ status: 200, body: { uuid: CLI_PEND } });
+    expect(claro('empresas', empresa(CLI_PEND)).email).toBe('pend@cliente.example');
   });
 });

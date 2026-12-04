@@ -1,5 +1,7 @@
 import { z } from 'zod';
 import { exigirLocalidade } from '../acesso.js';
+import { decifrarLinha, decifrarLinhas, paraGravar } from '../campos-cifrados.js';
+import { indiceObjeto } from '../cripto.js';
 import { HttpError } from '../http.js';
 import { enviarEmail, escapeHtml } from '../mailer.js';
 import { cidrToMask } from '../net.js';
@@ -22,11 +24,14 @@ const COLUNAS_LISTA = {
   filha: 'id, created_at, type, nome, localidade, status',
 };
 
-/** Campos do detalhe. A Filha não recebe o script (como antes). */
+/**
+ * Campos do detalhe. A Filha não recebe o script (como antes). As colunas de CAMPOS.tasks vêm cifradas e passam por
+ * `decifrarLinha` (a `mascara` volta como número; `mascara_cifrada` não aparece na resposta).
+ */
 const COLUNAS_DETALHE_COMUNS =
   'id, created_at, status, type, nome, descricao, observacao, localidade, empresa_origem, empresa_destino, ' +
   'porta, nat, acao, interface_origem, interface_destino, objeto_origem, objeto_destino, user, grupo, ' +
-  'ip, mascara, fqdn, membros';
+  'ip, mascara, mascara_cifrada, fqdn, membros';
 const COLUNAS_DETALHE = {
   pai: `${COLUNAS_DETALHE_COMUNS}, script, script_formato`,
   filha: COLUNAS_DETALHE_COMUNS,
@@ -128,7 +133,9 @@ async function filhaEPai(sessao) {
     .in('uuid', ids);
   if (error) throw falhaNoBanco('Erro ao obter as empresas da tarefa', error);
 
-  const filha = data?.find((e) => e.uuid === sessao.sub);
+  // E-mails cifrados (empresas.email): `autor` da tarefa = e-mail da Filha; `to` do aviso = e-mail da Pai.
+  const empresas = decifrarLinhas('empresas', data);
+  const filha = empresas.find((e) => e.uuid === sessao.sub);
   if (!filha) throw new HttpError(404, 'empresa.naoEncontrada', 'nao_encontrada');
   if (!filha.empresaPai_uuid) {
     throw new HttpError(403, 'empresa.semPai', 'sem_pai');
@@ -136,7 +143,7 @@ async function filhaEPai(sessao) {
   if (filha.empresaPai_uuid !== sessao.pai) {
     throw new HttpError(401, 'empresa.dadosMudaram', 'sessao_invalida');
   }
-  const pai = data.find((e) => e.uuid === filha.empresaPai_uuid);
+  const pai = empresas.find((e) => e.uuid === filha.empresaPai_uuid);
   if (!pai) throw new HttpError(403, 'empresa.paiNaoEncontrada', 'sem_pai');
 
   return { filha, pai };
@@ -304,7 +311,7 @@ export const tasksActions = {
         .maybeSingle();
       if (error) throw falhaNoBanco('Erro ao buscar a tarefa', error);
       if (!data) throw new HttpError(404, 'tarefas.naoEncontrada', 'nao_encontrada');
-      return { task: data };
+      return { task: decifrarLinha('tasks', data) };
     },
   },
 
@@ -319,36 +326,32 @@ export const tasksActions = {
 
       const script = buildPolicyScript({ ...input, interfaceOrigem, interfaceDestino });
 
-      const { data: tarefa, error } = await supabase
-        .from('tasks')
-        .insert([
-          {
-            status: 'aberto',
-            autor: filha.email,
-            nome: input.nomeRegra,
-            descricao: input.desc,
-            observacao: input.obs,
-            type: 'regrafw',
-            porta: input.porta,
-            nat: natBinary,
-            interface_origem: interfaceOrigem,
-            interface_destino: interfaceDestino,
-            objeto_origem: input.objetoorigem,
-            objeto_destino: input.objetodestino,
-            user: input.objetouser,
-            grupo: input.objetogrupo,
-            acao: input.action === 'accept' ? 1 : 0,
-            localidade: input.localidade,
-            empresa_origem: filha.nome,
-            empresa_destino: pai.nome,
-            empresa_origem_uuid: sessao.sub,
-            empresa_destino_uuid: pai.uuid,
-            script,
-            script_formato: 'texto',
-          },
-        ])
-        .select('id')
-        .single();
+      // O script é gerado do texto puro (server/fortios não muda); a linha é cifrada só para gravar.
+      const linhaRegra = await paraGravar(supabase, 'tasks', {
+        status: 'aberto',
+        autor: filha.email,
+        nome: input.nomeRegra,
+        descricao: input.desc,
+        observacao: input.obs,
+        type: 'regrafw',
+        porta: input.porta,
+        nat: natBinary,
+        interface_origem: interfaceOrigem,
+        interface_destino: interfaceDestino,
+        objeto_origem: input.objetoorigem,
+        objeto_destino: input.objetodestino,
+        user: input.objetouser,
+        grupo: input.objetogrupo,
+        acao: input.action === 'accept' ? 1 : 0,
+        localidade: input.localidade,
+        empresa_origem: filha.nome,
+        empresa_destino: pai.nome,
+        empresa_origem_uuid: sessao.sub,
+        empresa_destino_uuid: pai.uuid,
+        script,
+        script_formato: 'texto',
+      });
+      const { data: tarefa, error } = await supabase.from('tasks').insert([linhaRegra]).select('id').single();
       if (error) throw falhaNoBanco('Erro ao salvar a tarefa de regra', error);
 
       const e = textosDoEmail(pai);
@@ -393,56 +396,53 @@ export const tasksActions = {
       // Empresas, acesso à localidade e duplicidade em paralelo. A duplicidade usa a Pai do token; filhaEPai
       // confere que é a mesma do banco (senão 401), então o resultado vale. O 404 de acesso vem antes do 409:
       // sem acesso, a Filha nunca descobre que o objeto existe numa localidade de outra Filha.
+      // O nome do objeto é cifrado: a busca é pelo índice cego (`nome_hash`) e, para linhas legadas ainda sem hash,
+      // pelo nome em texto puro.
       const duplicado = async () => {
         if (!sessao.pai) return false;
-        const { data, error } = await supabase
-          .from('objetos')
-          .select('id')
-          .eq('empresa', sessao.pai)
-          .eq('localidade', localidade)
-          .eq('nome', nomeObj)
-          .limit(1);
+        const base = () =>
+          supabase.from('objetos').select('id').eq('empresa', sessao.pai).eq('localidade', localidade).limit(1);
+        const [porHash, legado] = await Promise.all([
+          base().eq('nome_hash', indiceObjeto(sessao.pai, nomeObj)),
+          base().eq('nome', nomeObj).is('nome_hash', null),
+        ]);
+        const error = porHash.error || legado.error;
         if (error) throw falhaNoBanco('Erro ao verificar objeto duplicado', error);
-        return Boolean(data?.length);
+        return Boolean(porHash.data?.length || legado.data?.length);
       };
       const [{ filha, pai }, , jaExiste] = await filhaEPaiComAcesso(sessao, localidade, duplicado());
       if (jaExiste) throw new HttpError(409, 'tarefas.objetoDuplicado', 'duplicado');
 
       const script = buildObjetoScript(input);
 
-      const { data: tarefa, error } = await supabase
-        .from('tasks')
-        .insert([
-          {
-            status: 'aberto',
-            autor: filha.email,
-            nome: nomeObj,
-            descricao: input.desc,
-            ip: ehIp ? input.ip : '',
-            // B9: a máscara só existe para IP (coluna smallint).
-            mascara: ehIp ? Number(input.masc.replace('/', '')) : null,
-            observacao: input.obs,
-            type: formType,
-            fqdn: formType === 'fqdn' ? input.fqdn : '',
-            membros: formType === 'addressGroup' ? separarLista(input.membros).join(', ') : '',
-            localidade,
-            empresa_origem: filha.nome,
-            empresa_destino: pai.nome,
-            empresa_origem_uuid: sessao.sub,
-            empresa_destino_uuid: pai.uuid,
-            script,
-            script_formato: 'texto',
-          },
-        ])
-        .select('id')
-        .single();
+      const linhaObjeto = await paraGravar(supabase, 'tasks', {
+        status: 'aberto',
+        autor: filha.email,
+        nome: nomeObj,
+        descricao: input.desc,
+        ip: ehIp ? input.ip : '',
+        // B9: a máscara só existe para IP (coluna smallint).
+        mascara: ehIp ? Number(input.masc.replace('/', '')) : null,
+        observacao: input.obs,
+        type: formType,
+        fqdn: formType === 'fqdn' ? input.fqdn : '',
+        membros: formType === 'addressGroup' ? separarLista(input.membros).join(', ') : '',
+        localidade,
+        empresa_origem: filha.nome,
+        empresa_destino: pai.nome,
+        empresa_origem_uuid: sessao.sub,
+        empresa_destino_uuid: pai.uuid,
+        script,
+        script_formato: 'texto',
+      });
+      const { data: tarefa, error } = await supabase.from('tasks').insert([linhaObjeto]).select('id').single();
       if (error) throw falhaNoBanco('Erro ao salvar a tarefa de objeto', error);
 
       // O objeto entra no inventário já na abertura (para aparecer no autocomplete), marcado como
       // de tarefa (B14): o import o mantém enquanto a tarefa estiver aberta/em andamento, e cancelar
       // a tarefa o remove.
       const { error: erroObjeto } = await supabase.from('objetos').insert([
-        {
+        await paraGravar(supabase, 'objetos', {
           nome: nomeObj,
           ...(formType === 'addressGroup' ? { tipo: 'origem/destino' } : {}),
           info: infoDoObjeto(input),
@@ -450,7 +450,7 @@ export const tasksActions = {
           empresa: pai.uuid,
           origem: 'tarefa',
           tarefa_id: tarefa.id,
-        },
+        }),
       ]);
       if (erroObjeto) {
         console.error(

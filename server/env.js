@@ -5,7 +5,9 @@
  * inteiro. Em vez disso, os nomes que faltam ficam em `variaveisFaltando`, aparecem no log uma
  * vez e o `defineEndpoint` responde 500 ("Servidor sem configuração") a toda requisição.
  * As de e-mail são opcionais (`{ opcional: true }`): sem elas, só o envio de e-mail falha.
+ * As de criptografia de campos (CRIPTO_*) são obrigatórias e validadas em server/cripto-chaves.js (docs/cripto.md).
  */
+import { lerChavesCripto } from './cripto-chaves.js';
 
 const DEFINICOES = [
   ['SUPABASE_URL', 'NEXT_PUBLIC_SUPABASE_URL'],
@@ -29,6 +31,18 @@ for (const [nome, fallback, opcoes] of DEFINICOES) {
   else if (opcoes?.opcional) opcionaisFaltando.push(nome);
   else faltando.push(opcoes?.soFallback ? fallback : fallback ? `${nome} (ou ${fallback})` : nome);
 }
+
+// Chaves de criptografia de campos: formato, 32 bytes, kid ativo presente. Só o nome e o motivo vão para a lista.
+const cripto = lerChavesCripto(process.env);
+faltando.push(...cripto.problemas);
+
+/** Chaves decodificadas (Buffers). Nunca logar. Usadas só por server/cripto.js. */
+export const chavesCripto = Object.freeze({
+  chaves: cripto.chaves,
+  ativa: cripto.ativa,
+  indice: cripto.indice,
+  indiceAnterior: cripto.indiceAnterior,
+});
 
 /** Nomes das variáveis que faltam (vazio = tudo certo). */
 export const variaveisFaltando = Object.freeze(faltando);

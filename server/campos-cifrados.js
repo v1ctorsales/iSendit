@@ -1,0 +1,142 @@
+import { conferirImpressoes, criptoPadrao, ehCifrado } from './cripto.js';
+import { falhaNoBanco } from './supabase.js';
+
+/**
+ * Mapa ÚNICO das colunas cifradas (docs/cripto.md). Toda escrita e leitura delas passa por `cifrarLinha` /
+ * `decifrarLinha`: as ações não chamam `cifrar` coluna a coluna. O script de backfill (scripts/cripto.mjs) e os
+ * testes (varredura do banco falso) usam o mesmo mapa.
+ *
+ * Ficam LEGÍVEIS no banco, de propósito: nomes de localidade e as colunas `localidade`, `interfaces.nome`, `tasks.nome`
+ * (a busca usa), `empresa_origem`/`empresa_destino`, `empresas.nome`, status, type, nat, acao, script_formato, datas e uuids.
+ *
+ * `tasks.mascara` é smallint (não cabe texto cifrado): o valor vai para `mascara_cifrada` (texto) e `mascara` fica null.
+ */
+export const CAMPOS = Object.freeze({
+  tasks: Object.freeze([
+    'ip',
+    'mascara_cifrada',
+    'membros',
+    'fqdn',
+    'porta',
+    'interface_origem',
+    'interface_destino',
+    'objeto_origem',
+    'objeto_destino',
+    'descricao',
+    'observacao',
+    'user',
+    'grupo',
+    'script',
+    'autor',
+  ]),
+  objetos: Object.freeze(['nome', 'info']),
+  empresas: Object.freeze(['email']),
+});
+
+/** Índices cegos: coluna do hash e a coluna de origem. */
+export const INDICES = Object.freeze({
+  empresas: { hash: 'email_hash', origem: 'email' },
+  objetos: { hash: 'nome_hash', origem: 'nome' },
+});
+
+const vazio = (v) => v === null || v === undefined || v === '';
+
+function calcularIndice(tabela, valor, linha, cripto) {
+  if (vazio(valor)) return null;
+  if (tabela === 'empresas') return cripto.indiceEmail(valor);
+  return cripto.indiceObjeto(linha.empresa, valor);
+}
+
+/**
+ * Linha em texto puro → linha para gravar: colunas de CAMPOS cifradas, índice cego calculado (objetos precisam de
+ * `empresa` na linha), `mascara` → `mascara_cifrada`. Só mexe nas colunas presentes na linha.
+ */
+export function cifrarLinha(tabela, linha, cripto = criptoPadrao) {
+  const campos = CAMPOS[tabela];
+  if (!campos) throw new Error(`tabela sem campos cifrados: ${tabela}`);
+  const saida = { ...linha };
+  if (tabela === 'tasks' && 'mascara' in saida) {
+    const m = saida.mascara;
+    saida.mascara = null;
+    saida.mascara_cifrada = vazio(m) ? null : String(m);
+  }
+  const indice = INDICES[tabela];
+  if (indice && indice.origem in saida)
+    saida[indice.hash] = calcularIndice(tabela, saida[indice.origem], saida, cripto);
+  for (const coluna of campos) {
+    if (coluna in saida) saida[coluna] = cripto.cifrar(saida[coluna], { tabela, coluna });
+  }
+  return saida;
+}
+
+/**
+ * Linha lida do banco → texto puro. Valores legados (sem o prefixo) passam como estão. Em `tasks`, `mascara` volta
+ * como número (de `mascara_cifrada` quando existir, senão a legada) e `mascara_cifrada` sai da linha.
+ * Valor que não decifra lança CriptoError (nunca devolve lixo nem o texto cifrado).
+ */
+export function decifrarLinha(tabela, linha, cripto = criptoPadrao) {
+  if (!linha) return linha;
+  const saida = { ...linha };
+  for (const coluna of CAMPOS[tabela]) {
+    if (coluna in saida) saida[coluna] = cripto.decifrar(saida[coluna], { tabela, coluna, id: linha.id });
+  }
+  if (tabela === 'tasks' && 'mascara_cifrada' in saida) {
+    if (!vazio(saida.mascara_cifrada)) saida.mascara = Number(saida.mascara_cifrada);
+    delete saida.mascara_cifrada;
+  }
+  return saida;
+}
+
+export const decifrarLinhas = (tabela, linhas, cripto = criptoPadrao) =>
+  (linhas ?? []).map((l) => decifrarLinha(tabela, l, cripto));
+
+/**
+ * O que falta cifrar numa linha lida do banco (legado): `{}` se nada. Colunas em texto puro não vazias são cifradas,
+ * o índice cego faltando é calculado (a partir do valor decifrado) e `mascara` vai para `mascara_cifrada`.
+ * Usado pelo backfill e pelo import (idempotente: rodar de novo devolve `{}`).
+ */
+export function pendenciasDaLinha(tabela, linha, cripto = criptoPadrao) {
+  const patch = {};
+  for (const coluna of CAMPOS[tabela]) {
+    const v = linha[coluna];
+    if (coluna in linha && !vazio(v) && !ehCifrado(v)) patch[coluna] = cripto.cifrar(v, { tabela, coluna });
+  }
+  if (tabela === 'tasks' && !vazio(linha.mascara) && vazio(linha.mascara_cifrada)) {
+    patch.mascara_cifrada = cripto.cifrar(String(linha.mascara), { tabela, coluna: 'mascara_cifrada' });
+    patch.mascara = null;
+  }
+  const indice = INDICES[tabela];
+  if (indice && vazio(linha[indice.hash])) {
+    const claro = cripto.decifrar(linha[indice.origem], { tabela, coluna: indice.origem, id: linha.id });
+    const hash = calcularIndice(tabela, claro, linha, cripto);
+    if (hash) patch[indice.hash] = hash;
+  }
+  return patch;
+}
+
+/**
+ * Antes do import de uma localidade: cifra e indexa os objetos legados (texto puro, sem `nome_hash`) dela, para a regra
+ * "objeto de tarefa mantido" achá-los pelo hash. Mesma rotina do backfill, idempotente. Guarda otimista: só grava se a
+ * linha ainda está sem hash.
+ */
+export async function garantirObjetosCifrados(supabase, empresa, localidade, cripto = criptoPadrao) {
+  const { data, error } = await supabase
+    .from('objetos')
+    .select('id, nome, info, empresa, nome_hash')
+    .eq('empresa', empresa)
+    .eq('localidade', localidade)
+    .is('nome_hash', null);
+  if (error) throw falhaNoBanco('Erro ao ler os objetos legados', error);
+  for (const linha of data ?? []) {
+    const patch = pendenciasDaLinha('objetos', linha, cripto);
+    if (!Object.keys(patch).length) continue;
+    const { error: e } = await supabase.from('objetos').update(patch).eq('id', linha.id).is('nome_hash', null);
+    if (e) throw falhaNoBanco('Erro ao cifrar os objetos legados', e);
+  }
+}
+
+/** Confere as impressões (cache por instância) e cifra a linha: a forma de toda escrita cifrada nas ações. */
+export async function paraGravar(supabase, tabela, linha) {
+  await conferirImpressoes(supabase);
+  return cifrarLinha(tabela, linha);
+}

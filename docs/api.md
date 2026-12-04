@@ -20,7 +20,11 @@ api/
   interfaces.js    list | create | rename | delete
   objetos.js       list
 server/
-  env.js           variáveis de ambiente (validadas no carregamento)
+  env.js           variáveis de ambiente (validadas no carregamento; as CRIPTO_* via cripto-chaves.js)
+  cripto.js        AES-256-GCM (cifrar/decifrar, CriptoError), índices cegos (indiceEmail, indiceObjeto), conferirImpressoes
+  cripto-chaves.js leitura e validação das variáveis CRIPTO_* (só nomes nos erros)
+  campos-cifrados.js  CAMPOS (o mapa único das colunas cifradas), cifrarLinha, decifrarLinha(s), paraGravar, garantirObjetosCifrados
+  empresas-por-email.js  busca de empresa por e-mail (email_hash e, no legado sem hash, o texto puro)
   supabase.js      cliente único com a service role + falhaNoBanco()
   http.js          HttpError + defineEndpoint({ actions }) (lê X-Idioma)
   i18n.js          mensagens e e-mails em pt-BR e en: msg, bloco, m (marcador zod), traduzir
@@ -37,7 +41,8 @@ server/
   actions/account.js, actions/tasks.js, actions/rede.js   as ações de cada endpoint
   actions/clientes.js   clientes da Administradora e convite (espalhadas em accountActions)
   actions/conta-comum.js   regra da senha, colunas e resposta do login (compartilhadas por login e convite)
-  test/            Supabase falso em memória (com as 4 funções SQL em JS) e helper para chamar handlers
+  test/            Supabase falso em memória (com as funções SQL em JS), helper para chamar handlers e cripto-banco.js
+scripts/cripto.mjs registrar-chaves | verificar | backfill | rotacionar | reindexar | criar-administradora | decifrar-tudo
 ```
 
 ## Contrato comum (`defineEndpoint`)
@@ -96,7 +101,7 @@ vale no próximo pedido da Filha anterior. As tarefas antigas continuam na lista
 
 | `type` | Papéis | Entrada | Saída | Erros |
 |---|---|---|---|---|
-| `login` | público | `{ username, password }` (username = e-mail) | `{ success: true, token, uuid, destinataria, empresaPai_uuid, nome, idioma }` (`idioma`: `'pt-BR' \| 'en' \| null`) | 401 `Usuário ou senha incorretos` (mesma mensagem para e-mail e senha; compara com um hash falso quando o e-mail não existe) |
+| `login` | público | `{ username, password }` (username = e-mail) | `{ success: true, token, uuid, destinataria, empresaPai_uuid, nome, idioma }` (`idioma`: `'pt-BR' \| 'en' \| null`) | 401 `Usuário ou senha incorretos` (mesma mensagem para e-mail e senha; compara com um hash falso quando o e-mail não existe). Desde a 010, o e-mail **não diferencia maiúsculas** nem espaços nas pontas (busca pelo `email_hash`); conta legada ainda sem hash: comparação exata, como antes |
 | `forgotPassword` | público | `{ email }` | sempre 200 `{ message }` genérica, **mesmo se o e-mail falhar** (a falha só vai para o log) | 400 validação |
 | `validateResetToken` / `validateToken` | público | `{ token }` | `{ valid: boolean }` | |
 | `setNewPassword` | público | `{ token, newPassword }` (6 a 200 caracteres, a mesma regra do front) | `{ message }` | 400 `reset_invalido` (inválido, expirado, já usado ou token de login) |
@@ -202,7 +207,7 @@ HTML com `escapeHtml` e versão texto; tag `tipo: convite`; link `${NEXT_PUBLIC_
 `import`:
 - 413 acima de 4 MB (o corpo de uma função na Vercel aceita 4,5 MB). O front confere antes de enviar.
 - `parseFortigateConfig` (ver abaixo). Nada reconhecível: 400, e nada é apagado.
-- **Uma ida ao banco, numa transação** (`importar_config`, B12): confere que a localidade é da empresa logada (404 se não: S3),
+- **Uma ida ao banco, numa transação** (`importar_config_cifrado` desde a 010; antes `importar_config`, B12): confere que a localidade é da empresa logada (404 se não: S3),
   apaga interfaces e objetos de import, mantém os objetos de tarefas abertas, insere tudo com `jsonb_array_elements`.
   Se qualquer passo falhar, nada muda (testado ao vivo: um erro depois dos deletes deixou a localidade intacta).
 
@@ -255,9 +260,36 @@ A backend fase 3 não mudou nenhum contrato da API.
 `ScriptBlock` recebe `formato` (`tasks.script_formato`): `'html'` passa por `scriptToText` (tarefas antigas), `'texto'` é exibido e copiado como está.
 A lista de tarefas usa `tasks.list` paginada (`useInfiniteQuery` sobre `nextCursor`), com filtro de status e busca no servidor e os chips pelas `counts`.
 
+## Campos cifrados (migration 010)
+
+Contrato **inalterado**: as respostas trazem os valores decifrados, como antes (inclusive `mascara` numérica em `tasks.get`; `mascara_cifrada`
+nunca aparece). No banco, as colunas de `CAMPOS` (`server/campos-cifrados.js`) ficam como `enc:<kid>:<iv>:<tag>:<dados>`. Detalhes,
+o que fica legível, chaves e script: `docs/cripto.md`.
+
+- Toda escrita cifrada confere antes (uma vez por instância) a impressão das chaves em `cripto_chaves`: não confere ou não existe =
+  500 `configuracao` e nada é gravado. Leituras não dependem disso.
+- Valor que não decifra: 500 `interno` com `requestId` (log `[cripto] falha ao decifrar <tabela>.<coluna> id=<id> kid=<kid>`, sem valor).
+- Duplicidade de objeto (`createObjeto`) e o upsert do import são pelo `nome_hash`; o e-mail (login, esqueci a senha, e-mail em uso) pelo
+  `email_hash`. Linhas legadas (antes do backfill) continuam legíveis e são achadas pelo texto puro.
+- `createCliente` chama `criar_cliente_cifrado` (o servidor confere antes as linhas legadas sem diferenciar maiúsculas); `localidades.import`
+  dá hash aos objetos legados da localidade (`garantirObjetosCifrados`) e chama `importar_config_cifrado`.
+- `tasks.list` e a busca não mudam (não tocam campo cifrado).
+
 ## Testes (`npm test`)
 
-Vitest, ambiente `node`, só `server/**/*.test.js`, variáveis falsas em `vitest.config.mjs`:
+Vitest, ambiente `node`, `server/**/*.test.js`, `src/**/*.test.js` e `scripts/**/*.test.mjs`, variáveis falsas (e chaves de cripto **só de
+teste**) em `vitest.config.mjs`:
+- `cripto.test.js`: ida e volta, IV aleatório, tag/IV/dados adulterados, `kid` desconhecido, AAD de outra coluna e formato quebrado =
+  `CriptoError` sem vazar valor no log, legado passa direto, vazios não cifram, leitura com a chave antiga depois de trocar a ativa, índices
+  cegos (normalização do e-mail, maiúsculas e empresa no do objeto), validação das variáveis sem vazar valores.
+- `actions/endpoints.test.js` e `actions/clientes.test.js`, bloco "campos cifrados (010)": varredura do banco depois de regra, objetos,
+  cliente e import (nenhum texto puro em `CAMPOS`, os valores enviados não aparecem), `tasks.get` de ida e volta (máscara numérica,
+  script igual ao gerado), legado legível, login sem diferenciar maiúsculas, conta pendente = mesmo 401, 409 com nome cifrado e legado
+  (404 de acesso antes), import mantendo objeto de tarefa cifrado e legado (o do config vence), impressão diferente (escrita 500
+  `configuracao`, leitura ok), `CriptoError` = 500 sem detalhe.
+- `scripts/cripto.test.mjs`: `backfill` idempotente e sem escrita sem `--aplicar`, linha que mudou no meio é pulada, `verificar` acusa
+  texto puro, hash faltando, valor que não decifra e impressão diferente, `rotacionar` v1 → v2, `reindexar`, `decifrar-tudo`,
+  `registrar-chaves` (nunca sobrescreve), `criar-administradora`.
 - `fortios/script.test.js`: snapshots do gerador HTML legado (congelado), **equivalência** `buildPolicyScript(dto) === scriptToText(HTML legado)` em todos os casos, escape (S8).
 - `fortios/parser.test.js`: snapshot do config de exemplo (inalterado desde a fase 1) e os casos do B13 (`backend-srv`, "end"/"next" em nomes e comentários de várias linhas, aspas escapadas, `set member` em várias linhas, iprange, seções ausentes, address6, sub-blocos, VDOMs, CRLF).
 - `auth.test.js`: sessão x reset, expiração, reset morre após troca de senha.

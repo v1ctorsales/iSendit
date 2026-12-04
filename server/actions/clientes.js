@@ -6,6 +6,8 @@ import { env } from '../env.js';
 import { HttpError } from '../http.js';
 import { bloco, IDIOMAS, m } from '../i18n.js';
 import { enviarEmail, escapeHtml, mascararEmail } from '../mailer.js';
+import { decifrarLinha, decifrarLinhas, paraGravar } from '../campos-cifrados.js';
+import { empresasPorEmail } from '../empresas-por-email.js';
 import { falhaNoBanco, supabase } from '../supabase.js';
 import { texto } from '../validar.js';
 import { COLUNAS_LOGIN, idiomaSalvo, novaSenha, respostaDeLogin } from './conta-comum.js';
@@ -56,13 +58,10 @@ const clienteDaResposta = (c, localidades = []) => ({
 /** Senha que ninguém conhece (a coluna é NOT NULL); trocá-la invalida o link de convite anterior. */
 const senhaAleatoria = () => bcrypt.hash(randomBytes(32).toString('hex'), 10);
 
-/** LIKE literal (sem curingas) para comparar e-mail sem diferenciar maiúsculas. */
-const literal = (v) => v.replace(/[\\%_]/g, (c) => `\\${c}`);
-
+/** E-mail já usado por outra empresa: pelo índice cego (010) ou, nas linhas legadas sem hash, sem diferenciar maiúsculas. */
 async function emailEmUso(email, excetoUuid) {
-  const { data, error } = await supabase.from('empresas').select('uuid').ilike('email', literal(email)).limit(3);
-  if (error) throw falhaNoBanco('Erro ao conferir o e-mail', error);
-  return (data ?? []).some((e) => e.uuid !== excetoUuid);
+  const linhas = await empresasPorEmail(email, 'uuid', { limite: 3, legado: 'ilike' });
+  return linhas.some((e) => e.uuid !== excetoUuid);
 }
 
 async function administradora(sessao) {
@@ -73,7 +72,7 @@ async function administradora(sessao) {
     .maybeSingle();
   if (error) throw falhaNoBanco('Erro ao buscar a administradora', error);
   if (!data) throw new HttpError(401, 'http.sessaoInvalida', 'sessao_invalida');
-  return data;
+  return decifrarLinha('empresas', data);
 }
 
 /** Cliente desta Administradora, ou 404 (de outra Administradora, uma Administradora, inexistente). */
@@ -87,7 +86,7 @@ async function clienteDa(sessao, uuid, colunas = COLUNAS_CLIENTE) {
   if (error) throw falhaNoBanco('Erro ao buscar o cliente', error);
   const c = data?.[0];
   if (!c || c.destinataria === true) throw new HttpError(404, 'clientes.naoEncontrado', 'nao_encontrada');
-  return c;
+  return decifrarLinha('empresas', c);
 }
 
 /** 60 s entre convites do mesmo cliente. */
@@ -204,12 +203,13 @@ export async function enviarConvite({ cliente, admin, trocarSenha }) {
 export async function reenviarConvitePorEsqueci(empresa) {
   try {
     exigirIntervalo(empresa);
-    const { data: admin } = await supabase
+    const { data } = await supabase
       .from('empresas')
       .select('nome, email')
       .eq('uuid', empresa.empresaPai_uuid)
       .maybeSingle();
-    if (!admin) return;
+    if (!data) return;
+    const admin = decifrarLinha('empresas', data);
     await enviarConvite({ cliente: empresa, admin, trocarSenha: true });
   } catch (err) {
     console.warn(`[clientes] esqueci (conta pendente) ${mascararEmail(empresa.email)}: ${err?.code ?? err?.name}`);
@@ -248,13 +248,14 @@ export const clientesActions = {
       ]);
       if (clientes.error) throw falhaNoBanco('Erro ao buscar os clientes', clientes.error);
       if (locs.error) throw falhaNoBanco('Erro ao buscar as localidades', locs.error);
+      const lista = decifrarLinhas('empresas', clientes.data);
       const porCliente = new Map();
       for (const l of locs.data ?? []) {
         if (!l.filha_uuid) continue;
         if (!porCliente.has(l.filha_uuid)) porCliente.set(l.filha_uuid, []);
         porCliente.get(l.filha_uuid).push(l.nome);
       }
-      return (clientes.data ?? [])
+      return lista
         .filter((c) => c.destinataria !== true)
         .map((c) => clienteDaResposta(c, porCliente.get(c.uuid) ?? []))
         .sort((a, b) => (a.nome ?? '').localeCompare(b.nome ?? '', 'pt-BR', { sensitivity: 'base' }));
@@ -271,16 +272,23 @@ export const clientesActions = {
     run: async ({ input, sessao, t }) => {
       await exigirLimiteHora(sessao.sub);
       const admin = await administradora(sessao);
+      // E-mail cifrado + índice cego (010). A função confere o hash sob um lock; as linhas legadas (texto puro, sem
+      // hash) são conferidas aqui antes, sem diferenciar maiúsculas.
+      if (await emailEmUso(input.email)) throw new HttpError(409, 'clientes.emailEmUso', 'email_em_uso');
+      const { email: emailCifrado, email_hash: emailHash } = await paraGravar(supabase, 'empresas', {
+        email: input.email,
+      });
       const senha = await senhaAleatoria();
-      const { data, error } = await supabase.rpc('criar_cliente', {
+      const { data, error } = await supabase.rpc('criar_cliente_cifrado', {
         p_pai: sessao.sub,
         p_nome: input.nome,
-        p_email: input.email,
+        p_email_cifrado: emailCifrado,
+        p_email_hash: emailHash,
         p_idioma: input.idioma,
         p_senha_hash: senha,
       });
       if (error) throw erroDoBanco('Erro ao criar o cliente', error);
-      const cliente = { uuid: data.uuid, nome: data.nome, email: data.email, idioma: input.idioma, senha };
+      const cliente = { uuid: data.uuid, nome: data.nome, email: input.email, idioma: input.idioma, senha };
       const enviado = await enviarConvite({ cliente, admin, trocarSenha: false });
       return {
         cliente: clienteDaResposta({
@@ -309,7 +317,8 @@ export const clientesActions = {
       }
       const mudancas = {};
       if (input.nome && input.nome !== atual.nome) mudancas.nome = input.nome;
-      if (novoEmail) mudancas.email = novoEmail;
+      // E-mail novo: cifrado, com o índice cego (010).
+      if (novoEmail) Object.assign(mudancas, await paraGravar(supabase, 'empresas', { email: novoEmail }));
       let cliente = atual;
       if (Object.keys(mudancas).length) {
         const { data, error } = await supabase
@@ -320,7 +329,7 @@ export const clientesActions = {
           .select(`${COLUNAS_CLIENTE}, senha`);
         if (error) throw falhaNoBanco('Erro ao atualizar o cliente', error);
         if (!data?.length) throw new HttpError(404, 'clientes.naoEncontrado', 'nao_encontrada');
-        cliente = data[0];
+        cliente = decifrarLinha('empresas', data[0]);
       }
       if (!novoEmail) return { cliente: clienteDaResposta(cliente), message: t('clientes.atualizado') };
 
@@ -385,12 +394,13 @@ export const clientesActions = {
     run: async ({ input }) => {
       const ok = await verificarTokenSenha(input.token, 'convite', hashDoPendente);
       if (!ok) return { valid: false };
-      const { data: c, error } = await supabase
+      const { data: linha, error } = await supabase
         .from('empresas')
         .select('nome, email, idioma, empresaPai_uuid')
         .eq('uuid', ok.uuid)
         .maybeSingle();
       if (error) throw falhaNoBanco('Erro ao buscar o convite', error);
+      const c = decifrarLinha('empresas', linha);
       if (!c) return { valid: false };
       const { data: admin } = await supabase
         .from('empresas')

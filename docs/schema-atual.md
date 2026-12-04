@@ -241,3 +241,30 @@ da 009 lista). As contas que já existem ficam `convite_pendente = false` (o def
 
 Security invoker, `search_path = public`, `execute` só para `service_role`. A senha da conta pendente é um hash bcrypt de bytes
 aleatórios (ninguém a conhece); reenviar o convite troca esse hash, o que invalida o link anterior.
+
+## Migration 010 `cripto_campos` (pendente: rodar antes do deploy da criptografia)
+
+Roteiro em `docs/deploy-cripto.md`; o que é cifrado e por quê, em `docs/cripto.md`. Só aditiva:
+
+| Tabela | Coluna | Tipo | |
+|---|---|---|---|
+| `empresas` | `email_hash` | text null | HMAC-SHA256 (hex) do e-mail normalizado (NFC, trim, minúsculas) |
+| `objetos` | `nome_hash` | text null | HMAC de `objeto:` + uuid da Pai + `:` + nome exato |
+| `tasks` | `mascara_cifrada` | text null | a máscara cifrada (`tasks.mascara` é smallint e fica null nas tarefas novas) |
+
+Índices: `empresas_email_hash_idx (email_hash)` (não único) e `objetos_empresa_localidade_nome_hash_key` unique
+`(empresa, localidade, nome_hash) where nome_hash is not null`.
+Tabela `cripto_chaves (kid text pk, impressao text not null, criada_em timestamptz default now())`, RLS ligado sem policies.
+
+| Função | Faz | Erros |
+|---|---|---|
+| `criar_cliente_cifrado(p_pai uuid, p_nome text, p_email_cifrado text, p_email_hash text, p_idioma text, p_senha_hash text) → jsonb` | como `criar_cliente`, com o e-mail já cifrado e o lock/duplicidade pelo hash; devolve `{ uuid, nome }` | `IS404`, `IS409`, `22023` (e-mail sem cifra ou sem hash) |
+| `importar_config_cifrado(p_empresa uuid, p_localidade text, p_interfaces jsonb, p_objetos jsonb) → jsonb` | como `importar_config`, com objetos `{ nome, nome_hash, tipo, info }` (cifrados), dedup e upsert pelo `nome_hash` | `IS404` |
+
+Os valores das colunas cifradas (lista em `server/campos-cifrados.js`) passam a ser `enc:<kid>:<iv>:<tag>:<dados>` nas linhas novas e,
+depois do `npm run cripto -- backfill --aplicar`, em todas.
+
+**Depois do backfill (`supabase/sql/pos-backfill-cripto.sql`):** CHECK `<tabela>_<coluna>_cifrado_check` em cada coluna cifrada (null,
+`''` ou `enc:v…`), `tasks_mascara_vazia_check (mascara is null)`, `empresas_email_hash_key` unique parcial, `empresas_email_hash_presente_check`,
+`objetos_nome_hash_presente_check`; saem `objetos_unq_nome_empresa_localidade`, `importar_config`, `criar_cliente`,
+`empresas_email_lower_idx` e `empresas_email_idx`.

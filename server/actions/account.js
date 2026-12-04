@@ -5,6 +5,8 @@ import { env } from '../env.js';
 import { HttpError } from '../http.js';
 import { enviarEmail, escapeHtml, mascararEmail } from '../mailer.js';
 import { bloco, IDIOMAS, m } from '../i18n.js';
+import { decifrarLinha, decifrarLinhas } from '../campos-cifrados.js';
+import { empresasPorEmail } from '../empresas-por-email.js';
 import { falhaNoBanco, supabase } from '../supabase.js';
 import { texto } from '../validar.js';
 import { clientesActions, reenviarConvitePorEsqueci, statusDoCliente } from './clientes.js';
@@ -13,14 +15,10 @@ import { COLUNAS_LOGIN, idiomaSalvo, novaSenha, respostaDeLogin, SENHA_MAX } fro
 // Hash de comparação quando o e-mail não existe: o tempo de resposta não revela se a conta existe.
 const HASH_FALSO = '$2a$10$dhxhqDtVlpouhGwbw2OFJ.WxmxttksPfHMNo1BgahxqEj9dAdmXUC';
 
-/** Até 2 empresas com o e-mail (2 = duplicado). */
-async function empresasPorEmail(email, colunas) {
-  const { data, error } = await supabase.from('empresas').select(colunas).eq('email', email).limit(2);
-  if (error) throw falhaNoBanco('Erro ao buscar a empresa por e-mail', error);
-  return data || [];
-}
-
-/** Busca uma única empresa por e-mail. 0 ou mais de 1 linha = null (como o .single() de antes). */
+/**
+ * Busca uma única empresa por e-mail (índice cego + legado, server/empresas-por-email.js). Até 2 linhas: 0 ou 2 = null
+ * (duplicado, como o .single() de antes).
+ */
 async function empresaPorEmail(email, colunas) {
   const linhas = await empresasPorEmail(email, colunas);
   return linhas.length === 1 ? linhas[0] : null;
@@ -176,12 +174,13 @@ export const accountActions = {
   me: {
     papeis: ['pai', 'filha'],
     run: async ({ sessao }) => {
-      const { data: empresa, error } = await supabase
+      const { data: linha, error } = await supabase
         .from('empresas')
         .select('uuid, nome, email, destinataria, empresaPai_uuid, idioma')
         .eq('uuid', sessao.sub)
         .maybeSingle();
       if (error) throw falhaNoBanco('Erro ao buscar a empresa', error);
+      const empresa = decifrarLinha('empresas', linha);
       // Empresa da sessão apagada (cliente excluído pela Administradora): 401, e o front desloga.
       if (!empresa) throw new HttpError(401, 'http.sessaoInvalida', 'sessao_invalida');
 
@@ -206,7 +205,7 @@ export const accountActions = {
             .select('uuid, nome, email, destinataria, convite_pendente, convite_enviado_em')
             .eq('empresaPai_uuid', empresa.uuid);
           if (e) throw falhaNoBanco('Erro ao buscar os clientes', e);
-          return data ?? [];
+          return decifrarLinhas('empresas', data);
         };
         const [lista, locs] = await Promise.all([
           buscarFilhas(),
@@ -231,7 +230,7 @@ export const accountActions = {
             .eq('uuid', empresa.empresaPai_uuid)
             .maybeSingle();
           if (e) throw falhaNoBanco('Erro ao buscar a administradora', e);
-          return data;
+          return decifrarLinha('empresas', data);
         };
         const [dadosPai, locs] = await Promise.all([
           buscarPai(),

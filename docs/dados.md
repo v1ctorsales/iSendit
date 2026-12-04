@@ -20,9 +20,16 @@ constraint/índice único vem com a consulta que confere os dados antes.
 | 007 | `007_localidades_filhas.sql` | tabela `localidades_filhas` (N:N localidade ↔ Filha), backfill, funções `listar_localidades`, `filha_acessa_localidade`, `definir_filhas_localidade`, `criar_localidade` (+ `_conferir_filhas`). Substituída pela 008 | aplicada (12/2026) |
 | 008 | `008_localidade_uma_filha.sql` | `localidades.filha_uuid` (FK `empresas(uuid) on delete set null`, índice `(empresa, filha_uuid)`), conversão do N:N (um vínculo → essa Filha; Pai com uma Filha só → essa Filha; o resto sem Filha), remove as 5 funções da 007, cria `criar_localidade(uuid, text, uuid)` e `atualizar_localidade(uuid, text, text, uuid)` | **pendente**: rodar pouco antes do deploy (`docs/deploy-localidades-filhas.md`) |
 | 009 | `009_clientes_convite.sql` | `empresas.convite_pendente` (default false), `empresas.convite_enviado_em`, índice `lower(email)`, funções `criar_cliente` e `excluir_cliente` | **pendente**: depois da 008, antes do deploy (`docs/deploy-clientes.md`) |
+| 010 | `010_cripto_campos.sql` | criptografia de campos: `empresas.email_hash`, `objetos.nome_hash`, `tasks.mascara_cifrada` (text null), índice `empresas_email_hash_idx`, unique parcial `objetos (empresa, localidade, nome_hash) where nome_hash is not null`, tabela `cripto_chaves` (RLS), funções `criar_cliente_cifrado` e `importar_config_cifrado` | **pendente**: antes do deploy da criptografia (`docs/deploy-cripto.md`) |
 
 Depois do deploy: `supabase/sql/pos-deploy-rls.sql` (liga o RLS sem policies) e, conferida a 008 no ar,
-`supabase/sql/pos-deploy-localidades-filhas.sql` (apaga a tabela `localidades_filhas`, irreversível).
+`supabase/sql/pos-deploy-localidades-filhas.sql` (apaga a tabela `localidades_filhas`, irreversível). Depois do backfill da
+criptografia conferido: `supabase/sql/pos-backfill-cripto.sql` (CHECKs de valor cifrado, `email_hash` único, remove `importar_config`,
+`criar_cliente`, o unique antigo de objetos e os índices de e-mail em texto).
+
+**Criptografia de campos (010):** `tasks` (`ip`, `mascara` → `mascara_cifrada`, `membros`, `fqdn`, `porta`, interfaces, objetos, `user`,
+`grupo`, `descricao`, `observacao`, `script`, `autor`), `objetos` (`nome`, `info`) e `empresas.email` ficam como `enc:<kid>:…`
+(AES-256-GCM no servidor). Busca por igualdade pelos índices cegos `email_hash`/`nome_hash`. O que fica legível e por quê: `docs/cripto.md`.
 
 ## Tabelas
 
@@ -31,7 +38,8 @@ Depois do deploy: `supabase/sql/pos-deploy-rls.sql` (liga o RLS sem policies) e,
 |---|---|---|
 | `uuid` | uuid (PK) | id da empresa; vai para o localStorage e é enviado em todas as chamadas |
 | `nome` | text | exibido nas tarefas e e-mails |
-| `email` | text (único?) | **login** e destino dos e-mails de tarefa |
+| `email` | text, **cifrado** (010) | **login** e destino dos e-mails de tarefa |
+| `email_hash` | text null (010) | HMAC do e-mail normalizado: login e unicidade (único depois do pós-backfill) |
 | `senha` | text | hash bcrypt (custo 10) |
 | `destinataria` | bool | `true` = Pai (recebe tarefas), `false` = Filha (envia). Na interface: **administradora** e **cliente** |
 | `convite_pendente` | bool, default false (009) | conta criada pela Administradora que ainda não criou a senha pelo convite |
@@ -76,6 +84,8 @@ Provavelmente tem `id`. Unicidade (`nome`, `empresa`) checada só no update, via
 Inclui zonas importadas. O alias fica embutido no nome; deveria ser coluna própria.
 
 ### `objetos` (inventário de address / addrgrp por localidade)
+Desde a 010: `nome` e `info` **cifrados**, mais `nome_hash` (HMAC de Pai + nome exato; unique parcial com empresa e localidade).
+
 | `id` | `nome` | `info` text (linha FortiOS: `set subnet 10.0.0.0 255.255.255.0`, `set fqdn x`, `set member a, b`, `set macaddr …`, `set start-ip … set end-ip …`) | `tipo` (`'origem/destino'` ou null) | `localidade` text (nome) | `empresa` uuid (pai) |
 
 ## Matriz CRUD (API nova, fase 2)
@@ -117,6 +127,8 @@ Inclui zonas importadas. O alias fica embutido no nome; deveria ser coluna próp
 - `set member` nas tarefas novas segue o formato do import (`a, b`). As linhas antigas criadas por tarefa ainda têm `"a, b"` até o próximo import.
 - Status e tipo com `CHECK NOT VALID`. `tasks.script` em HTML (`script_formato = 'html'`) nas antigas e em texto puro nas novas.
 - RLS: desligado até o deploy da API nova (`docs/schema-atual.md`, S9).
+- Criptografia (010): até o backfill convivem linhas cifradas e em texto puro (o servidor lê as duas). Depois do
+  `pos-backfill-cripto.sql`, CHECKs barram texto puro nas colunas cifradas, inclusive vindo de SQL manual.
 
 ## Proposta de schema alvo (referência)
 ```

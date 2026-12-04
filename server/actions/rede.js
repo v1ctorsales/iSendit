@@ -1,5 +1,7 @@
 import { z } from 'zod';
 import { exigirLocalidade } from '../acesso.js';
+import { cifrarLinha, decifrarLinhas, garantirObjetosCifrados } from '../campos-cifrados.js';
+import { conferirImpressoes } from '../cripto.js';
 import { empresaDona } from '../empresa.js';
 import { HttpError } from '../http.js';
 import { parseFortigateConfig } from '../fortios/parser.js';
@@ -172,15 +174,25 @@ export const localidadesActions = {
         throw new HttpError(400, 'rede.nadaParaImportar', 'vazio');
       }
 
+      // Nome e info dos objetos vão cifrados, com o índice cego (`nome_hash`) para o upsert e a deduplicação (010).
+      // Antes, os objetos legados da localidade (texto puro, sem hash) ganham o hash: assim um objeto de tarefa aberta
+      // continua sendo achado e mantido (B14), mesmo antes do backfill.
+      await conferirImpressoes(supabase);
+      await garantirObjetosCifrados(supabase, sessao.sub, input.localidade);
+      const objetosCifrados = objetos.map((o) => {
+        const { nome, nome_hash, tipo, info } = cifrarLinha('objetos', { ...o, empresa: sessao.sub });
+        return { nome, nome_hash, tipo, info };
+      });
+
       // Uma ida ao banco, numa transação (B12): se algo falhar, nada muda. A função confere que a
       // localidade é desta empresa (404 se não: S3) e mantém os objetos de tarefas ainda abertas (B14).
       const total = await rpc(
-        'importar_config',
+        'importar_config_cifrado',
         {
           p_empresa: sessao.sub,
           p_localidade: input.localidade,
           p_interfaces: interfaces.map((nome) => ({ nome })),
-          p_objetos: objetos,
+          p_objetos: objetosCifrados,
         },
         'Erro ao importar o config'
       );
@@ -279,11 +291,12 @@ export const objetosActions = {
       await exigirLocalidade(sessao, input.localidade);
       const { data, error } = await supabase
         .from('objetos')
-        .select('nome, info')
+        .select('id, nome, info')
         .eq('empresa', empresaDona(sessao))
         .eq('localidade', input.localidade);
       if (error) throw falhaNoBanco('Erro ao buscar objetos', error);
-      return data ?? [];
+      // nome e info cifrados (010); os legados em texto puro passam como estão.
+      return decifrarLinhas('objetos', data).map(({ nome, info }) => ({ nome, info }));
     },
   },
 };

@@ -50,8 +50,12 @@ server/                         código compartilhado (fora de /api: não vira f
   http.js (defineEndpoint), auth.js (sessão 8h / reset), env.js, supabase.js (service role),
   mailer.js, segundo-plano.js (waitUntil), empresa.js, acesso.js (exigirLocalidade), validar.js (zod), net.js,
   fortios/{script,parser}.js (script em texto puro e escapado), actions/*.js
-supabase/migrations/            001 índices, 002 integridade, 003 colunas, 004 funções (aplicadas em 02/12/2026), 005 idioma, 007 localidades_filhas (aplicada), 008 uma Filha por localidade, 009 clientes e convite (as duas antes do deploy, nessa ordem: `docs/deploy-clientes.md`)
-supabase/sql/pos-deploy-rls.sql liga o RLS: só depois do deploy; pos-deploy-localidades-filhas.sql apaga a tabela N:N da 007
+  cripto.js (AES-256-GCM, índices cegos, impressões), cripto-chaves.js (env CRIPTO_*), campos-cifrados.js (CAMPOS,
+  cifrarLinha/decifrarLinha/paraGravar), empresas-por-email.js (busca por email_hash + legado)
+scripts/cripto.mjs              npm run cripto -- registrar-chaves | verificar | backfill | rotacionar | reindexar | criar-administradora | decifrar-tudo
+supabase/migrations/            001 índices, 002 integridade, 003 colunas, 004 funções (aplicadas em 02/12/2026), 005 idioma, 007 localidades_filhas (aplicada), 008 uma Filha por localidade, 009 clientes e convite (as duas aplicadas), 010 criptografia de campos (antes do deploy dela: `docs/deploy-cripto.md`)
+supabase/sql/pos-deploy-rls.sql liga o RLS: só depois do deploy; pos-deploy-localidades-filhas.sql apaga a tabela N:N da 007;
+                                pos-backfill-cripto.sql (CHECKs de valor cifrado): só depois do backfill conferido
 src/
   index.js, App.js (rotas + guarda), router.jsx (wrappers; /tarefas escolhe a página pelo papel)
   contexts/AuthContext.js       sessão (localStorage), login(), logout() (nunca chamado)
@@ -77,6 +81,11 @@ src/
 - Interfaces extras sempre oferecidas: `any`, `virtual-wan-link`. Objetos com `set macaddr` não aparecem como destino.
 - Portas e serviços em MAIÚSCULAS. `set nat` só quando a ação é `accept`. `edit 0` na policy.
 - Valores gravados: status `aberto | em_andamento | concluido | cancelado`; tipos `regrafw | ip | fqdn | addressGroup`. `tasks.script_formato`: `'html'` nas tarefas antigas (e nas que o código antigo ainda grava), `'texto'` nas novas; o front só passa por `scriptToText` as `'html'`.
+- **Campos cifrados** (migration 010, `docs/cripto.md`): as colunas de `CAMPOS` (`server/campos-cifrados.js`: `tasks` ip, máscara em
+  `mascara_cifrada`, membros, fqdn, porta, interfaces, objetos, user, grupo, descricao, observacao, script, autor; `objetos` nome e info;
+  `empresas.email`) são gravadas como `enc:<kid>:<iv>:<tag>:<dados>` (AES-256-GCM, AAD `isendit:<tabela>.<coluna>`); `email_hash` e
+  `nome_hash` são HMAC com a chave de índice. A API devolve tudo decifrado, igual a antes. Mudar o formato, a AAD, a normalização dos
+  índices ou o mapa exige backfill/reindexação (script) e, no mapa, CHECK novo. **Login não diferencia maiúsculas** (pelo hash).
 - UI em **pt-BR e inglês**, via `src/i18n` (`docs/i18n.md`); todo texto novo entra nos dois dicionários. Mensagens do servidor ainda em pt-BR (fase 2 da i18n).
 
 ## 5. Top 10 do que está errado (lista completa com arquivo:linha em `docs/problemas-e-plano.md`)
@@ -92,12 +101,18 @@ src/
 10. Código, assets e deps mortos; dados fixos no código (`autor: 'victor@teste.com'`, preços, contatos, lorem ipsum).
 
 ## 6. Como trabalhar neste repo
-- Rodar: `npm install`, depois `vercel dev` (o `npm run dev` sozinho não serve `/api`). Env vars em `.env.example`: `NEXT_PUBLIC_SUPABASE_URL` (ou `SUPABASE_URL`), `SUPABASE_SERVICE_ROLE_KEY`, `JWT_SECRET`, `RESEND_API_KEY`, `EMAIL_FROM`, `EMAIL_REPLY_TO` (as três de e-mail são opcionais), `NEXT_PUBLIC_BASE_URL`. O `vercel dev` lê as variáveis do ambiente Development do projeto na Vercel, não do `.env.local`.
-- Testes: `npm test` (Vitest, `server/**/*.test.js`). Os snapshots de `server/fortios` são o contrato do formato dos scripts e do parser.
+- Rodar: `npm install`, depois `vercel dev` (o `npm run dev` sozinho não serve `/api`). Env vars em `.env.example`: `NEXT_PUBLIC_SUPABASE_URL` (ou `SUPABASE_URL`), `SUPABASE_SERVICE_ROLE_KEY`, `JWT_SECRET`, `RESEND_API_KEY`, `EMAIL_FROM`, `EMAIL_REPLY_TO` (as três de e-mail são opcionais), `NEXT_PUBLIC_BASE_URL` e as de criptografia, **obrigatórias e iguais nos 3 ambientes**
+  (o banco é um só): `CRIPTO_CHAVES`, `CRIPTO_CHAVE_ATIVA`, `CRIPTO_INDICE_CHAVE` (`CRIPTO_INDICE_CHAVE_ANTERIOR` só na troca do índice). O `vercel dev` lê as variáveis do ambiente Development do projeto na Vercel, não do `.env.local`.
+- Testes: `npm test` (Vitest, `server/**/*.test.js`, `src/**/*.test.js`, `scripts/**/*.test.mjs`). Os snapshots de `server/fortios` são o contrato do formato dos scripts e do parser.
 - Schema real do banco: `docs/schema-atual.md` (use-o, não o inferido de `docs/dados.md`).
 - **Banco = produção.** Migrations novas em `supabase/migrations/NNN_nome.sql`, compatíveis com o código no ar (só índices, colunas nullable ou com default, funções novas, constraints `NOT VALID`), com a consulta que confere os dados antes de cada constraint/índice único. Quem aplica é o Victor, no SQL Editor; não dependa de uma migration antes da confirmação. Funções SQL: `security invoker`, `set search_path = public`, `execute` só para `service_role`; erros de negócio com SQLSTATE próprio (`IS404`, `IS409`) traduzidos no servidor.
 - **API:** no máximo 12 arquivos em `/api` (Vercel Hobby). Um endpoint por recurso com `type` no body, sempre via `defineEndpoint` (`server/http.js`); código compartilhado em `/server`. Toda ação declara `papeis` e um schema zod. Detalhes em `docs/api.md`.
 - O tenant **sempre** vem do token (`sessao.sub`, `empresaDona(sessao)`), nunca do body. O servidor usa a service role (ignora RLS): o isolamento é responsabilidade do código.
+- **Criptografia:** nenhuma escrita numa coluna de `CAMPOS` sem `paraGravar`/`cifrarLinha`, e toda leitura delas (inclusive todo `select`
+  de `empresas` com `email`) passa por `decifrarLinha` antes de usar ou devolver. Busca por e-mail só por `empresasPorEmail`; duplicidade
+  de objeto pelo `nome_hash` (+ legado). Nunca logar valor decifrado, chave, IV ou hash. Coluna sensível nova = entra em `CAMPOS`.
+  Administradora nova só pelo `npm run cripto -- criar-administradora` (INSERT manual com e-mail em texto é barrado depois do pós-backfill).
+  Chave perdida = dados perdidos: backup em `docs/cripto.md`.
 - Nunca devolver `error.message` do Supabase ao cliente (use `falhaNoBanco`); logs só com `console.error` resumido.
 - Siga a ordem de `docs/problemas-e-plano.md`: **Fase 0** (extrair gerador e parser e testar) → **Fase 1** (auth e RLS) → Fase 2 (backend e dados) → Fase 3 (frontend responsivo) → Fase 4 (limpeza).
 - Nunca confiar em `uuid`/`empresa`/`empresaPai`/`destinataria` vindos do cliente. Nunca logar token, senha, hash ou conteúdo de arquivo importado. Sempre escapar os valores no HTML (`escapeHtml` nos e-mails) e no script FortiOS (`escapeFortiValue`; campos de script validados com `texto(..., { linha: true })`).

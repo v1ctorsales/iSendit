@@ -1,17 +1,24 @@
 /**
  * Supabase falso em memória, só para os testes. Implementa o pedaço do query builder que o
- * servidor usa: from().select/insert/update/delete + eq/in/ilike/gte/or/match/order/limit + maybeSingle/single,
- * e rpc() com as funções de supabase/migrations/004, 008 e 009 reescritas em JS
+ * servidor usa: from().select/insert/update/delete + eq/is/in/ilike/gte/or/match/order/limit + maybeSingle/single,
+ * e rpc() com as funções de supabase/migrations/004, 008, 009 e 010 reescritas em JS
  * (com o `on delete set null` de localidades.filha_uuid).
  *
  * As funções SQL de verdade são testadas contra o banco (roteiro manual em docs/api.md); aqui o foco
  * é o servidor: o que ele manda, como traduz os erros e o isolamento entre empresas.
  */
 
-/** UNIQUE do banco (migration 002 e o índice que já existia em objetos). */
+/**
+ * UNIQUE do banco (migration 002, o índice que já existia em objetos e o parcial da 010, `where nome_hash is not null`).
+ * Uma coluna null na linha nova não colide (como no Postgres).
+ */
 const UNICOS = {
   localidades: [['empresa', 'nome']],
-  objetos: [['nome', 'empresa', 'localidade']],
+  objetos: [
+    ['nome', 'empresa', 'localidade'],
+    ['empresa', 'localidade', 'nome_hash'],
+  ],
+  cripto_chaves: [['kid']],
 };
 
 /**
@@ -66,6 +73,15 @@ const desaspar = (v) => (v.startsWith('"') ? v.slice(1, -1).replace(/\\(.)/g, '$
 
 /** LIKE com `\` como escape, sem diferenciar maiúsculas. */
 function ilike(valor, padrao) {
+  return compararLike(valor, padrao, 'is');
+}
+
+/** LIKE com `\` como escape, diferenciando maiúsculas. */
+function like(valor, padrao) {
+  return compararLike(valor, padrao, 's');
+}
+
+function compararLike(valor, padrao, flags) {
   let re = '';
   for (let i = 0; i < padrao.length; i++) {
     const c = padrao[i];
@@ -74,7 +90,7 @@ function ilike(valor, padrao) {
     else if (c === '_') re += '.';
     else re += c.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
   }
-  return new RegExp(`^${re}$`, 'is').test(String(valor ?? ''));
+  return new RegExp(`^${re}$`, flags).test(String(valor ?? ''));
 }
 
 function compilarFiltro(expr) {
@@ -136,6 +152,26 @@ class Consulta {
     this.filtros.push({ desc: [coluna, valor], f: (l) => String(l[coluna]) === String(valor) });
     return this;
   }
+  gt(coluna, valor) {
+    this.filtros.push({ desc: [coluna, 'gt', valor], f: (l) => l[coluna] != null && l[coluna] > valor });
+    return this;
+  }
+  /** LIKE com `\` como escape, diferenciando maiúsculas. */
+  like(coluna, padrao) {
+    this.filtros.push({ desc: [coluna, 'like', padrao], f: (l) => l[coluna] != null && like(l[coluna], padrao) });
+    return this;
+  }
+  /** Só `not(coluna, 'like', padrão)` (o script de cripto usa). Null não casa, como no SQL. */
+  not(coluna, op, padrao) {
+    if (op !== 'like') throw new Error(`not.${op} não implementado no banco falso`);
+    this.filtros.push({ desc: [coluna, 'not.like', padrao], f: (l) => l[coluna] != null && !like(l[coluna], padrao) });
+    return this;
+  }
+  /** Só `is(coluna, null)` (o servidor não usa outro). */
+  is(coluna, valor) {
+    this.filtros.push({ desc: [coluna, 'is', valor], f: (l) => (l[coluna] ?? null) === valor });
+    return this;
+  }
   ilike(coluna, padrao) {
     this.filtros.push({ desc: [coluna, 'ilike', padrao], f: (l) => ilike(l[coluna], padrao) });
     return this;
@@ -192,6 +228,7 @@ class Consulta {
       const novas = this.valores.map((v) => ({ id: ++this.banco.seq, created_at: new Date().toISOString(), ...v }));
       for (const nova of novas) {
         for (const cols of UNICOS[this.tabela] ?? []) {
+          if (cols.some((c) => nova[c] == null)) continue;
           const igual = (l) => cols.every((c) => String(l[c]) === String(nova[c]));
           if (tabela.some(igual) || novas.filter(igual).length > 1) {
             return { data: null, error: { code: '23505', message: 'duplicate key' } };
@@ -400,6 +437,78 @@ const FUNCOES = {
     t.empresas = t.empresas.filter((e) => e.uuid !== cliente);
     cascata(banco);
     return { data: total, error: null };
+  },
+
+  /** 010: como criar_cliente, mas com o e-mail já cifrado e o índice cego; a unicidade é pelo hash. */
+  criar_cliente_cifrado(
+    banco,
+    { p_pai: pai, p_nome: nome, p_email_cifrado: email, p_email_hash: hash, p_idioma, p_senha_hash }
+  ) {
+    const t = banco.tabelas;
+    if (!(t.empresas ?? []).some((e) => e.uuid === pai && e.destinataria === true)) return erroSql('IS404');
+    if (!hash || (t.empresas ?? []).some((e) => e.email_hash === hash)) return erroSql('IS409');
+    const uuid = crypto.randomUUID();
+    t.empresas.push({
+      id: ++banco.seq,
+      created_at: new Date().toISOString(),
+      uuid,
+      nome,
+      email,
+      email_hash: hash,
+      destinataria: false,
+      empresaPai_uuid: pai,
+      senha: p_senha_hash,
+      idioma: p_idioma,
+      convite_pendente: true,
+      convite_enviado_em: null,
+      isDemo: false,
+    });
+    return { data: { uuid, nome }, error: null };
+  },
+
+  /**
+   * 010: como importar_config, com objetos `{ nome, nome_hash, tipo, info }` (nome e info cifrados). Deduplica e faz o
+   * upsert pelo hash: um objeto de tarefa mantido com o mesmo hash é substituído pelo do config.
+   */
+  importar_config_cifrado(banco, { p_empresa: e, p_localidade: loc, p_interfaces, p_objetos }) {
+    const t = banco.tabelas;
+    if (banco.falharImport) return erroSql('XX000');
+    if (!(t.localidades ?? []).some((l) => l.empresa === e && l.nome === loc)) return erroSql('IS404');
+    const daLocalidade = (x) => x.empresa === e && x.localidade === loc;
+    const tarefaAberta = (o) =>
+      o.origem === 'tarefa' &&
+      (t.tasks ?? []).some((tk) => tk.id === o.tarefa_id && ['aberto', 'em_andamento'].includes(tk.status));
+
+    t.interfaces = (t.interfaces ?? []).filter((i) => !daLocalidade(i));
+    t.objetos = (t.objetos ?? []).filter((o) => !daLocalidade(o) || tarefaAberta(o));
+
+    const nomesIf = [...new Set(p_interfaces.map((i) => i.nome).filter(Boolean))];
+    for (const nome of nomesIf) t.interfaces.push({ id: ++banco.seq, nome, localidade: loc, empresa: e });
+
+    const vistos = new Set();
+    let objetos = 0;
+    for (const o of p_objetos) {
+      if (!o.nome || !o.nome_hash || vistos.has(o.nome_hash)) continue;
+      vistos.add(o.nome_hash);
+      const existente = t.objetos.find((x) => daLocalidade(x) && x.nome_hash === o.nome_hash);
+      const linha = {
+        nome: o.nome,
+        nome_hash: o.nome_hash,
+        tipo: o.tipo,
+        info: o.info,
+        localidade: loc,
+        empresa: e,
+        origem: 'import',
+      };
+      if (existente) Object.assign(existente, linha, { tarefa_id: null });
+      else t.objetos.push({ id: ++banco.seq, ...linha, tarefa_id: null });
+      objetos++;
+    }
+    const mantidos = t.objetos.filter((x) => daLocalidade(x) && x.origem === 'tarefa').length;
+    return {
+      data: { interfaces: nomesIf.length, objetos, objetos_de_tarefa_mantidos: mantidos },
+      error: null,
+    };
   },
 
   contar_tarefas(banco, { p_empresa: e, p_papel: papel }) {

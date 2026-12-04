@@ -4,7 +4,7 @@
  * corrigidos nesta fase (S2-S6, B3, B8, B9).
  */
 import bcrypt from 'bcryptjs';
-import { beforeEach, describe, expect, it, vi } from 'vitest';
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 
 const { banco, emails } = vi.hoisted(() => ({ banco: { atual: null }, emails: [] }));
 
@@ -23,7 +23,11 @@ vi.mock('../mailer.js', async (original) => ({
 }));
 
 import { assinarReset, assinarSessao } from '../auth.js';
+import { cifrarLinha } from '../campos-cifrados.js';
+import { esquecerConferencia } from '../cripto.js';
+import { buildObjetoScript, buildPolicyScript } from '../fortios/script.js';
 import { chamar } from '../test/chamar.js';
+import { claro, linhasCriptoChaves, textoPuroNoBanco } from '../test/cripto-banco.js';
 import account from '../../api/account.js';
 import tasks from '../../api/tasks.js';
 import localidades from '../../api/localidades.js';
@@ -68,6 +72,8 @@ const token = Object.fromEntries(Object.entries(EMPRESAS).map(([k, e]) => [k, as
 
 function semear() {
   db().reset({
+    // Impressões das chaves de teste (010): sem elas, toda escrita cifrada dá 500 configuracao.
+    cripto_chaves: linhasCriptoChaves(),
     empresas: Object.values(EMPRESAS).map((e) => ({ ...e, senha: HASH, isDemo: false })),
     localidades: [
       // Migration 008: cada localidade pertence a uma Filha (filha_uuid); sem Filha, nenhuma Filha vê.
@@ -294,7 +300,7 @@ describe('tasks', () => {
     });
     expect(r).toMatchObject({ status: 200, body: { message: 'Regra de firewall enviada.' } });
     expect(r.body.taskId).toEqual(expect.any(Number));
-    const nova = db().linhas('tasks').at(-1);
+    const nova = claro('tasks', db().linhas('tasks').at(-1));
     expect(nova).toMatchObject({
       type: 'regrafw',
       status: 'aberto',
@@ -361,8 +367,8 @@ describe('tasks', () => {
       token: token.filhaA,
     });
     expect(r.status).toBe(200);
-    expect(db().linhas('tasks').at(-1)).toMatchObject({ type: 'ip', mascara: 24, ip: '10.1.0.0' });
-    expect(db().linhas('objetos').at(-1)).toMatchObject({
+    expect(claro('tasks', db().linhas('tasks').at(-1))).toMatchObject({ type: 'ip', mascara: 24, ip: '10.1.0.0' });
+    expect(claro('objetos', db().linhas('objetos').at(-1))).toMatchObject({
       nome: 'NOVO',
       info: 'set subnet 10.1.0.0 255.255.255.0',
       empresa: PAI_A,
@@ -666,7 +672,7 @@ describe('tasks: script em texto, escape e validação (S7, S8)', () => {
   it('nome com aspas gera set name "a\\"b" e a tarefa é gravada como texto', async () => {
     const r = await chamar(tasks, { body: { type: 'createRegra', ...regra, nomeRegra: 'a"b' }, token: token.filhaA });
     expect(r.status).toBe(200);
-    const nova = db().linhas('tasks').at(-1);
+    const nova = claro('tasks', db().linhas('tasks').at(-1));
     expect(nova.script).toContain('set name "a\\"b"');
     expect(nova.script).not.toContain('<span');
     expect(nova.script_formato).toBe('texto');
@@ -754,7 +760,7 @@ describe('objetos criados por tarefa (B14)', () => {
   it('grava origem tarefa, tarefa_id e set member no formato do import', async () => {
     const r = await criarGrupo();
     expect(r.status).toBe(200);
-    const objeto = db().linhas('objetos').at(-1);
+    const objeto = claro('objetos', db().linhas('objetos').at(-1));
     expect(objeto).toMatchObject({
       nome: 'GRP_NOVO',
       info: 'set member SRV_A, OUTRO',
@@ -762,7 +768,10 @@ describe('objetos criados por tarefa (B14)', () => {
       tarefa_id: r.body.taskId,
       empresa: PAI_A,
     });
-    expect(db().linhas('tasks').at(-1)).toMatchObject({ membros: 'SRV_A, OUTRO', script_formato: 'texto' });
+    expect(claro('tasks', db().linhas('tasks').at(-1))).toMatchObject({
+      membros: 'SRV_A, OUTRO',
+      script_formato: 'texto',
+    });
   });
 
   it('cancelar remove do autocomplete só o objeto daquela tarefa; voltar de cancelado não recria', async () => {
@@ -792,7 +801,7 @@ describe('objetos criados por tarefa (B14)', () => {
     expect(
       db()
         .linhas('objetos')
-        .map((o) => o.nome)
+        .map((o) => claro('objetos', o).nome)
     ).toContain('GRP_NOVO');
   });
 });
@@ -868,7 +877,7 @@ describe('localidades: renomear, excluir e importar numa transação (B7, B12)',
     expect(r).toMatchObject({ status: 409, body: { code: 'duplicado' } });
   });
 
-  it('import chama importar_config uma vez e mantém só os objetos de tarefas abertas', async () => {
+  it('import chama importar_config_cifrado uma vez e mantém só os objetos de tarefas abertas', async () => {
     const aberta = await chamar(tasks, {
       body: {
         type: 'createObjeto',
@@ -907,15 +916,27 @@ describe('localidades: renomear, excluir e importar numa transação (B7, B12)',
       token: token.paiA,
     });
     expect(r).toMatchObject({ status: 200, body: { objetos: ['GRP'], objetosDeTarefaMantidos: 1 } });
-    expect(db().log.filter((l) => l.rpc === 'importar_config')).toHaveLength(1);
-    expect(db().log.filter((l) => l.tabela)).toEqual([]);
+    expect(db().log.filter((l) => l.rpc === 'importar_config_cifrado')).toHaveLength(1);
+    expect(db().log.filter((l) => l.rpc === 'importar_config')).toEqual([]);
+    // Fora a função: só a leitura dos objetos legados da localidade e a cifragem do único legado (SRV_A, id 30).
+    expect(
+      db()
+        .log.filter((l) => l.tabela && l.tabela !== 'cripto_chaves')
+        .map((l) => [l.tabela, l.op, ...l.filtros.filter((f) => f[0] === 'id').map((f) => f[1])])
+    ).toEqual([
+      ['objetos', 'select'],
+      ['objetos', 'update', 30],
+    ]);
     expect(
       db()
         .linhas('objetos')
         .filter((o) => o.empresa === PAI_A)
-        .map((o) => o.nome)
+        .map((o) => claro('objetos', o).nome)
         .sort()
     ).toEqual(['DE_TAREFA_ABERTA', 'GRP']);
+    expect(textoPuroNoBanco(db(), { ignorar: { tasks: [1, 2, 3], objetos: [31], empresas: [1, 2, 3, 4, 5] } })).toEqual(
+      []
+    );
   });
 
   it('falha do banco no import = 500 sem detalhe', async () => {
@@ -1302,5 +1323,341 @@ describe('localidades: uma Filha por localidade (008)', () => {
     it('Filha recebe as próprias localidades', async () => {
       expect((await chamar(account, { body: { type: 'me' }, token: tokenA2 })).body.localidades).toEqual(['FILIAL-A2']);
     });
+  });
+});
+
+/* ------------------------------------------------------------------ */
+/* Campos cifrados (migration 010, docs/cripto.md)                     */
+/* ------------------------------------------------------------------ */
+
+describe('campos cifrados (010)', () => {
+  // Linhas semeadas em texto puro (legado): ficam fora da varredura.
+  const LEGADO = { tasks: [1, 2], objetos: [30, 31], empresas: [1, 2, 3, 4, 5] };
+  const get = (taskId, tk = token.paiA) => chamar(tasks, { body: { type: 'get', taskId }, token: tk });
+  const listarObjetos = async (tk = token.filhaA, localidade = 'MATRIZ') =>
+    (await chamar(objetos, { body: { type: 'list', localidade }, token: tk })).body;
+
+  /** Troca as empresas semeadas por versões com e-mail cifrado + hash (como depois do backfill). */
+  const cifrarEmpresas = () => {
+    db().tabelas.empresas = db().tabelas.empresas.map((e) => cifrarLinha('empresas', e));
+  };
+
+  const objetoIp = {
+    type: 'createObjeto',
+    formType: 'ip',
+    nomeObj: 'NOVO_IP',
+    ip: '10.77.0.0',
+    masc: '/24',
+    desc: 'COMENTARIO-SECRETO',
+    obs: 'OBS-SECRETA\nsegunda linha',
+    localidade: 'MATRIZ',
+  };
+  const regraSecreta = {
+    ...regra,
+    porta: 'PORTA-SECRETA',
+    objetoorigem: 'ORIGEM-SECRETA',
+    objetodestino: 'DESTINO-SECRETO',
+    objetouser: 'USER-SECRETO',
+    objetogrupo: 'GRUPO-SECRETO',
+    desc: 'DESC-SECRETA',
+    obs: 'OBS-REGRA-SECRETA',
+  };
+
+  it('varredura: regra, objetos e import não deixam texto puro nas colunas cifradas', async () => {
+    expect((await chamar(tasks, { body: { type: 'createRegra', ...regraSecreta }, token: token.filhaA })).status).toBe(
+      200
+    );
+    expect((await chamar(tasks, { body: objetoIp, token: token.filhaA })).status).toBe(200);
+    const fqdn = {
+      type: 'createObjeto',
+      formType: 'fqdn',
+      nomeObj: 'SITE',
+      fqdn: 'fqdn-secreto.example',
+      localidade: 'MATRIZ',
+    };
+    expect((await chamar(tasks, { body: fqdn, token: token.filhaA })).status).toBe(200);
+    const grupo = {
+      type: 'createObjeto',
+      formType: 'addressGroup',
+      nomeObj: 'GRP',
+      membros: 'SRV_A',
+      localidade: 'MATRIZ',
+    };
+    expect((await chamar(tasks, { body: grupo, token: token.filhaA })).status).toBe(200);
+    const conteudo = [
+      'config firewall address',
+      '    edit "IMPORT-SECRETO"',
+      '        set subnet 10.88.0.1 255.255.255.255',
+      '    next',
+      'end',
+    ].join('\n');
+    expect(
+      (await chamar(localidades, { body: { type: 'import', localidade: 'MATRIZ', conteudo }, token: token.paiA }))
+        .status
+    ).toBe(200);
+
+    expect(textoPuroNoBanco(db(), { ignorar: { ...LEGADO, objetos: [31] } })).toEqual([]);
+    const tabelas = JSON.stringify([db().linhas('tasks').slice(2), db().linhas('objetos')]);
+    for (const segredo of [
+      'PORTA-SECRETA',
+      'ORIGEM-SECRETA',
+      'DESTINO-SECRETO',
+      'USER-SECRETO',
+      'GRUPO-SECRETO',
+      'DESC-SECRETA',
+      'OBS-REGRA-SECRETA',
+      '10.77.0.0',
+      'COMENTARIO-SECRETO',
+      'OBS-SECRETA',
+      'fqdn-secreto',
+      'IMPORT-SECRETO',
+      '10.88.0.1',
+      'a@filha',
+      'set srcintf',
+    ]) {
+      expect(tabelas).not.toContain(segredo);
+    }
+    // Ficam legíveis de propósito: nome da tarefa, localidade, tipo, status.
+    expect(db().linhas('tasks').at(-1)).toMatchObject({
+      nome: 'GRP',
+      localidade: 'MATRIZ',
+      type: 'addressGroup',
+      status: 'aberto',
+    });
+  });
+
+  it('tasks.get devolve exatamente o que foi enviado, mascara numérica e o script igual ao gerado', async () => {
+    const r = await chamar(tasks, { body: objetoIp, token: token.filhaA });
+    const pai = await get(r.body.taskId);
+    expect(pai.status).toBe(200);
+    expect(pai.body.task).toMatchObject({
+      nome: 'NOVO_IP',
+      ip: '10.77.0.0',
+      mascara: 24,
+      fqdn: '',
+      membros: '',
+      descricao: 'COMENTARIO-SECRETO',
+      observacao: 'OBS-SECRETA\nsegunda linha',
+      script_formato: 'texto',
+    });
+    const { type: _t, ...dto } = objetoIp;
+    expect(pai.body.task.script).toBe(buildObjetoScript(dto));
+    expect(pai.body.task).not.toHaveProperty('mascara_cifrada');
+    expect(pai.body.task).not.toHaveProperty('autor');
+
+    const filha = await get(r.body.taskId, token.filhaA);
+    expect(filha.body.task).toMatchObject({ ip: '10.77.0.0', mascara: 24 });
+    expect(filha.body.task).not.toHaveProperty('script');
+
+    const rr = await chamar(tasks, { body: { type: 'createRegra', ...regraSecreta }, token: token.filhaA });
+    const regraLida = (await get(rr.body.taskId)).body.task;
+    expect(regraLida).toMatchObject({
+      porta: 'PORTA-SECRETA',
+      interface_origem: 'port1',
+      interface_destino: 'any',
+      objeto_origem: 'ORIGEM-SECRETA',
+      objeto_destino: 'DESTINO-SECRETO',
+      user: 'USER-SECRETO',
+      grupo: 'GRUPO-SECRETO',
+      descricao: 'DESC-SECRETA',
+      observacao: 'OBS-REGRA-SECRETA',
+      nat: 1,
+      acao: 1,
+    });
+    expect(regraLida.script).toBe(
+      buildPolicyScript({ ...regraSecreta, interfaceOrigem: 'port1', interfaceDestino: 'any' })
+    );
+  });
+
+  it('legado em texto puro (tarefa, máscara smallint, objeto, empresa) continua legível', async () => {
+    db().tabelas.tasks.push({
+      id: 50,
+      created_at: '2026-01-05',
+      nome: 'LEGADO',
+      type: 'ip',
+      status: 'aberto',
+      ip: '192.168.0.0',
+      mascara: 16,
+      script: 'config firewall address',
+      script_formato: 'html',
+      localidade: 'MATRIZ',
+      empresa_origem_uuid: FILHA_A,
+      empresa_destino_uuid: PAI_A,
+    });
+    expect((await get(50)).body.task).toMatchObject({
+      ip: '192.168.0.0',
+      mascara: 16,
+      script: 'config firewall address',
+    });
+    expect((await get(1)).body.task.script).toBe('SCRIPT-A');
+    expect(await listarObjetos()).toEqual([{ nome: 'SRV_A', info: 'set subnet 10.0.0.1 255.255.255.255' }]);
+    const me = await chamar(account, { body: { type: 'me' }, token: token.filhaA });
+    expect(me.body).toMatchObject({ email: 'a@filha', pai: { email: 'a@pai' } });
+    const login = await chamar(account, { body: { type: 'login', username: 'a@filha', password: SENHA } });
+    expect(login.body.success).toBe(true);
+  });
+
+  it('e-mail cifrado: login sem diferenciar maiúsculas/espaços, me, autor e aviso para a Pai decifrados', async () => {
+    cifrarEmpresas();
+    expect(textoPuroNoBanco(db(), { ignorar: { tasks: LEGADO.tasks, objetos: LEGADO.objetos } })).toEqual([]);
+
+    for (const username of ['a@pai', 'A@PAI', '  a@Pai ']) {
+      const r = await chamar(account, { body: { type: 'login', username, password: SENHA } });
+      expect(r).toMatchObject({ status: 200, body: { success: true, uuid: PAI_A } });
+    }
+    const errada = await chamar(account, { body: { type: 'login', username: 'A@PAI', password: 'errada' } });
+    const inexistente = await chamar(account, { body: { type: 'login', username: 'nao@existe', password: SENHA } });
+    expect(errada).toMatchObject({ status: 401, body: { code: 'login_invalido' } });
+    expect(inexistente).toEqual({ ...errada, headers: inexistente.headers });
+
+    const me = await chamar(account, { body: { type: 'me' }, token: token.paiA });
+    expect(me.body).toMatchObject({ email: 'a@pai', filhas: [{ uuid: FILHA_A, email: 'a@filha' }] });
+
+    const r = await chamar(tasks, { body: { type: 'createRegra', ...regra }, token: token.filhaA });
+    expect(r.status).toBe(200);
+    expect(claro('tasks', db().linhas('tasks').at(-1)).autor).toBe('a@filha');
+    expect(emails.at(-1).to).toBe('a@pai');
+  });
+
+  it('conta pendente com e-mail cifrado: o mesmo 401 do login errado', async () => {
+    cifrarEmpresas();
+    db()
+      .linhas('empresas')
+      .find((e) => e.uuid === FILHA_A).convite_pendente = true;
+    const r = await chamar(account, { body: { type: 'login', username: 'A@filha', password: SENHA } });
+    expect(r).toMatchObject({ status: 401, body: { code: 'login_invalido' } });
+  });
+
+  it('esqueci a senha com e-mail cifrado: o reset vai para o e-mail decifrado', async () => {
+    cifrarEmpresas();
+    const r = await chamar(account, { body: { type: 'forgotPassword', email: ' A@Pai ' } });
+    expect(r.status).toBe(200);
+    expect(emails).toHaveLength(1);
+    expect(emails[0].to).toBe('a@pai');
+  });
+
+  it('objeto duplicado = 409 com nome cifrado e com nome legado; 404 de acesso vem antes', async () => {
+    const criar = (nomeObj, tk = token.filhaA, localidade = 'MATRIZ') =>
+      chamar(tasks, {
+        body: { type: 'createObjeto', formType: 'fqdn', nomeObj, fqdn: 'a.com', localidade },
+        token: tk,
+      });
+    expect((await criar('CIFRADO')).status).toBe(200);
+    const antes = db().linhas('tasks').length;
+    expect(await criar('CIFRADO')).toMatchObject({ status: 409, body: { code: 'duplicado' } });
+    expect(await criar('SRV_A')).toMatchObject({ status: 409, body: { code: 'duplicado' } });
+    // Maiúsculas importam no FortiOS: outro nome.
+    expect((await criar('cifrado')).status).toBe(200);
+    // Localidade de outra Filha (sem acesso): 404, nunca 409.
+    expect(await criar('SRV_B', token.filhaA, 'SO-B')).toMatchObject({ status: 404, body: { code: 'nao_encontrada' } });
+    expect(db().linhas('tasks')).toHaveLength(antes + 1);
+  });
+
+  it('import: mantém objeto de tarefa aberta (cifrado e legado) e o do config vence o de mesmo nome', async () => {
+    const aberta = await chamar(tasks, {
+      body: { type: 'createObjeto', formType: 'fqdn', nomeObj: 'VAI_VENCER', fqdn: 'a.com', localidade: 'MATRIZ' },
+      token: token.filhaA,
+    });
+    const fica = await chamar(tasks, {
+      body: { type: 'createObjeto', formType: 'fqdn', nomeObj: 'FICA_CIFRADO', fqdn: 'b.com', localidade: 'MATRIZ' },
+      token: token.filhaA,
+    });
+    expect([aberta.status, fica.status]).toEqual([200, 200]);
+    // Objeto de tarefa aberta gravado pelo código antigo: texto puro, sem hash.
+    db().tabelas.objetos.push({
+      id: 60,
+      nome: 'FICA_LEGADO',
+      info: 'set fqdn "c.com"',
+      localidade: 'MATRIZ',
+      empresa: PAI_A,
+      origem: 'tarefa',
+      tarefa_id: fica.body.taskId,
+    });
+    const conteudo = [
+      'config firewall address',
+      '    edit "VAI_VENCER"',
+      '        set subnet 10.1.1.1 255.255.255.255',
+      '    next',
+      'end',
+    ].join('\n');
+    const r = await chamar(localidades, {
+      body: { type: 'import', localidade: 'MATRIZ', conteudo },
+      token: token.paiA,
+    });
+    expect(r).toMatchObject({ status: 200, body: { objetos: ['VAI_VENCER'], objetosDeTarefaMantidos: 2 } });
+
+    const lista = await listarObjetos();
+    expect(lista.map((o) => o.nome).sort()).toEqual(['FICA_CIFRADO', 'FICA_LEGADO', 'VAI_VENCER']);
+    expect(lista.find((o) => o.nome === 'VAI_VENCER').info).toBe('set subnet 10.1.1.1 255.255.255.255');
+    const vencedor = db()
+      .linhas('objetos')
+      .find((o) => o.empresa === PAI_A && claro('objetos', o).nome === 'VAI_VENCER');
+    expect(vencedor).toMatchObject({ origem: 'import', tarefa_id: null });
+    // O legado mantido ganhou cifra e hash; nada em texto puro.
+    expect(
+      textoPuroNoBanco(db(), { ignorar: { tasks: LEGADO.tasks, objetos: [31], empresas: LEGADO.empresas } })
+    ).toEqual([]);
+  });
+
+  describe('impressão da chave diferente da registrada', () => {
+    beforeEach(() => {
+      esquecerConferencia();
+      db()
+        .linhas('cripto_chaves')
+        .find((l) => l.kid === 'v1').impressao = 'f'.repeat(64);
+    });
+    afterEach(() => esquecerConferencia());
+
+    it('escrita = 500 configuracao e nada gravado; leitura funciona', async () => {
+      const log = vi.spyOn(console, 'error').mockImplementation(() => {});
+      const antes = { tasks: db().linhas('tasks').length, objetos: db().linhas('objetos').length };
+      const r1 = await chamar(tasks, { body: { type: 'createRegra', ...regra }, token: token.filhaA });
+      const r2 = await chamar(tasks, { body: objetoIp, token: token.filhaA });
+      const r3 = await chamar(localidades, {
+        body: { type: 'import', localidade: 'MATRIZ', conteudo: 'config system zone\n edit "Z"\n next\nend' },
+        token: token.paiA,
+      });
+      for (const r of [r1, r2, r3]) expect(r).toMatchObject({ status: 500, body: { code: 'configuracao' } });
+      expect(log.mock.calls.flat().join('\n')).toContain('[cripto] chave ativa v1 não confere com o banco');
+      log.mockRestore();
+      expect(db().linhas('tasks')).toHaveLength(antes.tasks);
+      expect(db().linhas('objetos')).toHaveLength(antes.objetos);
+      expect(emails).toHaveLength(0);
+
+      expect((await get(1)).status).toBe(200);
+      expect(await listarObjetos()).toHaveLength(1);
+    });
+
+    it('impressão ausente também bloqueia a escrita', async () => {
+      db().tabelas.cripto_chaves = db()
+        .linhas('cripto_chaves')
+        .filter((l) => l.kid !== 'indice');
+      const log = vi.spyOn(console, 'error').mockImplementation(() => {});
+      const r = await chamar(tasks, { body: { type: 'createRegra', ...regra }, token: token.filhaA });
+      log.mockRestore();
+      expect(r).toMatchObject({ status: 500, body: { code: 'configuracao' } });
+    });
+  });
+
+  it('valor que não decifra numa leitura = 500 interno, sem detalhe', async () => {
+    const r0 = await chamar(tasks, { body: objetoIp, token: token.filhaA });
+    const linha = db()
+      .linhas('tasks')
+      .find((t) => t.id === r0.body.taskId);
+    const partes = linha.script.split(':');
+    partes[3] = Buffer.alloc(16).toString('base64url');
+    linha.script = partes.join(':');
+
+    const log = vi.spyOn(console, 'error').mockImplementation(() => {});
+    const r = await get(r0.body.taskId);
+    const logs = log.mock.calls.flat().join('\n');
+    log.mockRestore();
+    expect(r).toMatchObject({
+      status: 500,
+      body: { message: 'Erro interno', code: 'interno', requestId: expect.any(String) },
+    });
+    expect(JSON.stringify(r.body)).not.toContain('script');
+    expect(logs).toContain(`[cripto] falha ao decifrar tasks.script id=${r0.body.taskId} kid=v1`);
+    expect(logs).not.toContain('config firewall');
   });
 });
