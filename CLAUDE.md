@@ -31,7 +31,7 @@ criadas à mão e as Filhas pela Pai (Configurações > Clientes), que recebem u
 No código, no banco e no token os nomes continuam Pai/Filha (`papel`, `destinataria`, `filha_uuid`); só o texto visível mudou (glossário em `docs/i18n.md`).
 
 ### Fluxo central
-Pai importa o config → Filha escolhe localidade, interfaces e objetos (autocomplete) → API gera o script, grava em `tasks` (`aberto`) e manda e-mail para a pai → Pai copia, aplica e muda o status (`em_andamento`, `concluido`, `cancelado`). Os detalhes de cada passo estão em `docs/fluxos.md`.
+Pai importa o config → Filha escolhe localidade, interfaces e objetos (autocomplete) → API gera o script, grava em `tasks` (`aberto`) e manda e-mail para a pai → Pai copia, aplica e muda o status (`em_andamento`, `aguardando_cliente`, `concluido`, `cancelado`), com comentário opcional (obrigatório em `aguardando_cliente`) → os dois lados conversam no chamado (linha do tempo cifrada, `tarefa_mensagens`; o Cliente respondendo a um `aguardando_cliente` volta o status para `em_andamento`), com aviso por e-mail que cada empresa liga ou desliga. Cada chamado tem um número por Administradora (`tasks.numero`, `#12`). Os detalhes de cada passo estão em `docs/fluxos.md`.
 
 ## 2. Stack em uma linha
 React 18 (Vite, JS) + React Router 6 + Tailwind 4 + shadcn/ui (Radix) + sonner + **TanStack Query 5** (dados do servidor, cache e mutations) no front; **Vercel Serverless Functions** em `/api` com `@supabase/supabase-js` (service role, só no servidor), `bcryptjs`, `jsonwebtoken`, e-mail pelo **Resend** (API HTTP via `fetch`, sem SDK; enviado depois da resposta com `waitUntil` de `@vercel/functions`) e `zod` no back (código compartilhado em `/server`, testes com Vitest); **Supabase Postgres** (migrations em `supabase/migrations/`, funções SQL para as operações transacionais). Sem TypeScript, sem CI. Detalhes em `docs/estilos-assets-deps.md`.
@@ -40,9 +40,9 @@ React 18 (Vite, JS) + React Router 6 + Tailwind 4 + shadcn/ui (Radix) + sonner +
 
 ```
 api/                            5 funções (backend fase 1), uma por recurso, POST { type, ... }
-  account.js                    login | forgotPassword | validateResetToken | setNewPassword | me | regiao | updatePreferencias
+  account.js                    login | forgotPassword | validateResetToken | setNewPassword | me | regiao | updatePreferencias (idioma, emailMensagens)
                                 listClientes | createCliente | updateCliente | resendConvite | deleteCliente | validateConvite | acceptConvite
-  tasks.js                      list | get | createRegra | createObjeto | updateStatus | delete
+  tasks.js                      list | get | createRegra | createObjeto | updateStatus (+ comentario) | delete | mensagens | enviarMensagem | marcarLida
   localidades.js                list | create | update (nome + Filha) | rename | delete | import (config FortiGate em JSON)
   interfaces.js                 list | create | rename | delete
   objetos.js                    list
@@ -53,7 +53,7 @@ server/                         código compartilhado (fora de /api: não vira f
   cripto.js (AES-256-GCM, índices cegos, impressões), cripto-chaves.js (env CRIPTO_*), campos-cifrados.js (CAMPOS,
   cifrarLinha/decifrarLinha/paraGravar), empresas-por-email.js (busca por email_hash + legado)
 scripts/cripto.mjs              npm run cripto -- registrar-chaves | verificar | backfill | rotacionar | reindexar | criar-administradora | decifrar-tudo
-supabase/migrations/            001 índices, 002 integridade, 003 colunas, 004 funções (aplicadas em 02/12/2026), 005 idioma, 007 localidades_filhas (aplicada), 008 uma Filha por localidade, 009 clientes e convite (as duas aplicadas), 010 criptografia de campos (antes do deploy dela: `docs/deploy-cripto.md`)
+supabase/migrations/            001 índices, 002 integridade, 003 colunas, 004 funções (aplicadas em 02/12/2026), 005 idioma, 007 localidades_filhas (aplicada), 008 uma Filha por localidade, 009 clientes e convite (as duas aplicadas), 010 criptografia de campos (antes do deploy dela: `docs/deploy-cripto.md`), 011 chamados: número, conversa, aguardando_cliente (depois da 010, antes do deploy: `docs/deploy-chamados.md`)
 supabase/sql/pos-deploy-rls.sql liga o RLS: só depois do deploy; pos-deploy-localidades-filhas.sql apaga a tabela N:N da 007;
                                 pos-backfill-cripto.sql (CHECKs de valor cifrado): só depois do backfill conferido
 src/
@@ -72,7 +72,8 @@ src/
 ```
 
 > O mapa de `src/` acima é de antes da refatoração do front; o atual está no próprio código (`src/features`, `src/components`).
-> Configurações (Pai) tem Informações, Preferências, Clientes (`clientes-tab.jsx`, painel `cliente-painel.jsx`) e Localidades: interfaces e import ficam no painel "Configurar" de cada localidade (`src/features/configuracoes/localidade-painel.jsx`, seções Geral, Interfaces e Importar config; links antigos `?aba=interfaces|importar` são redirecionados).
+> Configurações (Pai) tem Informações, Preferências e Clientes (`clientes-tab.jsx`, painel `cliente-painel.jsx`). **Não há mais aba Localidades:** cada localidade é configurada a partir do cliente dono (painel do cliente > Localidades > Configurar abre `localidade-painel.jsx`, seções Geral, Interfaces e Importar config, com "Voltar" para o cliente; URL `?aba=clientes&cliente=&secao=localidades&localidade=&lsecao=`). Localidades sem cliente aparecem num aviso âmbar acima da lista de clientes. Links antigos (`?aba=localidades|interfaces|importar`) são traduzidos por `links-antigos.js` (testado).
+> Tarefas: o painel do chamado tem as abas Detalhes e Conversa (`components/conversa.jsx`) e abre pela URL (`/tarefas?chamado=<id>&aba=conversa`, o link dos e-mails); mudar o status abre um diálogo com comentário.
 > Camada de dados do front (TanStack Query: `src/lib/query-client.js`, `src/lib/query-keys.js`, `queries.js`/`mutations.js` em `src/features/{conta,rede,tarefas}`): `docs/frontend.md`, "Camada de dados". Deploy: `docs/deploy-backend.md`.
 
 ## 4. Contratos que a refatoração NÃO pode quebrar sem migração
@@ -80,10 +81,10 @@ src/
 - **Parser de import** (zonas, interfaces com alias, `firewall address`, `firewall addrgrp`) e a regra "membros de zona não viram interface".
 - Interfaces extras sempre oferecidas: `any`, `virtual-wan-link`. Objetos com `set macaddr` não aparecem como destino.
 - Portas e serviços em MAIÚSCULAS. `set nat` só quando a ação é `accept`. `edit 0` na policy.
-- Valores gravados: status `aberto | em_andamento | concluido | cancelado`; tipos `regrafw | ip | fqdn | addressGroup`. `tasks.script_formato`: `'html'` nas tarefas antigas (e nas que o código antigo ainda grava), `'texto'` nas novas; o front só passa por `scriptToText` as `'html'`.
+- Valores gravados: status `aberto | em_andamento | aguardando_cliente | concluido | cancelado` (`aguardando_cliente` desde a 011); tipos `regrafw | ip | fqdn | addressGroup`. `tasks.script_formato`: `'html'` nas tarefas antigas (e nas que o código antigo ainda grava), `'texto'` nas novas; o front só passa por `scriptToText` as `'html'`.
 - **Campos cifrados** (migration 010, `docs/cripto.md`): as colunas de `CAMPOS` (`server/campos-cifrados.js`: `tasks` ip, máscara em
   `mascara_cifrada`, membros, fqdn, porta, interfaces, objetos, user, grupo, descricao, observacao, script, autor; `objetos` nome e info;
-  `empresas.email`) são gravadas como `enc:<kid>:<iv>:<tag>:<dados>` (AES-256-GCM, AAD `isendit:<tabela>.<coluna>`); `email_hash` e
+  `empresas.email`; `tarefa_mensagens.texto`, desde a 011) são gravadas como `enc:<kid>:<iv>:<tag>:<dados>` (AES-256-GCM, AAD `isendit:<tabela>.<coluna>`); `email_hash` e
   `nome_hash` são HMAC com a chave de índice. A API devolve tudo decifrado, igual a antes. Mudar o formato, a AAD, a normalização dos
   índices ou o mapa exige backfill/reindexação (script) e, no mapa, CHECK novo. **Login não diferencia maiúsculas** (pelo hash).
 - UI em **pt-BR e inglês**, via `src/i18n` (`docs/i18n.md`); todo texto novo entra nos dois dicionários. Mensagens do servidor ainda em pt-BR (fase 2 da i18n).

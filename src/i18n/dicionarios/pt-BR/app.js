@@ -61,6 +61,7 @@ export default {
     status: {
       aberto: 'Aberto',
       em_andamento: 'Em andamento',
+      aguardando_cliente: 'Aguardando cliente',
       concluido: 'Concluído',
       cancelado: 'Cancelado',
       desconhecido: 'Desconhecido',
@@ -69,6 +70,7 @@ export default {
     statusPlural: {
       aberto: 'Abertas',
       em_andamento: 'Em andamento',
+      aguardando_cliente: 'Aguardando cliente',
       concluido: 'Concluídas',
       cancelado: 'Canceladas',
       desconhecido: 'Desconhecido',
@@ -88,8 +90,8 @@ export default {
       atualizar: 'Atualizar',
       filtrarStatus: 'Filtrar por status',
       todas: 'Todas',
-      buscarPai: 'Buscar nome, localidade ou empresa',
-      buscarFilha: 'Buscar nome ou localidade',
+      buscarPai: 'Buscar nome, localidade, empresa ou nº',
+      buscarFilha: 'Buscar nome, localidade ou nº',
       buscarRotulo: 'Buscar tarefas',
       limparBusca: 'Limpar busca',
       carregando: 'Carregando tarefas…',
@@ -103,6 +105,7 @@ export default {
       erroMais: 'Não foi possível carregar mais tarefas.',
       carregarMais: 'Carregar mais',
       colunas: {
+        numero: 'Nº',
         data: 'Data',
         tipo: 'Tipo',
         nome: 'Nome',
@@ -112,6 +115,8 @@ export default {
         abrir: 'Abrir',
       },
       abrirTarefa: 'Abrir tarefa {nome}',
+      semNumero: 'Sem número',
+      mensagemNova: 'Mensagem nova',
       total: { zero: 'Nenhuma tarefa.', one: '1 tarefa.', other: '{n} tarefas.' },
       mostrando: { one: 'Mostrando {exibidas} de 1 tarefa.', other: 'Mostrando {exibidas} de {n} tarefas.' },
       encontradas: {
@@ -135,6 +140,9 @@ export default {
       nenhumDetalhe: 'Nenhum detalhe adicional.',
       script: 'Script FortiOS',
       endereco: 'Endereço',
+      numero: 'Nº {numero}',
+      abas: { detalhes: 'Detalhes', conversa: 'Conversa' },
+      conversaNaoLida: 'Mensagem nova na conversa',
     },
     // Rótulo de cada coluna da tarefa no detalhe.
     rotulos: {
@@ -168,6 +176,44 @@ export default {
     },
     statusAlterado: 'Status alterado para “{status}”',
     statusVoltou: 'O status voltou ao anterior.',
+    mudarStatus: {
+      titulo: 'Mudar status para',
+      comentario: 'Comentário (opcional)',
+      comentarioObrigatorio: 'Comentário (obrigatório)',
+      ajudaAguardando: 'Diga ao cliente o que ele precisa validar ou fazer.',
+      visivel: 'O cliente verá este comentário na conversa do chamado.',
+      informeComentario: 'Escreva o comentário para o cliente.',
+      atalho: 'Ctrl+Enter confirma.',
+      confirmar: 'Confirmar',
+    },
+    conversa: {
+      rotulo: 'Conversa do chamado',
+      aberto: 'Chamado aberto por {empresa}',
+      vazio: 'Nenhuma mensagem ainda. Escreva abaixo para falar com {outro}.',
+      carregando: 'Carregando a conversa…',
+      erro: 'Não foi possível carregar a conversa.',
+      carregarAnteriores: 'Carregar anteriores',
+      novas: 'Novas mensagens',
+      hoje: 'Hoje',
+      ontem: 'Ontem',
+      mudouStatus: '{empresa} mudou o status de',
+      mudouStatusPara: 'para',
+      definiuStatus: '{empresa} mudou o status para',
+      automatico: 'Status alterado automaticamente para Em andamento após a resposta do cliente.',
+      enviando: 'Enviando…',
+      naoEnviada: 'Não enviada',
+      tentarDeNovo: 'Tentar de novo',
+      escrever: 'Mensagem',
+      placeholder: 'Escreva uma mensagem',
+      enviar: 'Enviar mensagem',
+      atalho: 'Enter envia, Shift+Enter quebra a linha.',
+      atalhoToque: 'Toque em Enviar para mandar.',
+      contador: '{n} de {max} caracteres',
+      anuncio: 'Nova mensagem de {empresa}',
+      erroEnviar: 'Não foi possível enviar a mensagem.',
+      cliente: 'o cliente',
+      administradora: 'a administradora',
+    },
     script: {
       copiar: 'Copiar',
       copiado: 'Copiado',
@@ -257,6 +303,7 @@ export default {
       obsAjuda: 'Mensagem para quem vai aplicar a regra. Não vai para o script.',
       obsPlaceholder: 'Ex.: aplicar fora do horário comercial',
       enviada: 'Regra de firewall enviada!',
+      enviadaNumero: 'Chamado #{numero} enviado!',
       // "Falta:" e resumo da barra de envio
       faltam: {
         localidade: 'localidade',
@@ -296,6 +343,7 @@ export default {
       membrosVazio: 'Nenhum objeto encontrado nesta localidade.',
       obsAjuda: 'Mensagem para quem vai criar o objeto. Não vai para o script.',
       enviado: 'Objeto enviado!',
+      enviadoNumero: 'Chamado #{numero} enviado!',
       erros: {
         nome: 'Informe o nome do objeto.',
         ip: 'Informe o IP ou a subnet.',
@@ -329,7 +377,6 @@ export default {
       informacoes: 'Informações',
       preferencias: 'Preferências',
       clientes: 'Clientes',
-      localidades: 'Localidades',
     },
     informacoes: {
       carregando: 'Carregando informações',
@@ -368,6 +415,14 @@ export default {
       temaDescricao: 'Salvo só neste navegador: cada pessoa escolhe o seu, mesmo usando o mesmo login.',
       temaRotulo: 'Tema',
       temas: { light: 'Claro', dark: 'Escuro', system: 'Sistema' },
+      notificacoes: 'Notificações',
+      emailMensagens: 'Avisar por e-mail sobre mensagens nos chamados',
+      emailMensagensPai:
+        'Você recebe um e-mail quando o cliente escrever num chamado. No máximo um aviso a cada 10 minutos por chamado.',
+      emailMensagensFilha:
+        'Você recebe um e-mail quando a administradora escrever num chamado. No máximo um aviso a cada 10 minutos por chamado.',
+      emailMensagensLigado: 'Avisos por e-mail ligados.',
+      emailMensagensDesligado: 'Avisos por e-mail desligados.',
     },
     clientes: {
       descricao:
@@ -440,6 +495,13 @@ export default {
       novaLocalidade: 'Nova localidade para este cliente',
       configurarLocalidade: 'Configurar',
       configurarLocalidadeAria: 'Configurar {localidade}',
+      semClienteAlerta: {
+        one: '1 localidade sem cliente: ninguém consegue usá-la.',
+        other: '{n} localidades sem cliente: ninguém consegue usá-las.',
+      },
+      semClienteVer: 'Ver',
+      semClienteOcultar: 'Ocultar',
+      semClienteLista: 'Localidades sem cliente',
       descartarTexto: 'O nome ou o e-mail foram alterados e não foram salvos.',
       erros: {
         criar: 'Não foi possível adicionar o cliente.',
@@ -450,10 +512,7 @@ export default {
       },
     },
     localidades: {
-      cadastrarCliente: 'Cadastrar cliente',
       convitePendente: 'Convite pendente',
-      descricao:
-        'Cada localidade é um firewall (site) e pertence a um cliente: só ele vê a localidade ao enviar regras e objetos.',
       adicionar: 'Adicionar localidade',
       adicionarTitulo: 'Adicionar localidade',
       adicionarDescricao: 'Informe o nome e o cliente que vai usar esta localidade.',
@@ -476,22 +535,6 @@ export default {
       configurarInterfaces: 'Configurar interfaces e importar',
       semFilha: 'Sem cliente',
       painelFilha: 'Cliente: {filha}',
-      configurar: 'Configurar',
-      configurarAria: 'Configurar {localidade}',
-      buscaRotulo: 'Buscar',
-      buscaPlaceholder: 'Localidade ou cliente',
-      filtro: 'Cliente',
-      filtroTodas: 'Todos os clientes',
-      alertaSemFilha: {
-        one: '1 localidade não tem cliente e não aparece para ninguém.',
-        other: '{n} localidades não têm cliente e não aparecem para ninguém.',
-      },
-      mostrar: 'Mostrar',
-      vazio: 'Nenhuma localidade cadastrada.',
-      vazioFiltro: 'Nenhuma localidade com esses filtros.',
-      limparFiltros: 'Limpar filtros',
-      mostrando: 'Mostrando {n} de {total} localidades.',
-      semFilhasPai: 'Cadastre um cliente para criar localidades.',
       secoes: { geral: 'Geral', interfaces: 'Interfaces', importar: 'Importar config' },
       salva: 'Localidade "{nome}" atualizada.',
       desfazer: 'Desfazer',
@@ -511,6 +554,9 @@ export default {
       descartarTexto: 'O nome ou o cliente foram alterados e não foram salvos.',
       descartar: 'Descartar',
       continuarEditando: 'Continuar editando',
+      voltar: 'Voltar',
+      voltarPara: 'Voltar para {cliente}',
+      voltarClientes: 'Voltar para Clientes',
     },
     interfaces: {
       descricao:

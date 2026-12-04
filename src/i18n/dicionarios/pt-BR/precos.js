@@ -35,7 +35,7 @@ export default {
     },
     status: {
       titulo: 'Status da tarefa',
-      texto: 'Aberto, em andamento, concluído ou cancelado, visível para quem pediu.',
+      texto: 'Aberto, em andamento, aguardando cliente, concluído ou cancelado, visível para quem pediu.',
     },
     historico: {
       titulo: 'Histórico de tarefas',

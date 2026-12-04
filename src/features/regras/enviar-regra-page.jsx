@@ -153,8 +153,13 @@ export function EnviarRegraPage() {
     };
 
     try {
-      await criarRegra(payload);
-      toast.success(t('formularios.regra.enviada'), { description: form.nomeRegra });
+      const r = await criarRegra(payload);
+      toast.success(
+        r?.numero ? t('formularios.regra.enviadaNumero', { numero: r.numero }) : t('formularios.regra.enviada'),
+        {
+          description: form.nomeRegra,
+        }
+      );
       dispatch({ type: 'reset' });
       setShowErrors(false);
     } catch (err) {

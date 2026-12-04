@@ -1,4 +1,4 @@
-// POST /api/tasks  { type: list | get | createRegra | createObjeto | updateStatus | delete }
+// POST /api/tasks  { type: list | get | createRegra | createObjeto | updateStatus | delete | mensagens | enviarMensagem | marcarLida }
 import { defineEndpoint } from '../server/http.js';
 import { tasksActions } from '../server/actions/tasks.js';
 

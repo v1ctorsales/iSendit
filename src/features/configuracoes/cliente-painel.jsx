@@ -384,6 +384,7 @@ function Localidades({ cliente, onConfigurarLocalidade, onNovaLocalidade }) {
               <Button
                 type="button"
                 variant="outline"
+                data-configurar-localidade={nome}
                 className="size-11 shrink-0 sm:h-9 sm:w-auto sm:px-3"
                 onClick={() => onConfigurarLocalidade(nome)}
                 aria-label={c('configurarLocalidadeAria', { localidade: nome })}
@@ -406,8 +407,9 @@ function Localidades({ cliente, onConfigurarLocalidade, onNovaLocalidade }) {
 
 /**
  * Painel "Gerenciar cliente" (Sheet, ?cliente=<uuid>&secao=geral|localidades). À direita no desktop, tela cheia no
- * celular. Fechar com nome ou e-mail alterados e não salvos pede confirmação. Foco no título ao abrir e de volta no
- * "Gerenciar" da linha ao fechar (`onFecharFoco`).
+ * celular. Fechar com nome ou e-mail alterados e não salvos pede confirmação. Foco no título ao abrir (ou onde
+ * `onAbrirFoco` mandar: ele devolve true se focou algo, como o "Configurar" da localidade de onde se voltou) e de volta
+ * no "Gerenciar" da linha ao fechar (`onFecharFoco`).
  */
 export function ClientePainel({
   cliente,
@@ -415,6 +417,7 @@ export function ClientePainel({
   onSecao,
   onClose,
   onFecharFoco,
+  onAbrirFoco,
   onConfigurarLocalidade,
   onNovaLocalidade,
 }) {
@@ -450,7 +453,7 @@ export function ClientePainel({
           className={cn('gap-0 p-0', isDesktop ? 'w-full sm:max-w-xl' : 'h-svh max-h-svh')}
           onOpenAutoFocus={(e) => {
             e.preventDefault();
-            tituloRef.current?.focus();
+            if (!onAbrirFoco?.()) tituloRef.current?.focus();
           }}
           onCloseAutoFocus={(e) => {
             e.preventDefault();

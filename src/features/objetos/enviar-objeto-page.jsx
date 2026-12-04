@@ -154,8 +154,11 @@ export function EnviarObjetoPage() {
     };
 
     try {
-      await criarObjeto(payload);
-      toast.success(t('formularios.objeto.enviado'), { description: `${titulo(tipo)} ${form.nomeObj}` });
+      const r = await criarObjeto(payload);
+      toast.success(
+        r?.numero ? t('formularios.objeto.enviadoNumero', { numero: r.numero }) : t('formularios.objeto.enviado'),
+        { description: `${titulo(tipo)} ${form.nomeObj}` }
+      );
       dispatch({ type: 'reset' });
       setShowErrors(false);
       setTouched({});

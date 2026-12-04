@@ -268,3 +268,31 @@ depois do `npm run cripto -- backfill --aplicar`, em todas.
 `''` ou `enc:v…`), `tasks_mascara_vazia_check (mascara is null)`, `empresas_email_hash_key` unique parcial, `empresas_email_hash_presente_check`,
 `objetos_nome_hash_presente_check`; saem `objetos_unq_nome_empresa_localidade`, `importar_config`, `criar_cliente`,
 `empresas_email_lower_idx` e `empresas_email_idx`.
+
+## Migration 011 `chamados_conversa` (pendente: rodar depois da 010 e antes do deploy)
+
+Roteiro em `docs/deploy-chamados.md`. Só aditiva:
+
+| Tabela | Coluna | Tipo | |
+|---|---|---|---|
+| `tasks` | `numero` | integer null | número do chamado por Administradora (backfill por `created_at, id`; legado sem destino fica null) |
+| `tasks` | `ultima_msg_em`, `ultima_msg_papel` | timestamptz null, text null (`pai`/`filha`) | última mensagem da conversa (para o "não lida") |
+| `tasks` | `lida_pai_em`, `lida_filha_em` | timestamptz null | última leitura de cada lado |
+| `tasks` | `aviso_pai_em`, `aviso_filha_em` | timestamptz null | último aviso por e-mail de cada lado (1 a cada 10 min) |
+| `empresas` | `email_mensagens` | boolean not null default true | avisos de conversa por e-mail |
+
+- `tarefas_numeracao (empresa text pk, ultimo int check >= 0)`, RLS sem policies; triggers `tasks_atribuir_numero` (before insert,
+  `atribuir_numero_tarefa`) e `tasks_manter_numero` (before update, `manter_numero_tarefa`); índice único `tasks_destino_numero_key`
+  `(empresa_destino_uuid, numero) where numero is not null`.
+- `tasks_status_check` recriado com `aguardando_cliente` (e validado).
+- `tarefa_mensagens (id identity pk, created_at, tarefa_id → tasks on delete cascade, autor_papel, autor_uuid, tipo 'mensagem'|'status',
+  texto cifrado, status_anterior, status_novo, automatico bool)`, CHECKs `tarefa_mensagens_mensagem_check`, `_status_check`,
+  `_texto_cifrado_check`; índices `(tarefa_id, id)` e `(autor_uuid, created_at)`; RLS sem policies.
+
+| Função | Faz | Erros |
+|---|---|---|
+| `mudar_status_tarefa(p_empresa uuid, p_tarefa bigint, p_status text, p_texto text) → jsonb` | status + evento (com o comentário cifrado) + remoção dos objetos da tarefa em `cancelado`; `{ mudou, anterior, status, numero, evento }` | `IS404`, `IS422` (`aguardando_cliente` sem texto) |
+| `enviar_mensagem_tarefa(p_empresa uuid, p_papel text, p_tarefa bigint, p_texto text) → jsonb` | mensagem + `ultima_msg_*`; Filha em `aguardando_cliente` volta para `em_andamento` (evento automático) | `IS404`, `IS422` |
+| `marcar_conversa_lida(p_empresa uuid, p_papel text, p_tarefa bigint)` | `lida_<papel>_em = now()` | `IS404` |
+| `reservar_aviso_tarefa(p_tarefa bigint, p_destino text, p_intervalo interval, p_forcar boolean) → boolean` | reserva o aviso (atualiza `aviso_<destino>_em`) se passou o intervalo ou se forçado | |
+| `importar_config_cifrado` | recriada igual à da 010, mantendo também os objetos de tarefas `aguardando_cliente` | `IS404` |

@@ -66,6 +66,8 @@ const MENSAGENS = {
       novoNome: 'o novo nome',
       nomeInterface: 'o nome da interface',
       nomeCliente: 'o nome do cliente',
+      mensagem: 'a mensagem',
+      comentario: 'o comentário',
     },
     validacao: {
       informe: 'Informe {rotulo}.',
@@ -98,6 +100,12 @@ const MENSAGENS = {
       emailInvalido: 'Informe um e-mail válido.',
       clienteInvalido: 'Cliente inválido.',
       excluirLocalidades: 'Informe se as localidades do cliente devem ser excluídas.',
+      controle: '{Rotulo} não pode ter caracteres de controle.',
+      comentarioObrigatorio:
+        'Escreva um comentário para mudar para "Aguardando cliente": diga ao cliente o que ele precisa validar ou fazer.',
+      preferenciaVazia: 'Informe ao menos uma preferência para salvar.',
+      emailMensagens: 'O aviso por e-mail deve ser verdadeiro ou falso.',
+      eventoInvalido: 'Evento inválido.',
     },
     conta: {
       loginInvalido: 'Usuário ou senha incorretos',
@@ -113,6 +121,8 @@ const MENSAGENS = {
       objetoDuplicado: 'Já existe um objeto com esse nome nesta localidade',
       atualizada: 'Tarefa atualizada com sucesso',
       apagada: 'Tarefa deletada com sucesso',
+      mensagemEnviada: 'Mensagem enviada.',
+      limiteMensagens: 'Limite de {max} mensagens por minuto atingido. Aguarde um pouco e tente de novo.',
     },
     rede: {
       localidadeNaoEncontrada: 'Localidade não encontrada.',
@@ -159,6 +169,27 @@ const MENSAGENS = {
         login: 'Seu login é {email}.',
         validade: 'O link vale por {dias} dias e só pode ser usado uma vez.',
         ignore: 'Se você não esperava este convite, ignore este e-mail.',
+      },
+      conversa: {
+        assuntoMensagem: 'Nova mensagem no chamado {chamado}: {nome}',
+        assuntoComentario: 'Novo comentário no chamado {chamado}: {nome}',
+        assuntoAguardando: 'Chamado {chamado} aguarda sua ação: {nome}',
+        introMensagem: '{empresa} escreveu no chamado {chamado} ({nome}).',
+        introComentario:
+          '{empresa} mudou o status do chamado {chamado} ({nome}) para "{status}" e deixou um comentário.',
+        introAguardando:
+          '{empresa} mudou o chamado {chamado} ({nome}) para "Aguardando cliente": falta você validar ou fazer algo.',
+        localidade: 'Localidade: {localidade}',
+        botao: 'Abrir o chamado',
+        privacidade: 'Por segurança, o texto não vai no e-mail: abra o chamado para ler a conversa.',
+        rodape: 'Para não receber estes avisos, desligue em Configurações > Preferências.',
+        status: {
+          aberto: 'Aberto',
+          em_andamento: 'Em andamento',
+          aguardando_cliente: 'Aguardando cliente',
+          concluido: 'Concluído',
+          cancelado: 'Cancelado',
+        },
       },
       reset: {
         assunto: 'Recuperação de Senha',
@@ -246,6 +277,8 @@ const MENSAGENS = {
       novoNome: 'the new name',
       nomeInterface: 'the interface name',
       nomeCliente: 'the client name',
+      mensagem: 'the message',
+      comentario: 'the comment',
     },
     validacao: {
       informe: 'Enter {rotulo}.',
@@ -278,6 +311,12 @@ const MENSAGENS = {
       emailInvalido: 'Enter a valid email.',
       clienteInvalido: 'Invalid client.',
       excluirLocalidades: "Say whether the client's sites should be deleted.",
+      controle: '{Rotulo} cannot contain control characters.',
+      comentarioObrigatorio:
+        'Write a comment to change to "Waiting on client": tell the client what they need to check or do.',
+      preferenciaVazia: 'Send at least one preference to save.',
+      emailMensagens: 'The email notice must be true or false.',
+      eventoInvalido: 'Invalid event.',
     },
     conta: {
       loginInvalido: 'Incorrect email or password',
@@ -293,6 +332,8 @@ const MENSAGENS = {
       objetoDuplicado: 'An object with this name already exists on this site',
       atualizada: 'Task updated',
       apagada: 'Task deleted',
+      mensagemEnviada: 'Message sent.',
+      limiteMensagens: 'Limit of {max} messages per minute reached. Wait a moment and try again.',
     },
     rede: {
       localidadeNaoEncontrada: 'Site not found.',
@@ -339,6 +380,26 @@ const MENSAGENS = {
         login: 'Your login is {email}.',
         validade: 'The link is valid for {dias} days and can be used only once.',
         ignore: "If you weren't expecting this invitation, ignore this email.",
+      },
+      conversa: {
+        assuntoMensagem: 'New message on task {chamado}: {nome}',
+        assuntoComentario: 'New comment on task {chamado}: {nome}',
+        assuntoAguardando: 'Task {chamado} needs your action: {nome}',
+        introMensagem: '{empresa} wrote on task {chamado} ({nome}).',
+        introComentario: '{empresa} changed task {chamado} ({nome}) to "{status}" and left a comment.',
+        introAguardando:
+          '{empresa} changed task {chamado} ({nome}) to "Waiting on client": you need to check or do something.',
+        localidade: 'Site: {localidade}',
+        botao: 'Open the task',
+        privacidade: 'For security, the text is not included in this email: open the task to read the conversation.',
+        rodape: 'To stop these notices, turn them off in Settings > Preferences.',
+        status: {
+          aberto: 'Open',
+          em_andamento: 'In progress',
+          aguardando_cliente: 'Waiting on client',
+          concluido: 'Done',
+          cancelado: 'Canceled',
+        },
       },
       reset: {
         assunto: 'Password recovery',

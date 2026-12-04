@@ -18,6 +18,9 @@ alter table public.interfaces  enable row level security;
 alter table public.objetos     enable row level security;
 -- cripto_chaves (migration 010) já nasce com RLS ligado; repetido aqui para a lista ficar completa.
 alter table public.cripto_chaves enable row level security;
+-- tarefa_mensagens e tarefas_numeracao (migration 011) também já nascem com RLS ligado; repetidas pelo mesmo motivo.
+alter table public.tarefa_mensagens  enable row level security;
+alter table public.tarefas_numeracao enable row level security;
 
 -- Conferência: todas devem aparecer com rls_ligado = true.
 select c.relname as tabela, c.relrowsecurity as rls_ligado

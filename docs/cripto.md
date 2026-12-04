@@ -43,6 +43,7 @@ Gerar uma chave (PowerShell ou bash): `node -e "console.log(require('crypto').ra
 | `tasks` | `ip`, `mascara` (em `mascara_cifrada`), `membros`, `fqdn`, `porta`, `interface_origem`, `interface_destino`, `objeto_origem`, `objeto_destino`, `descricao`, `observacao`, `user`, `grupo`, `script`, `autor` | `mascara` é smallint: o valor vai para `mascara_cifrada` (texto) e `mascara` fica null |
 | `objetos` | `nome`, `info` | índice cego `nome_hash` |
 | `empresas` | `email` | índice cego `email_hash` |
+| `tarefa_mensagens` (011) | `texto` | mensagens e comentários de status da conversa. Nasce cifrada: CHECK `tarefa_mensagens_texto_cifrado_check` (`texto like 'enc:v%'`) já na 011 |
 
 ### Fica legível (de propósito)
 
@@ -133,7 +134,7 @@ ids e contagens.
 | `rotacionar [--aplicar]` | re-cifra com a chave ativa todo valor de outro `kid` |
 | `reindexar [--aplicar]` | recalcula `email_hash` e `nome_hash` com a `CRIPTO_INDICE_CHAVE` atual |
 | `criar-administradora --nome "X" --email y [--aplicar]` | cria uma Administradora (Pai) com o e-mail cifrado + hash; pede a senha no terminal (oculta, duas vezes, 6 a 200). **Depois do pós-backfill, é o único jeito**: um INSERT manual com e-mail em texto é recusado pelo CHECK |
-| `decifrar-tudo --aplicar` | reversão: decifra tudo de volta para texto puro (e a máscara para `tasks.mascara`). **Só** com o código novo fora do ar e os CHECKs do pós-backfill removidos (bloco "Reversão" de `supabase/sql/pos-backfill-cripto.sql`) |
+| `decifrar-tudo --aplicar` | reversão: decifra tudo de volta para texto puro (e a máscara para `tasks.mascara`). **Só** com o código novo fora do ar e os CHECKs do pós-backfill removidos (bloco "Reversão" de `supabase/sql/pos-backfill-cripto.sql`) e também `tarefa_mensagens_texto_cifrado_check` (`alter table public.tarefa_mensagens drop constraint tarefa_mensagens_texto_cifrado_check;`) |
 
 ## Para quem mexe no código
 

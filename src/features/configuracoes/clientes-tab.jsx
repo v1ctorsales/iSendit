@@ -1,10 +1,11 @@
 import { useCallback, useEffect, useId, useMemo, useRef, useState } from 'react';
-import { useSearchParams } from 'react-router-dom';
-import { Building2, ChevronRight, MapPin, Plus, Search, Settings2, Users, X } from 'lucide-react';
+import { useLocation, useNavigate, useSearchParams } from 'react-router-dom';
+import { Building2, ChevronDown, ChevronRight, MapPin, Plus, Search, Settings2, Users, X } from 'lucide-react';
 import { toast } from 'sonner';
 import { Badge } from '@/components/ui/badge';
 import { Button } from '@/components/ui/button';
 import { Card, CardContent, CardDescription, CardHeader, CardTitle } from '@/components/ui/card';
+import { Collapsible, CollapsibleContent, CollapsibleTrigger } from '@/components/ui/collapsible';
 import { Input } from '@/components/ui/input';
 import { Label } from '@/components/ui/label';
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from '@/components/ui/select';
@@ -15,10 +16,13 @@ import { FILTROS_STATUS } from '@/features/clientes/regras';
 import { useMe } from '@/features/conta/queries';
 import { useLocalidades } from '@/features/rede/hooks';
 import { useI18n } from '@/i18n';
+import { cn } from '@/lib/utils';
 import { AdicionarClienteDialog } from './adicionar-cliente-dialog';
 import { AdicionarLocalidadeDialog } from './adicionar-localidade-dialog';
+import { AvisoAmbar } from './aviso-ambar';
 import { ClientePainel } from './cliente-painel';
 import { StatusCliente } from './clientes-status';
+import { LocalidadePainel } from './localidade-painel';
 
 const TODOS = 'todos';
 const EMPTY = [];
@@ -63,8 +67,71 @@ function Linha({ cliente, onAbrir }) {
 }
 
 /**
+ * Localidades sem cliente (`filha_uuid` nulo: sobras da migration 008 e de clientes excluídos que mantiveram as
+ * localidades): ninguém consegue usá-las. Aviso âmbar com "Ver", que expande a lista com "Configurar" em cada uma.
+ */
+function SemCliente({ localidades, aberto, onAberto, onConfigurar }) {
+  const { t } = useI18n();
+  const c = (chave, vars) => t(`configuracoes.clientes.${chave}`, vars);
+  const base = useId();
+  return (
+    <Collapsible open={aberto} onOpenChange={onAberto} className="grid gap-2">
+      <AvisoAmbar
+        acao={
+          <CollapsibleTrigger asChild>
+            <Button
+              type="button"
+              variant="outline"
+              size="sm"
+              className="h-11 w-full bg-background sm:h-8 sm:w-auto"
+              aria-controls={`${base}-lista`}
+            >
+              {aberto ? c('semClienteOcultar') : c('semClienteVer')}
+              <ChevronDown className={cn('transition-transform', aberto && 'rotate-180')} aria-hidden="true" />
+            </Button>
+          </CollapsibleTrigger>
+        }
+      >
+        {c('semClienteAlerta', { n: localidades.length })}
+      </AvisoAmbar>
+      <CollapsibleContent id={`${base}-lista`}>
+        <ul className="divide-y rounded-lg border" aria-label={c('semClienteLista')}>
+          {localidades.map((l) => (
+            <li key={l.nome} className="flex min-h-14 items-center gap-3 px-3 py-2 sm:px-4">
+              <MapPin className="size-4 shrink-0 text-muted-foreground" aria-hidden="true" />
+              <span className="min-w-0 flex-1 font-medium [overflow-wrap:anywhere]">{l.nome}</span>
+              <Button
+                type="button"
+                variant="outline"
+                data-configurar-sem-cliente={l.nome}
+                className="size-11 shrink-0 sm:h-9 sm:w-auto sm:px-3"
+                onClick={() => onConfigurar(l.nome)}
+                aria-label={c('configurarLocalidadeAria', { localidade: l.nome })}
+              >
+                <Settings2 aria-hidden="true" />
+                <span className="hidden sm:inline">{c('configurarLocalidade')}</span>
+                <ChevronRight className="hidden sm:block" aria-hidden="true" />
+              </Button>
+            </li>
+          ))}
+        </ul>
+      </CollapsibleContent>
+    </Collapsible>
+  );
+}
+
+/** Botão cujo `data-<atributo>` é `valor` (nomes de localidade podem ter aspas: sem seletor CSS com o valor). */
+const botaoCom = (atributo, valor) =>
+  valor
+    ? ([...document.querySelectorAll(`[data-${atributo}]`)].find((b) => b.getAttribute(`data-${atributo}`) === valor) ??
+      null)
+    : null;
+
+/**
  * Aba Clientes (Administradora): lista com busca (?busca=) e filtro de status (?status=), "Adicionar cliente"
- * (?novo=1 abre o diálogo) e o painel "Gerenciar" (?cliente=<uuid>&secao=geral|localidades).
+ * (?novo=1 abre o diálogo), o painel "Gerenciar" (?cliente=<uuid>&secao=geral|localidades) e, a partir dele, o painel
+ * da localidade (?localidade=<nome>&lsecao=geral|interfaces|importar). Um painel por vez: com `localidade` na URL, o do
+ * cliente fica fechado. "Configurar" faz push no histórico (o voltar do navegador volta para o cliente).
  */
 export function ClientesTab() {
   const { t } = useI18n();
@@ -75,10 +142,20 @@ export function ClientesTab() {
   const me = useMe();
   const localidades = useLocalidades();
   const { mutateAsync: reenviar } = useReenviarConvite();
+  const location = useLocation();
+  const navigate = useNavigate();
   const [novaLocalidadePara, setNovaLocalidadePara] = useState(null);
+  const [semClienteAberto, setSemClienteAberto] = useState(false);
+  // Renomear troca a URL antes de a lista (otimista) ter o nome novo: nesse meio-tempo o painel segue com o antigo.
+  const [renomeando, setRenomeando] = useState(null);
   const ultimoAberto = useRef(null);
   const adicionarRef = useRef(null);
+  // Localidade de onde se voltou: o painel do cliente, ao abrir, foca o "Configurar" dela.
+  const voltouDe = useRef(null);
+  const ultimaLocalidade = useRef(null);
 
+  // `replace` mantém o state do histórico (voltarParaCliente): renomear ou trocar o dono não perde o "voltar".
+  const estado = location.state;
   const mudarParams = useCallback(
     (mudancas) =>
       setParams(
@@ -90,9 +167,9 @@ export function ClientesTab() {
           }
           return next;
         },
-        { replace: true }
+        { replace: true, state: estado }
       ),
-    [setParams]
+    [setParams, estado]
   );
 
   const busca = params.get('busca') ?? '';
@@ -110,25 +187,92 @@ export function ClientesTab() {
     );
   }, [data, busca, status]);
 
-  // Painel: ?cliente= (só abre se existir na lista).
+  // Painel do cliente: ?cliente= (só abre se existir na lista e se não houver localidade aberta).
   const pedidoCliente = params.get('cliente');
+  const pedidaLocalidade = params.get('localidade');
   const aberto = pedidoCliente ? (data.find((cl) => cl.uuid === pedidoCliente) ?? null) : null;
+  const filhas = me.data?.filhas ?? EMPTY;
+  const acharLocalidade = (nome) => (nome ? (localidades.data.find((l) => l.nome === nome) ?? null) : null);
+  const localidadeAberta =
+    acharLocalidade(pedidaLocalidade) ??
+    (renomeando && renomeando.para === pedidaLocalidade ? acharLocalidade(renomeando.de) : null);
+  const semCliente = useMemo(() => localidades.data.filter((l) => !l.filha), [localidades.data]);
   const abrir = (uuid, secao) => {
     ultimoAberto.current = uuid;
     mudarParams({ cliente: uuid, secao: secao && secao !== 'geral' ? secao : null, novo: null });
   };
   const focoAoFechar = () => {
     const uuid = ultimoAberto.current;
-    const botao = uuid
-      ? [...document.querySelectorAll('[data-gerenciar]')].find((b) => b.dataset.gerenciar === uuid)
-      : null;
-    (botao ?? adicionarRef.current)?.focus();
+    (botaoCom('gerenciar', uuid) ?? adicionarRef.current)?.focus();
   };
 
   // Cliente que sumiu (excluído em outra aba): o parâmetro sai da URL depois que a lista chega.
   useEffect(() => {
     if (pedidoCliente && !isPending && !error && !aberto) mudarParams({ cliente: null, secao: null });
   }, [pedidoCliente, isPending, error, aberto, mudarParams]);
+
+  // Localidade que não existe (link velho, excluída em outra aba): sai da URL depois que a lista chega.
+  useEffect(() => {
+    if (pedidaLocalidade && !localidades.loading && !localidades.error && !localidadeAberta) {
+      mudarParams({ localidade: null, lsecao: null });
+    }
+  }, [pedidaLocalidade, localidades.loading, localidades.error, localidadeAberta, mudarParams]);
+
+  // O cliente da URL acompanha o dono da localidade aberta (trocado em Geral, ou link sem cliente): Voltar leva
+  // para o cliente atual dela; sem dono, para a lista.
+  const dono = localidadeAberta ? (localidadeAberta.filha?.uuid ?? null) : undefined;
+  useEffect(() => {
+    if (dono === undefined || dono === pedidoCliente) return;
+    mudarParams({ cliente: dono, secao: dono ? 'localidades' : null });
+  }, [dono, pedidoCliente, mudarParams]);
+
+  /** "Configurar" (do painel do cliente ou da lista sem cliente): push, para o voltar do navegador voltar. */
+  const configurarLocalidade = (nome, { cliente = null, lsecao = null } = {}) => {
+    ultimaLocalidade.current = nome;
+    if (cliente) ultimoAberto.current = cliente;
+    const next = new URLSearchParams(params);
+    next.delete('novo');
+    if (cliente) {
+      next.set('cliente', cliente);
+      next.set('secao', 'localidades');
+    } else {
+      next.delete('cliente');
+      next.delete('secao');
+    }
+    next.set('localidade', nome);
+    if (lsecao && lsecao !== 'geral') next.set('lsecao', lsecao);
+    else next.delete('lsecao');
+    setParams(next, { state: { voltarParaCliente: true, cliente: cliente ?? null } });
+  };
+
+  /**
+   * Voltar do painel da localidade: para o painel do cliente na seção Localidades (ou para a lista, sem cliente).
+   * Chegou por push e o cliente é o mesmo → navigate(-1); senão (link direto, refresh, dono trocado) → replace.
+   */
+  const voltarDaLocalidade = () => {
+    voltouDe.current = pedidaLocalidade;
+    if (estado?.voltarParaCliente && (estado.cliente ?? null) === (pedidoCliente ?? null)) {
+      navigate(-1);
+      return;
+    }
+    mudarParams({ localidade: null, lsecao: null, secao: pedidoCliente ? 'localidades' : null });
+  };
+
+  const focoAoAbrirCliente = () => {
+    const nome = voltouDe.current;
+    voltouDe.current = null;
+    const botao = botaoCom('configurar-localidade', nome);
+    botao?.focus();
+    return Boolean(botao);
+  };
+  // Painel da localidade fechou: se o do cliente abriu no lugar, ele cuida do foco; senão, o botão de onde se veio.
+  const focoAoFecharLocalidade = () => {
+    if (aberto && !pedidaLocalidade) return;
+    const nome = ultimaLocalidade.current ?? voltouDe.current;
+    voltouDe.current = null;
+    const botao = botaoCom('configurar-sem-cliente', nome) ?? botaoCom('gerenciar', ultimoAberto.current);
+    (botao ?? adicionarRef.current)?.focus();
+  };
 
   const criado = (data) => {
     const { cliente, convite } = data;
@@ -178,6 +322,15 @@ export function ClientesTab() {
       </CardHeader>
 
       <CardContent className="grid min-w-0 gap-4 px-4 sm:px-6">
+        {!localidades.loading && !localidades.error && semCliente.length > 0 && (
+          <SemCliente
+            localidades={semCliente}
+            aberto={semClienteAberto}
+            onAberto={setSemClienteAberto}
+            onConfigurar={(nome) => configurarLocalidade(nome)}
+          />
+        )}
+
         {!error && data.length > 0 && (
           <div className="grid gap-3 sm:grid-cols-[minmax(0,1fr)_16rem]">
             <div className="grid gap-1.5">
@@ -283,24 +436,54 @@ export function ClientesTab() {
       />
 
       <ClientePainel
-        cliente={aberto}
+        cliente={pedidaLocalidade ? null : aberto}
         secao={params.get('secao')}
         onSecao={(secao) => mudarParams({ secao: secao === 'geral' ? null : secao })}
         onClose={() => mudarParams({ cliente: null, secao: null })}
-        onFecharFoco={focoAoFechar}
-        onConfigurarLocalidade={(nome) => setParams({ aba: 'localidades', localidade: nome }, { replace: false })}
+        onFecharFoco={() => {
+          // Fechou para abrir o painel da localidade: o foco vai para o título dela.
+          if (!pedidaLocalidade) focoAoFechar();
+        }}
+        onAbrirFoco={focoAoAbrirCliente}
+        onConfigurarLocalidade={(nome) => configurarLocalidade(nome, { cliente: aberto?.uuid })}
         onNovaLocalidade={() => setNovaLocalidadePara(aberto?.uuid ?? null)}
+      />
+
+      <LocalidadePainel
+        localidade={localidadeAberta}
+        secao={params.get('lsecao')}
+        onSecao={(lsecao) => mudarParams({ lsecao: lsecao === 'geral' ? null : lsecao })}
+        onClose={() => {
+          voltouDe.current = null;
+          mudarParams({ cliente: null, secao: null, localidade: null, lsecao: null });
+        }}
+        onVoltar={voltarDaLocalidade}
+        voltarAria={
+          aberto
+            ? t('configuracoes.localidades.voltarPara', { cliente: aberto.nome || t('app.semNome') })
+            : t('configuracoes.localidades.voltarClientes')
+        }
+        onExcluida={voltarDaLocalidade}
+        onRenomeada={(nome) => {
+          ultimaLocalidade.current = nome;
+          setRenomeando({ de: pedidaLocalidade, para: nome });
+          mudarParams({ localidade: nome });
+        }}
+        onFecharFoco={focoAoFecharLocalidade}
+        filhas={filhas}
+        existentes={localidadesExistentes}
       />
 
       <AdicionarLocalidadeDialog
         open={Boolean(novaLocalidadePara)}
         onOpenChange={(open) => !open && setNovaLocalidadePara(null)}
-        filhas={me.data?.filhas ?? EMPTY}
+        filhas={filhas}
         existentes={localidadesExistentes}
         filhaInicial={novaLocalidadePara}
         onConfigurar={(nome) => {
+          const cliente = novaLocalidadePara;
           setNovaLocalidadePara(null);
-          setParams({ aba: 'localidades', localidade: nome, secao: 'interfaces' }, { replace: false });
+          configurarLocalidade(nome, { cliente, lsecao: 'interfaces' });
         }}
       />
     </Card>

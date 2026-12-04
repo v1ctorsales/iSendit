@@ -37,7 +37,7 @@ export default {
       quem: 'Administradora',
       paragrafos: [
         'Revise o script, copie e aplique no firewall. O iSendIt não se conecta ao FortiGate: quem aplica é sempre o seu time.',
-        'Depois, atualize o status da tarefa: aberto, em andamento, concluído ou cancelado. O cliente vê o status na lista de tarefas dele.',
+        'Depois, atualize o status da tarefa: aberto, em andamento, aguardando cliente, concluído ou cancelado. O cliente vê o status na lista de tarefas dele.',
       ],
     },
   ],

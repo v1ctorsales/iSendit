@@ -27,7 +27,8 @@ function comStatus(lista, taskId, status, anterior) {
  * filtros e páginas), as contagens dos chips e o detalhe aberto também. Se a API falhar, tudo volta ao
  * que era e aparece um toast. No fim, as listas são invalidadas (contagens e filtros refeitos no servidor).
  *
- * mutate({ taskId, status, anterior }).
+ * mutateAsync({ taskId, status, anterior, comentario? }). O comentário (opcional; obrigatório para aguardando_cliente)
+ * entra na conversa do chamado, que também é invalidada.
  */
 export function useAtualizarStatus() {
   const { uuid } = useAuth();
@@ -36,8 +37,13 @@ export function useAtualizarStatus() {
   const listas = chaves.tarefas(uuid);
 
   return useMutation({
-    mutationFn: ({ taskId, status }) =>
-      api('tasks', 'updateStatus', { taskId, status }, { fallback: 'app.erros.atualizarStatus' }),
+    mutationFn: ({ taskId, status, comentario }) =>
+      api(
+        'tasks',
+        'updateStatus',
+        { taskId, status, ...(comentario ? { comentario } : {}) },
+        { fallback: 'app.erros.atualizarStatus' }
+      ),
     onMutate: async ({ taskId, status, anterior }) => {
       const detalhe = chaves.tarefa(uuid, taskId);
       // Uma resposta antiga em voo não pode sobrescrever a mudança otimista.
@@ -69,13 +75,72 @@ export function useAtualizarStatus() {
     onSettled: (_data, _error, { taskId, status }) => {
       queryClient.invalidateQueries({ queryKey: listas });
       queryClient.invalidateQueries({ queryKey: chaves.tarefa(uuid, taskId) });
+      queryClient.invalidateQueries({ queryKey: chaves.conversa(uuid, taskId) });
       // Cancelar apaga do inventário o objeto criado pela tarefa (B14).
       if (status === 'cancelado') queryClient.invalidateQueries({ queryKey: chaves.objetos(uuid) });
     },
   });
 }
 
-/** Filha abre uma regra. A lista de tarefas enviadas é invalidada. mutateAsync(payload) → { message, taskId }. */
+/** Marca `naoLida` de um chamado em todas as listas em cache (sem esperar a lista recarregar). */
+function comNaoLida(lista, taskId, naoLida) {
+  if (!lista?.pages) return lista;
+  return {
+    ...lista,
+    pages: lista.pages.map((pagina) => ({
+      ...pagina,
+      tasks:
+        pagina.tasks?.map((t) => (t.id === taskId && t.naoLida !== naoLida ? { ...t, naoLida } : t)) ?? pagina.tasks,
+    })),
+  };
+}
+
+/** Evento novo no fim da página mais recente da conversa (a primeira página do useInfiniteQuery). */
+function comEvento(conversa, evento) {
+  if (!conversa?.pages?.length) return conversa;
+  const [recente, ...resto] = conversa.pages;
+  if (recente.eventos?.some((e) => e.id === evento.id)) return conversa;
+  return { ...conversa, pages: [{ ...recente, eventos: [...(recente.eventos ?? []), evento] }, ...resto] };
+}
+
+/**
+ * Envia uma mensagem na conversa. A bolha "enviando" e o "Não enviada · Tentar de novo" ficam no componente (o texto
+ * nunca se perde); aqui, no sucesso, o evento entra na conversa em cache e ela é invalidada. Se o servidor mudou o
+ * status sozinho (Cliente respondeu aguardando_cliente), listas, contagens e o detalhe também.
+ * mutateAsync({ taskId, texto }) → { evento, status, statusMudou }.
+ */
+export function useEnviarMensagem() {
+  const { uuid } = useAuth();
+  const queryClient = useQueryClient();
+  return useMutation({
+    mutationFn: ({ taskId, texto }) =>
+      api('tasks', 'enviarMensagem', { taskId, texto }, { fallback: 'tarefas.conversa.erroEnviar' }),
+    onSuccess: (data, { taskId }) => {
+      if (data?.evento) queryClient.setQueryData(chaves.conversa(uuid, taskId), (c) => comEvento(c, data.evento));
+      queryClient.invalidateQueries({ queryKey: chaves.conversa(uuid, taskId) });
+      if (data?.statusMudou) {
+        queryClient.invalidateQueries({ queryKey: chaves.tarefas(uuid) });
+        queryClient.invalidateQueries({ queryKey: chaves.tarefa(uuid, taskId) });
+      }
+    },
+  });
+}
+
+/**
+ * A conversa ficou visível (ou chegou mensagem do outro lado com ela aberta): marca como lida no servidor e tira o
+ * ponto de "mensagem nova" da linha em cache na hora. mutate(taskId).
+ */
+export function useMarcarLida() {
+  const { uuid } = useAuth();
+  const queryClient = useQueryClient();
+  return useMutation({
+    mutationFn: (taskId) => api('tasks', 'marcarLida', { taskId }, { fallback: 'tarefas.conversa.erro' }),
+    onMutate: (taskId) => {
+      queryClient.setQueriesData({ queryKey: chaves.tarefas(uuid) }, (lista) => comNaoLida(lista, taskId, false));
+    },
+  });
+}
+
 /**
  * 404 ao criar regra ou objeto = a localidade deixou de ser da Filha (a Pai trocou a Filha com o
  * formulário aberto). A lista de localidades e os dados de rede em cache estão velhos: invalida tudo de rede.

@@ -1,30 +1,70 @@
 import { useEffect } from 'react';
 import { useSearchParams } from 'react-router-dom';
-import { Info, MapPin, SlidersHorizontal, Users } from 'lucide-react';
+import { Info, SlidersHorizontal, Users } from 'lucide-react';
 import { useAuth } from '@/contexts/AuthContext';
 import { PageContainer, PageHeader } from '@/components/layout/page-header';
+import { Card, CardContent, CardHeader } from '@/components/ui/card';
 import { Label } from '@/components/ui/label';
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from '@/components/ui/select';
+import { Skeleton } from '@/components/ui/skeleton';
 import { Tabs, TabsContent, TabsList, TabsTrigger } from '@/components/ui/tabs';
+import { useMe } from '@/features/conta/queries';
+import { useLocalidades } from '@/features/rede/hooks';
 import { useI18n } from '@/i18n';
 import { InformacoesTab } from './informacoes-tab';
 import { PreferenciasTab } from './preferencias-tab';
-import { LocalidadesTab } from './localidades-tab';
 import { ClientesTab } from './clientes-tab';
+import { ehLinkAntigo, traduzirLinkAntigo } from './links-antigos';
 
 /** Abas (rótulo em configuracoes.abas.<value>). `roles` = quem vê (sem `roles` = todos). */
 const ABAS = [
   { value: 'informacoes', icon: Info, Component: InformacoesTab },
   { value: 'preferencias', icon: SlidersHorizontal, Component: PreferenciasTab },
+  // As localidades são configuradas dentro da aba Clientes (painel do cliente → Configurar).
   { value: 'clientes', icon: Users, Component: ClientesTab, roles: ['pai'] },
-  { value: 'localidades', icon: MapPin, Component: LocalidadesTab, roles: ['pai'] },
 ];
 
+const EMPTY = [];
+
 /**
- * Abas antigas (Interfaces e Importar viraram seções do painel da localidade). Links salvos continuam valendo:
- * ?aba=interfaces&localidade=X → aba Localidades com o painel de X na seção Interfaces (se X existir).
+ * Link antigo (?aba=localidades|interfaces|importar, ver links-antigos.js): espera a lista de localidades e a de
+ * clientes e troca a URL (replace) pela da aba Clientes. Enquanto isso, o skeleton da aba Clientes.
  */
-const ABAS_ANTIGAS = { interfaces: 'interfaces', importar: 'importar' };
+function RedirecionarLinkAntigo() {
+  const [params, setParams] = useSearchParams();
+  const localidades = useLocalidades();
+  const me = useMe();
+  const pronto = !localidades.loading && (me.data || me.isError);
+  const filhas = me.data?.filhas ?? EMPTY;
+
+  useEffect(() => {
+    if (!pronto) return;
+    const novo = traduzirLinkAntigo(
+      {
+        aba: params.get('aba'),
+        localidade: params.get('localidade'),
+        secao: params.get('secao'),
+        filha: params.get('filha'),
+      },
+      { localidades: localidades.error ? EMPTY : localidades.data, clientes: filhas.map((f) => f.uuid) }
+    );
+    if (novo) setParams(novo, { replace: true });
+  }, [pronto, params, setParams, localidades.data, localidades.error, filhas]);
+
+  return (
+    <Card className="gap-4 py-5" aria-busy="true">
+      <CardHeader className="px-4 sm:px-6">
+        <Skeleton className="h-5 w-32" />
+        <Skeleton className="h-4 w-72 max-w-full" />
+      </CardHeader>
+      <CardContent className="grid gap-3 px-4 sm:px-6">
+        {[0, 1, 2].map((i) => (
+          <Skeleton key={i} className="h-16 w-full" />
+        ))}
+      </CardContent>
+    </Card>
+  );
+}
 
 export function ConfiguracoesPage() {
   const { role } = useAuth();
@@ -33,20 +73,10 @@ export function ConfiguracoesPage() {
   const abas = ABAS.filter((a) => !a.roles || a.roles.includes(role));
 
   // Aba na URL (?aba=) para o refresh manter. Aba desconhecida ou sem permissão → Informações.
+  // Link antigo da Administradora: aba Clientes (com skeleton) até o redirecionamento.
   const pedida = params.get('aba');
-  const secaoAntiga = role === 'pai' ? ABAS_ANTIGAS[pedida] : undefined;
-  useEffect(() => {
-    if (!secaoAntiga) return;
-    setParams(
-      (prev) => {
-        const localidade = prev.get('localidade');
-        return localidade ? { aba: 'localidades', localidade, secao: secaoAntiga } : { aba: 'localidades' };
-      },
-      { replace: true }
-    );
-  }, [secaoAntiga, setParams]);
-
-  const ativa = secaoAntiga ? 'localidades' : abas.some((a) => a.value === pedida) ? pedida : abas[0].value;
+  const linkAntigo = role === 'pai' && ehLinkAntigo(pedida);
+  const ativa = linkAntigo ? 'clientes' : abas.some((a) => a.value === pedida) ? pedida : abas[0].value;
 
   const setAba = (value) =>
     // Trocar de aba descarta os filtros e o painel da aba anterior (?filha=, ?busca=, ?status=, ?localidade=, ?cliente=).
@@ -96,7 +126,7 @@ export function ConfiguracoesPage() {
 
         {abas.map(({ value, Component }) => (
           <TabsContent key={value} value={value}>
-            <Component />
+            {linkAntigo && value === 'clientes' ? <RedirecionarLinkAntigo /> : <Component />}
           </TabsContent>
         ))}
       </Tabs>

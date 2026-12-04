@@ -1,8 +1,9 @@
 /**
  * Supabase falso em memória, só para os testes. Implementa o pedaço do query builder que o
  * servidor usa: from().select/insert/update/delete + eq/is/in/ilike/gte/or/match/order/limit + maybeSingle/single,
- * e rpc() com as funções de supabase/migrations/004, 008, 009 e 010 reescritas em JS
- * (com o `on delete set null` de localidades.filha_uuid).
+ * e rpc() com as funções de supabase/migrations/004, 008, 009, 010 e 011 reescritas em JS
+ * (com o `on delete set null` de localidades.filha_uuid, o `on delete cascade` de tarefa_mensagens.tarefa_id e o
+ * trigger de numeração de tasks da 011).
  *
  * As funções SQL de verdade são testadas contra o banco (roteiro manual em docs/api.md); aqui o foco
  * é o servidor: o que ele manda, como traduz os erros e o isolamento entre empresas.
@@ -29,6 +30,30 @@ function cascata(banco) {
   const t = banco.tabelas;
   const empresas = new Set((t.empresas ?? []).map((e) => e.uuid));
   for (const l of t.localidades ?? []) if (l.filha_uuid && !empresas.has(l.filha_uuid)) l.filha_uuid = null;
+  // 011: tarefa_mensagens.tarefa_id → tasks.id on delete cascade.
+  if (t.tarefa_mensagens) {
+    const tarefas = new Set((t.tasks ?? []).map((x) => x.id));
+    t.tarefa_mensagens = t.tarefa_mensagens.filter((m) => tarefas.has(m.tarefa_id));
+  }
+}
+
+/**
+ * Trigger da 011 (`atribuir_numero_tarefa`): o próximo número da Administradora (contador por empresa_destino_uuid, que
+ * só sobe). O contador começa no maior número já semeado para a empresa.
+ */
+function numerarTarefa(banco, linha) {
+  if (linha.numero != null || linha.empresa_destino_uuid == null) return;
+  const contadores = (banco.contadores ??= new Map());
+  const empresa = String(linha.empresa_destino_uuid);
+  if (!contadores.has(empresa)) {
+    const maior = Math.max(
+      0,
+      ...(banco.tabelas.tasks ?? []).filter((x) => String(x.empresa_destino_uuid) === empresa).map((x) => x.numero ?? 0)
+    );
+    contadores.set(empresa, maior);
+  }
+  contadores.set(empresa, contadores.get(empresa) + 1);
+  linha.numero = contadores.get(empresa);
 }
 
 const projetar = (linha, colunas) => {
@@ -106,7 +131,7 @@ function compilarFiltro(expr) {
     return x < y ? -1 : x > y ? 1 : 0;
   };
   return {
-    eq: (l) => String(l[coluna]) === valor,
+    eq: (l) => l[coluna] != null && String(l[coluna]) === valor,
     lt: (l) => cmp(l[coluna], valor) < 0,
     gt: (l) => cmp(l[coluna], valor) > 0,
     ilike: (l) => ilike(l[coluna], valor),
@@ -150,6 +175,10 @@ class Consulta {
   }
   eq(coluna, valor) {
     this.filtros.push({ desc: [coluna, valor], f: (l) => String(l[coluna]) === String(valor) });
+    return this;
+  }
+  lt(coluna, valor) {
+    this.filtros.push({ desc: [coluna, 'lt', valor], f: (l) => l[coluna] != null && l[coluna] < valor });
     return this;
   }
   gt(coluna, valor) {
@@ -214,7 +243,9 @@ class Consulta {
   }
 
   executar() {
-    const tabela = (this.banco.tabelas[this.tabela] ??= []);
+    // Ler uma tabela que não existe não a cria (o script de cripto compara o banco inteiro antes e depois).
+    const tabela =
+      this.op === 'insert' ? (this.banco.tabelas[this.tabela] ??= []) : (this.banco.tabelas[this.tabela] ?? []);
     const casa = (linha) => this.filtros.every(({ f }) => f(linha));
     this.banco.log.push({
       tabela: this.tabela,
@@ -226,6 +257,7 @@ class Consulta {
     let resultado;
     if (this.op === 'insert') {
       const novas = this.valores.map((v) => ({ id: ++this.banco.seq, created_at: new Date().toISOString(), ...v }));
+      if (this.tabela === 'tasks') for (const nova of novas) numerarTarefa(this.banco, nova);
       for (const nova of novas) {
         for (const cols of UNICOS[this.tabela] ?? []) {
           if (cols.some((c) => nova[c] == null)) continue;
@@ -242,7 +274,7 @@ class Consulta {
       resultado.forEach((l) => Object.assign(l, this.valores));
     } else if (this.op === 'delete') {
       resultado = tabela.filter(casa);
-      this.banco.tabelas[this.tabela] = tabela.filter((l) => !casa(l));
+      if (this.banco.tabelas[this.tabela]) this.banco.tabelas[this.tabela] = tabela.filter((l) => !casa(l));
       cascata(this.banco);
     } else {
       resultado = tabela.filter(casa);
@@ -279,6 +311,35 @@ class Consulta {
 /* ---------- Funções SQL (mesma regra da migration 004, em memória) ---------- */
 
 const erroSql = (code) => ({ data: null, error: { code, message: code } });
+
+/** Status em que o objeto criado pela tarefa sobrevive ao import (011: também aguardando_cliente). */
+const STATUS_ABERTOS = ['aberto', 'em_andamento', 'aguardando_cliente'];
+const STATUS_VALIDOS = ['aberto', 'em_andamento', 'aguardando_cliente', 'concluido', 'cancelado'];
+
+/** Evento novo em tarefa_mensagens (o CHECK da 011: texto só cifrado). Devolve a linha sem autor_uuid. */
+function inserirEvento(banco, linha) {
+  if (linha.texto != null && !String(linha.texto).startsWith('enc:v'))
+    throw new Error('texto puro em tarefa_mensagens');
+  const evento = {
+    id: ++banco.seq,
+    created_at: new Date().toISOString(),
+    texto: null,
+    status_anterior: null,
+    status_novo: null,
+    automatico: false,
+    ...linha,
+  };
+  (banco.tabelas.tarefa_mensagens ??= []).push(evento);
+  const { autor_uuid: _a, ...semAutor } = evento;
+  return semAutor;
+}
+
+const tarefaDoPapel = (banco, empresa, papel, id) =>
+  (banco.tabelas.tasks ?? []).find(
+    (x) =>
+      x.id === Number(id) &&
+      String(papel === 'pai' ? x.empresa_destino_uuid : x.empresa_origem_uuid) === String(empresa)
+  );
 
 /** A Filha é obrigatória e tem que ser Filha (destinataria não true) da Pai (008). */
 const ehFilhaDa = (banco, pai, filha) =>
@@ -333,7 +394,7 @@ const FUNCOES = {
     const daLocalidade = (x) => x.empresa === e && x.localidade === loc;
     const tarefaAberta = (o) =>
       o.origem === 'tarefa' &&
-      (t.tasks ?? []).some((tk) => tk.id === o.tarefa_id && ['aberto', 'em_andamento'].includes(tk.status));
+      (t.tasks ?? []).some((tk) => tk.id === o.tarefa_id && STATUS_ABERTOS.includes(tk.status));
 
     t.interfaces = (t.interfaces ?? []).filter((i) => !daLocalidade(i));
     t.objetos = (t.objetos ?? []).filter((o) => !daLocalidade(o) || tarefaAberta(o));
@@ -477,7 +538,7 @@ const FUNCOES = {
     const daLocalidade = (x) => x.empresa === e && x.localidade === loc;
     const tarefaAberta = (o) =>
       o.origem === 'tarefa' &&
-      (t.tasks ?? []).some((tk) => tk.id === o.tarefa_id && ['aberto', 'em_andamento'].includes(tk.status));
+      (t.tasks ?? []).some((tk) => tk.id === o.tarefa_id && STATUS_ABERTOS.includes(tk.status));
 
     t.interfaces = (t.interfaces ?? []).filter((i) => !daLocalidade(i));
     t.objetos = (t.objetos ?? []).filter((o) => !daLocalidade(o) || tarefaAberta(o));
@@ -511,6 +572,108 @@ const FUNCOES = {
     };
   },
 
+  /** 011: status + evento (+ remoção dos objetos ao cancelar) numa transação. */
+  mudar_status_tarefa(banco, { p_empresa: e, p_tarefa: id, p_status: status, p_texto }) {
+    const texto = p_texto || null;
+    if (!STATUS_VALIDOS.includes(status)) return erroSql('IS422');
+    const tarefa = tarefaDoPapel(banco, e, 'pai', id);
+    if (!tarefa) return erroSql('IS404');
+    const anterior = tarefa.status;
+    let evento = null;
+    let mudou = false;
+    if (anterior === status) {
+      if (!texto) return { data: { mudou: false, anterior, status, numero: tarefa.numero, evento: null }, error: null };
+      evento = inserirEvento(banco, {
+        tarefa_id: tarefa.id,
+        autor_papel: 'pai',
+        autor_uuid: e,
+        tipo: 'mensagem',
+        texto,
+      });
+    } else {
+      if (status === 'aguardando_cliente' && !texto) return erroSql('IS422');
+      tarefa.status = status;
+      mudou = true;
+      evento = inserirEvento(banco, {
+        tarefa_id: tarefa.id,
+        autor_papel: 'pai',
+        autor_uuid: e,
+        tipo: 'status',
+        texto,
+        status_anterior: anterior,
+        status_novo: status,
+      });
+      if (status === 'cancelado') {
+        banco.tabelas.objetos = (banco.tabelas.objetos ?? []).filter(
+          (o) => !(o.origem === 'tarefa' && o.tarefa_id === tarefa.id && o.empresa === e)
+        );
+      }
+    }
+    if (texto) {
+      Object.assign(tarefa, {
+        ultima_msg_em: evento.created_at,
+        ultima_msg_papel: 'pai',
+        lida_pai_em: evento.created_at,
+      });
+    }
+    return { data: { mudou, anterior, status, numero: tarefa.numero, evento }, error: null };
+  },
+
+  /** 011: mensagem; o Cliente respondendo aguardando_cliente volta o chamado para em_andamento. */
+  enviar_mensagem_tarefa(banco, { p_empresa: e, p_papel: papel, p_tarefa: id, p_texto: texto }) {
+    if (!['pai', 'filha'].includes(papel) || !texto) return erroSql('IS422');
+    const tarefa = tarefaDoPapel(banco, e, papel, id);
+    if (!tarefa) return erroSql('IS404');
+    const mensagem = inserirEvento(banco, {
+      tarefa_id: tarefa.id,
+      autor_papel: papel,
+      autor_uuid: e,
+      tipo: 'mensagem',
+      texto,
+    });
+    let statusMudou = false;
+    if (papel === 'filha' && tarefa.status === 'aguardando_cliente') {
+      tarefa.status = 'em_andamento';
+      inserirEvento(banco, {
+        tarefa_id: tarefa.id,
+        autor_papel: 'filha',
+        autor_uuid: e,
+        tipo: 'status',
+        status_anterior: 'aguardando_cliente',
+        status_novo: 'em_andamento',
+        automatico: true,
+      });
+      statusMudou = true;
+    }
+    Object.assign(tarefa, {
+      ultima_msg_em: mensagem.created_at,
+      ultima_msg_papel: papel,
+      [`lida_${papel}_em`]: mensagem.created_at,
+    });
+    return { data: { mensagem, status_mudou: statusMudou, status: tarefa.status, numero: tarefa.numero }, error: null };
+  },
+
+  marcar_conversa_lida(banco, { p_empresa: e, p_papel: papel, p_tarefa: id }) {
+    if (!['pai', 'filha'].includes(papel)) return erroSql('IS422');
+    const tarefa = tarefaDoPapel(banco, e, papel, id);
+    if (!tarefa) return erroSql('IS404');
+    // Um instante depois da última mensagem (no banco é now(), sempre depois dela).
+    tarefa[`lida_${papel}_em`] = new Date(Date.now() + 1).toISOString();
+    return { data: null, error: null };
+  },
+
+  /** 011: no banco falso o intervalo é sempre de 10 minutos (o servidor só usa esse). */
+  reservar_aviso_tarefa(banco, { p_tarefa: id, p_destino: destino, p_forcar: forcar }) {
+    if (!['pai', 'filha'].includes(destino)) return erroSql('IS422');
+    const tarefa = (banco.tabelas.tasks ?? []).find((x) => x.id === Number(id));
+    if (!tarefa) return { data: false, error: null };
+    const coluna = `aviso_${destino}_em`;
+    const ultimo = tarefa[coluna] ? new Date(tarefa[coluna]).getTime() : null;
+    if (!forcar && ultimo !== null && ultimo >= Date.now() - 10 * 60 * 1000) return { data: false, error: null };
+    tarefa[coluna] = new Date().toISOString();
+    return { data: true, error: null };
+  },
+
   contar_tarefas(banco, { p_empresa: e, p_papel: papel }) {
     const coluna = papel === 'pai' ? 'empresa_destino_uuid' : papel === 'filha' ? 'empresa_origem_uuid' : null;
     const totais = {};
@@ -537,6 +700,7 @@ export function criarBancoFalso() {
       banco.tabelas = structuredClone(seed);
       banco.log = [];
       banco.falharImport = false;
+      banco.contadores = new Map();
     },
     linhas: (tabela) => banco.tabelas[tabela] ?? [],
   };

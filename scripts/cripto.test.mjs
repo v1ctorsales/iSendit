@@ -214,6 +214,40 @@ describe('verificar', () => {
   });
 });
 
+describe('tarefa_mensagens (migration 011)', () => {
+  const mensagem = (id, texto) => ({
+    id,
+    tarefa_id: 20,
+    autor_papel: 'filha',
+    autor_uuid: 'f1',
+    tipo: 'mensagem',
+    texto: cripto.cifrar(texto, { tabela: 'tarefa_mensagens', coluna: 'texto' }),
+  });
+
+  it('verificar, backfill, rotacionar e decifrar-tudo cobrem a conversa (nasce cifrada)', async () => {
+    db.tabelas.tarefa_mensagens = [mensagem(40, 'segredo 1'), mensagem(41, 'segredo 2')];
+    const v = await verificar({ supabase: db, cripto });
+    expect(v.tabelas.tarefa_mensagens.colunas.texto).toMatchObject({ textoPuro: 0, falhas: 0, cifrados: { v1: 2 } });
+
+    // Nada a fazer no backfill (sem legado), e ele não quebra.
+    const b = await backfill({ supabase: db, cripto, aplicar: true });
+    expect(b.tarefa_mensagens).toMatchObject({ linhas: 2, linhasAlteradas: 0, colunas: {} });
+
+    const comV2 = criarCripto({ ...cripto.config, ativa: 'v2' });
+    const r = await rotacionar({ supabase: db, cripto: comV2, aplicar: true });
+    expect(r.tarefa_mensagens.linhasAlteradas).toBe(2);
+    expect(db.linhas('tarefa_mensagens').map((l) => kidDe(l.texto))).toEqual(['v2', 'v2']);
+    expect(db.linhas('tarefa_mensagens').map((l) => decifrarLinha('tarefa_mensagens', l).texto)).toEqual([
+      'segredo 1',
+      'segredo 2',
+    ]);
+
+    const d = await decifrarTudo({ supabase: db, cripto: comV2 });
+    expect(d.tarefa_mensagens.colunas).toEqual({ texto: 2 });
+    expect(JSON.stringify(v)).not.toContain('segredo');
+  });
+});
+
 describe('rotação, reindexação e reversão', () => {
   it('rotacionar leva tudo de v1 para v2 e continua decifrando', async () => {
     await backfill({ supabase: db, cripto, aplicar: true });

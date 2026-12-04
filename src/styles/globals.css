@@ -47,6 +47,7 @@
   /* Status das tarefas (docs/frontend.md) */
   --status-aberto: #3fabff;
   --status-em-andamento: #ffdb0f;
+  --status-aguardando: #8b5cf6;
   --status-concluido: #29dc77;
   --status-cancelado: #bf4141;
   --status-desconhecido: #898989;
@@ -97,6 +98,7 @@
 
   --status-aberto: #5cb8ff;
   --status-em-andamento: #ffe14d;
+  --status-aguardando: #a78bfa;
   --status-concluido: #3ee387;
   --status-cancelado: #d65c5c;
   --status-desconhecido: #9a9a9a;
@@ -152,6 +154,7 @@
 
   --color-status-aberto: var(--status-aberto);
   --color-status-em-andamento: var(--status-em-andamento);
+  --color-status-aguardando: var(--status-aguardando);
   --color-status-concluido: var(--status-concluido);
   --color-status-cancelado: var(--status-cancelado);
   --color-status-desconhecido: var(--status-desconhecido);

@@ -88,3 +88,37 @@ export function useAtualizarPreferencias() {
     },
   });
 }
+
+/**
+ * Avisos por e-mail de mensagens nos chamados (empresas.email_mensagens). mutate(boolean). Otimista no `me`: o Switch
+ * muda na hora e volta se a API falhar (toast).
+ */
+export function useAtualizarEmailMensagens() {
+  const { uuid } = useAuth();
+  const { t } = useI18n();
+  const queryClient = useQueryClient();
+  return useMutation({
+    mutationFn: (emailMensagens) =>
+      api('account', 'updatePreferencias', { emailMensagens }, { fallback: 'app.erros.salvarPreferencias' }),
+    onMutate: async (emailMensagens) => {
+      await queryClient.cancelQueries({ queryKey: chaves.me(uuid) });
+      const anterior = queryClient.getQueryData(chaves.me(uuid));
+      queryClient.setQueryData(chaves.me(uuid), (me) => (me ? { ...me, emailMensagens } : me));
+      return { anterior };
+    },
+    onSuccess: (data) => {
+      toast.success(
+        t(
+          data?.emailMensagens === false
+            ? 'configuracoes.preferencias.emailMensagensDesligado'
+            : 'configuracoes.preferencias.emailMensagensLigado'
+        )
+      );
+    },
+    onError: (error, _valor, contexto) => {
+      if (contexto?.anterior) queryClient.setQueryData(chaves.me(uuid), contexto.anterior);
+      toast.error(error.message || t('app.erros.salvarPreferencias'));
+    },
+    onSettled: () => queryClient.invalidateQueries({ queryKey: chaves.me(uuid) }),
+  });
+}

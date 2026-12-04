@@ -41,7 +41,28 @@ export const taskId = z.coerce
   .int(m('validacao.tarefaInvalida'))
   .positive(m('validacao.tarefaInvalida'));
 
-export const STATUS = ['aberto', 'em_andamento', 'concluido', 'cancelado'];
+export const STATUS = ['aberto', 'em_andamento', 'aguardando_cliente', 'concluido', 'cancelado'];
+
+/** Caracteres de controle, menos quebra de linha (\n, \r) e tab: o texto da conversa aceita várias linhas. */
+// eslint-disable-next-line no-control-regex -- casar caracteres de controle é o objetivo desta regex
+const CONTROLE_SEM_LINHA = /[\u0000-\u0008\u000b\u000c\u000e-\u001f\u007f]/;
+
+/**
+ * Texto livre de várias linhas (mensagem da conversa, comentário de status): `\r\n` vira `\n`, trim, 1 a `max`
+ * caracteres, aceita quebra de linha e tab e recusa os outros caracteres de controle.
+ */
+export function textoLivre(rotulo, { max = 4000 } = {}) {
+  return z
+    .string({ error: m('validacao.informe', { rotulo }) })
+    .transform((v) => v.replace(/\r\n?/g, '\n').trim())
+    .pipe(
+      z
+        .string()
+        .min(1, m('validacao.informe', { rotulo }))
+        .max(max, m('validacao.max', { rotulo, max }))
+        .refine((v) => !CONTROLE_SEM_LINHA.test(v), m('validacao.controle', { rotulo }))
+    );
+}
 
 /**
  * Nome usado para ACHAR um registro existente (localidade, nome antigo, item a excluir).

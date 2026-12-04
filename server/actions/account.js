@@ -176,7 +176,7 @@ export const accountActions = {
     run: async ({ sessao }) => {
       const { data: linha, error } = await supabase
         .from('empresas')
-        .select('uuid, nome, email, destinataria, empresaPai_uuid, idioma')
+        .select('uuid, nome, email, destinataria, empresaPai_uuid, idioma, email_mensagens')
         .eq('uuid', sessao.sub)
         .maybeSingle();
       if (error) throw falhaNoBanco('Erro ao buscar a empresa', error);
@@ -248,6 +248,8 @@ export const accountActions = {
         email: empresa.email,
         papel,
         idioma: idiomaSalvo(empresa.idioma),
+        // Aviso por e-mail de mensagens nos chamados (migration 011; null/ausente = ligado).
+        emailMensagens: empresa.email_mensagens !== false,
         pai,
         filhas,
         ...(papel === 'filha' ? { localidades } : {}),
@@ -256,26 +258,41 @@ export const accountActions = {
   },
 
   /**
-   * Idioma salvo da empresa logada (`null` = automático: segue o navegador e a região). Vale para todos que
-   * entram com este login e para os e-mails que a empresa recebe. Sempre a empresa da sessão: um uuid no
-   * body é descartado pelo schema.
+   * Preferências da empresa logada: `idioma` (`null` = automático: segue o navegador e a região; vale para todos que
+   * entram com este login e para os e-mails que a empresa recebe) e `emailMensagens` (aviso por e-mail de mensagens nos
+   * chamados). Os dois são opcionais (ausente = não mexe), mas pelo menos um tem que vir. Sempre a empresa da sessão: um
+   * uuid no body é descartado pelo schema.
    */
   updatePreferencias: {
     papeis: ['pai', 'filha'],
-    schema: z.object({
-      idioma: z.enum(IDIOMAS, { error: m('validacao.idioma') }).nullable(),
-    }),
+    schema: z
+      .object({
+        idioma: z
+          .enum(IDIOMAS, { error: m('validacao.idioma') })
+          .nullable()
+          .optional(),
+        emailMensagens: z.boolean({ error: m('validacao.emailMensagens') }).optional(),
+      })
+      .refine((v) => v.idioma !== undefined || v.emailMensagens !== undefined, m('validacao.preferenciaVazia')),
     run: async ({ input, sessao, t }) => {
+      const mudancas = {};
+      if (input.idioma !== undefined) mudancas.idioma = input.idioma;
+      if (input.emailMensagens !== undefined) mudancas.email_mensagens = input.emailMensagens;
       const { data, error } = await supabase
         .from('empresas')
-        .update({ idioma: input.idioma })
+        .update(mudancas)
         .eq('uuid', sessao.sub)
-        .select('idioma');
+        .select('idioma, email_mensagens');
       if (error) throw falhaNoBanco('Erro ao salvar as preferências', error);
       if (!data?.length) throw new HttpError(404, 'empresa.naoEncontrada', 'nao_encontrada');
-      // A mensagem já sai no idioma novo (com "automático", no da requisição).
+      // Mudou o idioma: a mensagem já sai no idioma novo (com "automático", no da requisição).
       const idioma = idiomaSalvo(data[0].idioma);
-      return { idioma, message: idioma ? bloco(idioma, 'conta.preferenciasSalvas') : t('conta.preferenciasSalvas') };
+      const noIdiomaNovo = input.idioma !== undefined && idioma;
+      return {
+        idioma,
+        emailMensagens: data[0].email_mensagens !== false,
+        message: noIdiomaNovo ? bloco(idioma, 'conta.preferenciasSalvas') : t('conta.preferenciasSalvas'),
+      };
     },
   },
 };

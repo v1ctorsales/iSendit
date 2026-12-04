@@ -8,6 +8,7 @@
  *   tarefa(uuid)             todos os detalhes de tarefa
  *   interfaces(uuid)         interfaces de todas as localidades
  *   objetos(uuid)            objetos de todas as localidades
+ *   conversa(uuid)           as conversas (linha do tempo) de todos os chamados
  */
 const raiz = (uuid) => ['empresa', uuid ?? null];
 
@@ -26,6 +27,8 @@ export const chaves = {
   tarefas: (uuid) => [...raiz(uuid), 'tarefas'],
   listaTarefas: (uuid, { status = null, busca = '' } = {}) => [...raiz(uuid), 'tarefas', { status, busca }],
   tarefa: (uuid, id) => (id === undefined ? [...raiz(uuid), 'tarefa'] : [...raiz(uuid), 'tarefa', Number(id)]),
+  // Linha do tempo do chamado (tasks/mensagens), páginas para trás (antesDe).
+  conversa: (uuid, id) => (id === undefined ? [...raiz(uuid), 'conversa'] : [...raiz(uuid), 'conversa', Number(id)]),
 
   localidades: (uuid) => [...raiz(uuid), 'localidades'],
   interfaces: (uuid, localidade) =>

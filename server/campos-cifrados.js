@@ -31,6 +31,8 @@ export const CAMPOS = Object.freeze({
   ]),
   objetos: Object.freeze(['nome', 'info']),
   empresas: Object.freeze(['email']),
+  // Conversa do chamado (migration 011): nasce cifrada, sem legado (CHECK no banco).
+  tarefa_mensagens: Object.freeze(['texto']),
 });
 
 /** Índices cegos: coluna do hash e a coluna de origem. */

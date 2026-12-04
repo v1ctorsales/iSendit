@@ -33,7 +33,7 @@ export default {
     },
     status: {
       titulo: 'Task status',
-      texto: 'Open, in progress, done or canceled, visible to the requester.',
+      texto: 'Open, in progress, waiting on client, done or canceled, visible to the requester.',
     },
     historico: {
       titulo: 'Task history',

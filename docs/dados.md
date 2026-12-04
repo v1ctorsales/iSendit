@@ -21,6 +21,7 @@ constraint/índice único vem com a consulta que confere os dados antes.
 | 008 | `008_localidade_uma_filha.sql` | `localidades.filha_uuid` (FK `empresas(uuid) on delete set null`, índice `(empresa, filha_uuid)`), conversão do N:N (um vínculo → essa Filha; Pai com uma Filha só → essa Filha; o resto sem Filha), remove as 5 funções da 007, cria `criar_localidade(uuid, text, uuid)` e `atualizar_localidade(uuid, text, text, uuid)` | **pendente**: rodar pouco antes do deploy (`docs/deploy-localidades-filhas.md`) |
 | 009 | `009_clientes_convite.sql` | `empresas.convite_pendente` (default false), `empresas.convite_enviado_em`, índice `lower(email)`, funções `criar_cliente` e `excluir_cliente` | **pendente**: depois da 008, antes do deploy (`docs/deploy-clientes.md`) |
 | 010 | `010_cripto_campos.sql` | criptografia de campos: `empresas.email_hash`, `objetos.nome_hash`, `tasks.mascara_cifrada` (text null), índice `empresas_email_hash_idx`, unique parcial `objetos (empresa, localidade, nome_hash) where nome_hash is not null`, tabela `cripto_chaves` (RLS), funções `criar_cliente_cifrado` e `importar_config_cifrado` | **pendente**: antes do deploy da criptografia (`docs/deploy-cripto.md`) |
+| 011 | `011_chamados_conversa.sql` | `tasks.numero` (+ `tarefas_numeracao`, triggers, backfill, unique por Administradora), status `aguardando_cliente`, tabela `tarefa_mensagens` (conversa, `texto` cifrado), `tasks.ultima_msg_*`/`lida_*`/`aviso_*`, `empresas.email_mensagens`, funções `mudar_status_tarefa`, `enviar_mensagem_tarefa`, `marcar_conversa_lida`, `reservar_aviso_tarefa`; recria `importar_config_cifrado` | **pendente**: depois da 010, antes do deploy (`docs/deploy-chamados.md`) |
 
 Depois do deploy: `supabase/sql/pos-deploy-rls.sql` (liga o RLS sem policies) e, conferida a 008 no ar,
 `supabase/sql/pos-deploy-localidades-filhas.sql` (apaga a tabela `localidades_filhas`, irreversível). Depois do backfill da
@@ -54,7 +55,8 @@ os clientes, pela Administradora (Configurações > Clientes), com convite por e
 |---|---|---|---|
 | `id` | int/bigint PK | banco | |
 | `created_at` | timestamptz | banco | |
-| `status` | text | front manda `'aberto'` | `aberto | em_andamento | concluido | cancelado` (sem enum/check) |
+| `status` | text | servidor grava `'aberto'` | `aberto | em_andamento | aguardando_cliente | concluido | cancelado` (CHECK; `aguardando_cliente` desde a 011) |
+| `numero` | integer | trigger (011) | número do chamado por Administradora (`#12`) |
 | `type` | text | ambos | `regrafw | ip | fqdn | addressGroup` |
 | `autor` | text | **fixo `'victor@teste.com'`** | lixo |
 | `nome` | text | ambos | nome da regra/objeto |
@@ -102,7 +104,8 @@ Desde a 010: `nome` e `info` **cifrados**, mais `nome_hash` (HMAC de Pai + nome 
 | `tasks` get | | R | | | |
 | `tasks` createRegra | R | W | | | |
 | `tasks` createObjeto | R | W | | | R, W (`origem = 'tarefa'`) |
-| `tasks` updateStatus | | U | | | D (se `cancelado`) |
+| `tasks` updateStatus (`mudar_status_tarefa`) | | U (+ W `tarefa_mensagens`) | | | D (se `cancelado`) |
+| `tasks` mensagens, enviarMensagem, marcarLida | (R, aviso) | R/U (`ultima_msg_*`, `lida_*`, `aviso_*`, status automático) + R/W `tarefa_mensagens` | | | |
 | `tasks` delete | | D | | | (`tarefa_id` vira null) |
 | `localidades` list | R (nomes das Filhas, Pai) | | R | | |
 | `localidades` create (`criar_localidade`) | R (confere a Filha) | | W | | |

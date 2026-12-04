@@ -20,6 +20,8 @@ function normalizar(data) {
       : [],
     pai: data?.pai || null,
     idioma: data && 'idioma' in data ? (data.idioma ?? null) : undefined,
+    // Avisos por e-mail de mensagens nos chamados (padrão ligado).
+    emailMensagens: data?.emailMensagens !== false,
     localidades: Array.isArray(data?.localidades) ? data.localidades : [],
   };
 }

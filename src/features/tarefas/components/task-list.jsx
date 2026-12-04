@@ -1,5 +1,6 @@
-import { useMemo, useState } from 'react';
-import { Link } from 'react-router-dom';
+import { useCallback, useMemo, useState } from 'react';
+import { Link, useSearchParams } from 'react-router-dom';
+import { toast } from 'sonner';
 import { Box, ChevronRight, Flame, Inbox, Loader2, RotateCw, Search, SearchX, TriangleAlert, X } from 'lucide-react';
 import { useAuth } from '@/contexts/AuthContext';
 import { PageContainer, PageHeader } from '@/components/layout/page-header';
@@ -79,7 +80,7 @@ function StatusFilter({ value, onChange, counts, total }) {
 function SearchBox({ value, onChange, isPai }) {
   const { t } = useI18n();
   return (
-    <div className="relative w-full sm:max-w-xs">
+    <div className="relative w-full sm:max-w-3xs">
       <Search
         className="pointer-events-none absolute top-1/2 left-3 size-4 -translate-y-1/2 text-muted-foreground"
         aria-hidden="true"
@@ -194,6 +195,35 @@ function ErrorState({ message, onRetry }) {
 /* Tabela (≥ md) e cards (< md)                                        */
 /* ------------------------------------------------------------------ */
 
+/** Número do chamado (`#12`); legado sem número = "—" (com o texto para leitor de tela). */
+function Numero({ numero, className }) {
+  const { t } = useI18n();
+  return (
+    <span className={cn('font-mono text-muted-foreground tabular-nums', className)}>
+      {numero ? (
+        `#${numero}`
+      ) : (
+        <>
+          <span aria-hidden="true">—</span>
+          <span className="sr-only">{t('tarefas.lista.semNumero')}</span>
+        </>
+      )}
+    </span>
+  );
+}
+
+/** Ponto de "mensagem nova" na conversa (cor primária) + texto só para leitor de tela. */
+function PontoNaoLida({ naoLida }) {
+  const { t } = useI18n();
+  if (!naoLida) return null;
+  return (
+    <>
+      <span className="inline-block size-2 shrink-0 rounded-full bg-primary" aria-hidden="true" />
+      <span className="sr-only">{t('tarefas.lista.mensagemNova')}</span>
+    </>
+  );
+}
+
 function TasksTable({ tasks, isPai, onOpen, onPreview }) {
   const { t, locale } = useI18n();
   return (
@@ -201,6 +231,7 @@ function TasksTable({ tasks, isPai, onOpen, onPreview }) {
       <Table className="border-collapse">
         <TableHeader className="bg-muted/50">
           <TableRow className="hover:bg-transparent">
+            <TableHead className="w-16 px-4">{t('tarefas.lista.colunas.numero')}</TableHead>
             <TableHead className="px-4">{t('tarefas.lista.colunas.data')}</TableHead>
             <TableHead className="px-4">{t('tarefas.lista.colunas.tipo')}</TableHead>
             <TableHead className="px-4">{t('tarefas.lista.colunas.nome')}</TableHead>
@@ -226,14 +257,20 @@ function TasksTable({ tasks, isPai, onOpen, onPreview }) {
                 aria-label={t('tarefas.lista.abrirTarefa', { nome: task.nome || '' }).trim()}
                 className="group cursor-pointer outline-none focus-visible:bg-muted/60 focus-visible:ring-[3px] focus-visible:ring-ring/50 focus-visible:ring-inset"
               >
+                <TableCell className="px-4 py-3">
+                  <Numero numero={task.numero} />
+                </TableCell>
                 <TableCell className="px-4 py-3 text-muted-foreground tabular-nums">
                   {formatDate(task.created_at, locale)}
                 </TableCell>
                 <TableCell className="px-4 py-3">
                   <TipoIcon type={task.type} withLabel className="max-lg:[&>span:last-child]:sr-only" />
                 </TableCell>
-                <TableCell className="max-w-[16rem] truncate px-4 py-3 font-medium" title={task.nome}>
-                  {task.nome}
+                <TableCell className="max-w-[16rem] px-4 py-3 font-medium" title={task.nome}>
+                  <span className="flex min-w-0 items-center gap-2">
+                    <PontoNaoLida naoLida={task.naoLida} />
+                    <span className="truncate">{task.nome}</span>
+                  </span>
                 </TableCell>
                 <TableCell className="max-w-[12rem] truncate px-4 py-3" title={task.localidade}>
                   {task.localidade}
@@ -280,7 +317,11 @@ function TasksCards({ tasks, isPai, onOpen, onPreview }) {
                 <TipoIcon type={task.type} />
               </span>
               <span className="min-w-0 flex-1 space-y-1.5">
-                <span className="block truncate font-medium">{task.nome || t('app.semNome')}</span>
+                <span className="flex min-w-0 items-center gap-2 font-medium">
+                  <Numero numero={task.numero} className="shrink-0 text-sm" />
+                  <span className="truncate">{task.nome || t('app.semNome')}</span>
+                  <PontoNaoLida naoLida={task.naoLida} />
+                </span>
                 <span className="block text-xs text-muted-foreground">
                   {rotuloTipo(t, tipo)}
                   {task.localidade && <> · {task.localidade}</>}
@@ -367,8 +408,15 @@ export function TaskList() {
   const [statusFilter, setStatusFilter] = useState('todas');
   const [query, setQuery] = useState('');
   const busca = useDebouncedValue(query.trim(), 300);
-  const [selected, setSelected] = useState(null);
-  const [sheetOpen, setSheetOpen] = useState(false);
+  // Painel do chamado pela URL (?chamado=<id>&aba=conversa): é o link dos e-mails, e o refresh mantém o painel.
+  const [params, setParams] = useSearchParams();
+  const chamadoParam = params.get('chamado');
+  const chamadoId = /^\d{1,15}$/.test(chamadoParam ?? '') ? Number(chamadoParam) : null;
+  const aba = params.get('aba');
+  // A última linha clicada (resumo para o placeholder) e o último id aberto (o painel fecha animando com o conteúdo).
+  const [clicada, setClicada] = useState(null);
+  const [ultimoId, setUltimoId] = useState(chamadoId);
+  if (chamadoId !== null && chamadoId !== ultimoId) setUltimoId(chamadoId);
 
   const tarefas = useTarefas({ status: statusFilter === 'todas' ? null : statusFilter, busca });
   const prefetch = usePrefetchTarefa();
@@ -392,13 +440,41 @@ export function TaskList() {
   const trocandoFiltro = tarefas.isPlaceholderData || busca !== query.trim();
   const atualizando = tarefas.isRefetching && !tarefas.isFetchingNextPage && !tarefas.isPlaceholderData;
 
-  // O painel mostra a versão atual da linha (status otimista, refetch), não a cópia do clique.
-  const selecionada = (selected && tasks.find((t) => t.id === selected.id)) || selected;
+  // O painel mostra a versão atual da linha (status otimista, refetch), não a cópia do clique. Fora da página
+  // carregada (link do e-mail), só o id: o useTarefa busca pelo id e o cabeçalho fica em skeleton até chegar.
+  const selecionada =
+    ultimoId === null
+      ? null
+      : tasks.find((t) => t.id === ultimoId) || (clicada?.id === ultimoId ? clicada : { id: ultimoId });
+
+  const mudarParams = useCallback(
+    (mudancas) =>
+      setParams(
+        (prev) => {
+          const next = new URLSearchParams(prev);
+          for (const [k, v] of Object.entries(mudancas)) {
+            if (v) next.set(k, v);
+            else next.delete(k);
+          }
+          return next;
+        },
+        { replace: true }
+      ),
+    [setParams]
+  );
 
   const openTask = (task) => {
-    setSelected(task);
-    setSheetOpen(true);
+    setClicada(task);
+    mudarParams({ chamado: String(task.id), aba: null });
   };
+  const fecharPainel = () => mudarParams({ chamado: null, aba: null });
+  const naoEncontrada = useCallback(
+    (err) => {
+      toast.error(err?.message || t('app.erros.tarefaNaoEncontrada'));
+      mudarParams({ chamado: null, aba: null });
+    },
+    [mudarParams, t]
+  );
 
   const clearFilters = () => {
     setStatusFilter('todas');
@@ -453,7 +529,15 @@ export function TaskList() {
         )}
       </div>
 
-      <TaskDetailSheet task={selecionada} role={role} open={sheetOpen} onOpenChange={setSheetOpen} />
+      <TaskDetailSheet
+        task={selecionada}
+        role={role}
+        open={chamadoId !== null}
+        onOpenChange={(open) => !open && fecharPainel()}
+        aba={aba}
+        onAba={(value) => mudarParams({ aba: value === 'conversa' ? 'conversa' : null })}
+        onNaoEncontrada={naoEncontrada}
+      />
     </PageContainer>
   );
 }

@@ -15,7 +15,7 @@ Reescrito na **backend fase 1** e atualizado na **fase 2** (dados, integridade e
 api/
   account.js       login | forgotPassword | validateResetToken (alias validateToken) | setNewPassword | me | regiao | updatePreferencias
                    listClientes | createCliente | updateCliente | resendConvite | deleteCliente | validateConvite | acceptConvite
-  tasks.js         list | get | createRegra | createObjeto | updateStatus | delete
+  tasks.js         list | get | createRegra | createObjeto | updateStatus | delete | mensagens | enviarMensagem | marcarLida
   localidades.js   list | create | update | rename | delete | import
   interfaces.js    list | create | rename | delete
   objetos.js       list
@@ -76,7 +76,7 @@ Um token de um tipo nunca é aceito no lugar do outro (assinaturas e `purpose` d
 
 ### Códigos (`code`) usados
 
-`email_em_uso` 409 · `email_bloqueado` 400 · `ja_ativo` 400 · `aguarde_reenvio` 429 (com `segundos`) · `limite_convites` 429 · `convite_invalido` 400 ·
+`limite_mensagens` 429 · `email_em_uso` 409 · `email_bloqueado` 400 · `ja_ativo` 400 · `aguarde_reenvio` 429 (com `segundos`) · `limite_convites` 429 · `convite_invalido` 400 ·
 `metodo` 405 · `content_type` 415 · `json_invalido` 400 · `acao_desconhecida` 400 · `validacao` 400 · `filha_invalida` 400 · `sem_token` 401 · `sessao_invalida` 401 · `papel` 403 · `sem_pai` 403 · `login_invalido` 401 · `reset_invalido` 400 · `nao_encontrada` 404 · `duplicado` 409 · `arquivo_grande` 413 · `vazio` 400 · `configuracao` 500 · `interno` 500.
 
 Erros das funções SQL: o SQLSTATE `IS404` vira 404 `nao_encontrada`, `IS409` ou `23505` (UNIQUE) viram 409 `duplicado`, e
@@ -106,8 +106,8 @@ vale no próximo pedido da Filha anterior. As tarefas antigas continuam na lista
 | `validateResetToken` / `validateToken` | público | `{ token }` | `{ valid: boolean }` | |
 | `setNewPassword` | público | `{ token, newPassword }` (6 a 200 caracteres, a mesma regra do front) | `{ message }` | 400 `reset_invalido` (inválido, expirado, já usado ou token de login) |
 | `regiao` | público | (nada) | `{ pais }`: o header `x-vercel-ip-country` da Vercel (ISO 3166-1, duas letras maiúsculas) ou `null` se ausente ou fora do formato (no `vercel dev` e nos testes o header não existe). Só serve para o site escolher a moeda (BR = BRL, resto = USD) e o idioma padrão; ver `docs/i18n.md`. | |
-| `me` | pai, filha | (nada) | `{ uuid, nome, email, papel, idioma, pai: { nome, email } \| null, filhas }`. Pai: `filhas: [{ uuid, nome, email, localidades, status }]` (`status` como em `listClientes`) (`localidades` = quantas são de cada Filha, contadas pela coluna `filha_uuid` numa consulta só, sem N+1). Filha: `filhas: []` e `localidades: [nome]` (as dela). | **401 `sessao_invalida`** se a empresa não existe mais (cliente excluído): o front faz logout |
-| `updatePreferencias` | pai, filha | `{ idioma: 'pt-BR' \| 'en' \| null }` (`null` = automático) | `{ idioma, message }` (message no idioma novo; com `null`, no da requisição) | 400 `validacao` com outro valor. Grava **só** em `empresas.uuid = sessao.sub`: um `uuid`/`empresa` no body é descartado |
+| `me` | pai, filha | (nada) | `{ uuid, nome, email, papel, idioma, emailMensagens, pai: { nome, email } \| null, filhas }` (`emailMensagens`: avisos de conversa por e-mail, padrão `true`, migration 011). Pai: `filhas: [{ uuid, nome, email, localidades, status }]` (`status` como em `listClientes`) (`localidades` = quantas são de cada Filha, contadas pela coluna `filha_uuid` numa consulta só, sem N+1). Filha: `filhas: []` e `localidades: [nome]` (as dela). | **401 `sessao_invalida`** se a empresa não existe mais (cliente excluído): o front faz logout |
+| `updatePreferencias` | pai, filha | `{ idioma?: 'pt-BR' \| 'en' \| null, emailMensagens?: boolean }` (`null` = automático; ao menos um dos dois) | `{ idioma, emailMensagens, message }` (message no idioma novo; com `null`, no da requisição). Só as chaves enviadas mudam | 400 `validacao` com outro valor ou sem nenhuma das duas. Grava **só** em `empresas.uuid = sessao.sub`: um `uuid`/`empresa` no body é descartado |
 
 O e-mail de recuperação leva `${NEXT_PUBLIC_BASE_URL}/reset-password?token=…`.
 
@@ -144,23 +144,43 @@ HTML com `escapeHtml` e versão texto; tag `tipo: convite`; link `${NEXT_PUBLIC_
 | `get` | pai, filha | `{ taskId }` | `{ task }` com as colunas do detalhe. A Pai recebe também `script` e `script_formato`; a Filha não recebe nenhum dos dois, nem `autor` ou os uuids. De outra empresa: 404. |
 | `createRegra` | filha | (404 se a localidade não for da Filha; nada é gravado nem enviado) `{ nomeRegra, porta, interfaceOrigem, interfaceDestino, objetoorigem, objetodestino, objetouser?, objetogrupo?, desc?, obs?, action: accept\|deny, localidade, nat?: enable\|disable }` (listas como `"a,b"`) | `{ message, taskId }` |
 | `createObjeto` | filha | (404 se a localidade não for da Filha, antes do 409) `{ formType: ip\|fqdn\|addressGroup, nomeObj, localidade, ip?, masc?, fqdn?, membros?, desc?, obs? }`. `ip` + `masc` (`/0`-`/32`) obrigatórios só para `ip`; `fqdn` para `fqdn`; `membros` (`"a, b"`) para `addressGroup`. | `{ message, taskId }`; 409 se já existe objeto com o nome na localidade |
-| `updateStatus` | pai | `{ taskId, status: aberto\|em_andamento\|concluido\|cancelado }` | `{ message, task: { id, status } }`; 404 se não for da Pai (S2). `cancelado` também remove o objeto criado pela tarefa (abaixo). |
-| `delete` | pai | `{ taskId }` | `{ message }`; 404 se não for da Pai. O front não usa. |
+| `updateStatus` | pai | `{ taskId, status: aberto\|em_andamento\|aguardando_cliente\|concluido\|cancelado, comentario? }` (`comentario` até 4000, várias linhas; **obrigatório** para `aguardando_cliente`) | `{ message, task: { id, status }, mudou, evento }` via `mudar_status_tarefa` (uma transação: status, evento na linha do tempo com o comentário cifrado e, em `cancelado`, a remoção do objeto da tarefa). Mesmo status + comentário = só o comentário entra (`mudou: false`). 404 se não for da Pai (S2). |
+| `delete` | pai | `{ taskId }` | `{ message }`; 404 se não for da Pai. O front não usa. As mensagens saem junto (`on delete cascade`). |
+| `mensagens` | pai, filha | `{ taskId, antesDe? }` | `{ eventos, maisAntigos }`: os 100 eventos mais recentes (antes do id `antesDe`), em ordem crescente. Evento: `{ id, created_at, tipo: 'mensagem'\|'status', autorPapel, texto, statusAnterior, statusNovo, automatico, meu }` (nunca o uuid do autor). 404 se o chamado não for da empresa (Pai: destino; Filha: origem). |
+| `enviarMensagem` | pai, filha | `{ taskId, texto }` (1 a 4000, várias linhas, sem caracteres de controle) | `{ evento, status, statusMudou, message }` via `enviar_mensagem_tarefa`. A Filha respondendo um chamado em `aguardando_cliente` volta o status para `em_andamento` (evento automático). 429 `limite_mensagens` acima de 30 por minuto por empresa; 404 como acima. |
+| `marcarLida` | pai, filha | `{ taskId }` | `{ ok: true }`: grava `lida_<papel>_em` (o ponto de "mensagem nova" some). |
 
 ### `list`: paginação, filtros e contagens (B19)
 
 - Ordem `created_at desc, id desc`. Pai: `empresa_destino_uuid = sub`; Filha: `empresa_origem_uuid = sub`.
-- Colunas: Pai `id, created_at, type, nome, localidade, status, empresa_origem`; Filha sem `empresa_origem`. **Nunca `script`.**
+- Colunas: Pai `id, numero, created_at, type, nome, localidade, status, empresa_origem, naoLida`; Filha sem `empresa_origem`. **Nunca `script`.**
+  `numero` (011) é o número do chamado na Administradora (`#12`; `null` nos legados sem destino). `naoLida` = a última mensagem
+  do outro lado é mais nova que a última leitura deste lado (calculado no servidor; as colunas `ultima_msg_*`/`lida_*` não saem).
 - `limite`: padrão 20, de 1 a 50 (400 fora disso).
 - `status`: um dos 4 status (400 se outro).
-- `busca`: até 100 caracteres, sem quebra de linha. `ilike` em `nome`, `localidade` e, só para a Pai, `empresa_origem`.
+- `busca`: até 100 caracteres, sem quebra de linha. `ilike` em `nome`, `localidade` e, só para a Pai, `empresa_origem`; se o
+  termo for `#123` ou só dígitos (até 9), também `numero = 123`.
   `%`, `_` e `\` são escapados (a busca é literal). O valor vai entre aspas no filtro do PostgREST, então aspas,
   vírgulas e parênteses não quebram a consulta. Exceção conhecida: o PostgREST trata `*` como curinga no `ilike`.
 - **Keyset**: `nextCursor` é o base64url de `created_at|id` da última tarefa da página, ou `null` na última página.
   A página seguinte manda o mesmo `status`/`busca`/`limite` + `cursor`. Cursor malformado: 400. Empates de
   `created_at` são desempatados pelo `id` (nenhuma tarefa é pulada ou repetida).
-- `counts` (`{ aberto, em_andamento, concluido, cancelado, total }`, via `contar_tarefas`) vem **só na primeira página**
+- `counts` (`{ aberto, em_andamento, aguardando_cliente, concluido, cancelado, total }`, via `contar_tarefas`) vem **só na primeira página**
   (sem `cursor`) e ignora `status`/`busca`: é para os chips de filtro. Página e contagem rodam em paralelo.
+
+### Conversa do chamado (migration 011)
+
+- **Número:** o trigger `tasks_atribuir_numero` dá o próximo número da Administradora (`tarefas_numeracao`, contador por
+  `empresa_destino_uuid`) em todo insert, inclusive os do código antigo; `createRegra`/`createObjeto` devolvem `numero` e o assunto
+  do e-mail de chamado novo começa com `#N`. O número nunca muda (trigger `tasks_manter_numero`).
+- **Linha do tempo** (`tarefa_mensagens`): mensagens e mudanças de status, `texto` cifrado (`CAMPOS`, AAD
+  `isendit:tarefa_mensagens.texto`). Chamados antigos não têm eventos; o front mostra "Chamado aberto por …" com o `created_at`.
+- **Avisos por e-mail** (`waitUntil`, nunca falham a ação): mensagem nova → o outro lado; comentário de status → o Cliente;
+  `aguardando_cliente` → o Cliente, sempre (forçado). No máximo **um aviso a cada 10 minutos por chamado e destinatário**
+  (`reservar_aviso_tarefa`, `aviso_<papel>_em`), menos o forçado. Quem desligou (`empresas.email_mensagens = false`) não recebe
+  (log `aviso não enviado (preferência desligada)`). No idioma salvo do destinatário; `escapeHtml`; o **texto da mensagem não vai
+  no e-mail** (só "nova mensagem no chamado #N" e o link `${NEXT_PUBLIC_BASE_URL}/tarefas?chamado=<id>&aba=conversa`); `tipo: conversa`.
+- `aguardando_cliente` conta como aberto no import (objetos de tarefa mantidos), como `aberto`/`em_andamento`.
 
 ### Criação (regra e objeto)
 

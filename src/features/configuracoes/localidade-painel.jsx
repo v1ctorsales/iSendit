@@ -1,5 +1,5 @@
 import { useId, useRef, useState } from 'react';
-import { FileUp, Loader2, Network, Save, Settings2, Trash2, TriangleAlert } from 'lucide-react';
+import { ArrowLeft, FileUp, Loader2, Network, Save, Settings2, Trash2, TriangleAlert } from 'lucide-react';
 import { toast } from 'sonner';
 import {
   AlertDialog,
@@ -251,16 +251,20 @@ function Geral({ localidade, filhas, existentes, edicao, setEdicao, onRenomeada,
 }
 
 /**
- * Painel "Configurar localidade" (Sheet). À direita no desktop (`sm:max-w-xl`), tela cheia no celular (mesmo padrão do
- * detalhe de tarefa). Seções Geral, Interfaces e Importar config, na URL (?secao=). Fechar com alterações não salvas
- * em Geral pede confirmação. O foco vai para o título ao abrir e volta para o botão "Configurar" da linha ao fechar
- * (`onFecharFoco`).
+ * Painel "Configurar localidade" (Sheet), aberto da aba Clientes. À direita no desktop (`sm:max-w-xl`), tela cheia no
+ * celular (mesmo padrão do detalhe de tarefa). Seções Geral, Interfaces e Importar config, na URL (?lsecao=).
+ * "Voltar" (topo esquerdo) volta para o painel do cliente (`onVoltar`); o X fecha tudo (`onClose`). Os dois, com
+ * alterações não salvas em Geral, pedem confirmação. Excluir a localidade chama `onExcluida` (volta para o cliente).
+ * O foco vai para o título ao abrir e, ao fechar, para onde `onFecharFoco` mandar.
  */
 export function LocalidadePainel({
   localidade,
   secao,
   onSecao,
   onClose,
+  onVoltar,
+  voltarAria,
+  onExcluida,
   onRenomeada,
   onFecharFoco,
   filhas,
@@ -270,12 +274,13 @@ export function LocalidadePainel({
   const isDesktop = useMediaQuery('(min-width: 768px)');
   const tituloRef = useRef(null);
   const [edicao, setEdicao] = useState(null);
-  const [perguntar, setPerguntar] = useState(false);
+  // Ação esperando a confirmação de "Descartar alterações?": 'fechar' | 'voltar' | null.
+  const [pendente, setPendente] = useState(null);
   // Painel fechado (inclusive pelo voltar do navegador): a edição não sobrevive para a próxima abertura.
   // Não zera no renomear: a URL troca de nome antes da resposta e, em erro, a edição tem que continuar lá.
-  if (!localidade && (edicao !== null || perguntar)) {
+  if (!localidade && (edicao !== null || pendente)) {
     setEdicao(null);
-    setPerguntar(false);
+    setPendente(null);
   }
   const inicialFilha = localidade?.filha?.uuid ?? '';
   const sujo =
@@ -283,10 +288,16 @@ export function LocalidadePainel({
 
   const fechar = () => {
     setEdicao(null);
-    setPerguntar(false);
+    setPendente(null);
     onClose();
   };
-  const pedirFechar = () => (sujo ? setPerguntar(true) : fechar());
+  const voltar = () => {
+    setEdicao(null);
+    setPendente(null);
+    (onVoltar ?? onClose)();
+  };
+  const pedirFechar = () => (sujo ? setPendente('fechar') : fechar());
+  const pedirVoltar = () => (sujo ? setPendente('voltar') : voltar());
 
   const ativa = SECOES.some((s) => s.value === secao) ? secao : 'geral';
   const filhaNome = localidade?.filha
@@ -310,18 +321,32 @@ export function LocalidadePainel({
         >
           {localidade && (
             <>
-              <SheetHeader className="gap-1 border-b p-4 pr-12 sm:p-6 sm:pr-14">
-                {/* asChild: o SheetTitle não repassa ref; o h2 recebe o foco ao abrir (leitor de tela anuncia o título). */}
-                <SheetTitle asChild className="text-lg leading-snug [overflow-wrap:anywhere] outline-none">
-                  <h2 ref={tituloRef} tabIndex={-1}>
-                    {localidade.nome}
-                  </h2>
-                </SheetTitle>
-                <SheetDescription className={cn(!filhaNome && 'font-medium text-amber-700 dark:text-amber-300')}>
-                  {filhaNome
-                    ? t('configuracoes.localidades.painelFilha', { filha: filhaNome })
-                    : t('configuracoes.localidades.semFilha')}
-                </SheetDescription>
+              <SheetHeader className="flex-row items-start gap-2 border-b p-4 pr-12 sm:gap-3 sm:p-6 sm:pr-14">
+                {onVoltar && (
+                  <Button
+                    type="button"
+                    variant="ghost"
+                    className="-my-1 -ml-2 size-11 shrink-0 px-0 sm:h-9 sm:w-auto sm:px-2.5"
+                    onClick={pedirVoltar}
+                    aria-label={voltarAria}
+                  >
+                    <ArrowLeft aria-hidden="true" />
+                    <span className="hidden sm:inline">{t('configuracoes.localidades.voltar')}</span>
+                  </Button>
+                )}
+                <div className="grid min-w-0 flex-1 gap-1">
+                  {/* asChild: o SheetTitle não repassa ref; o h2 recebe o foco ao abrir (leitor de tela anuncia o título). */}
+                  <SheetTitle asChild className="text-lg leading-snug [overflow-wrap:anywhere] outline-none">
+                    <h2 ref={tituloRef} tabIndex={-1}>
+                      {localidade.nome}
+                    </h2>
+                  </SheetTitle>
+                  <SheetDescription className={cn(!filhaNome && 'font-medium text-amber-700 dark:text-amber-300')}>
+                    {filhaNome
+                      ? t('configuracoes.localidades.painelFilha', { filha: filhaNome })
+                      : t('configuracoes.localidades.semFilha')}
+                  </SheetDescription>
+                </div>
               </SheetHeader>
 
               <Tabs value={ativa} onValueChange={onSecao} className="flex min-h-0 flex-1 flex-col gap-0">
@@ -344,7 +369,11 @@ export function LocalidadePainel({
                     edicao={edicao}
                     setEdicao={setEdicao}
                     onRenomeada={onRenomeada}
-                    onExcluida={fechar}
+                    onExcluida={() => {
+                      setEdicao(null);
+                      setPendente(null);
+                      (onExcluida ?? onClose)();
+                    }}
                   />
                 </TabsContent>
                 <TabsContent value="interfaces" className="min-h-0 flex-1 overflow-y-auto p-4 sm:p-6">
@@ -362,7 +391,7 @@ export function LocalidadePainel({
         </SheetContent>
       </Sheet>
 
-      <AlertDialog open={perguntar} onOpenChange={setPerguntar}>
+      <AlertDialog open={Boolean(pendente)} onOpenChange={(open) => !open && setPendente(null)}>
         <AlertDialogContent>
           <AlertDialogHeader>
             <AlertDialogTitle>{t('configuracoes.localidades.descartarTitulo')}</AlertDialogTitle>
@@ -372,7 +401,7 @@ export function LocalidadePainel({
             <AlertDialogCancel className="h-11 sm:h-10">
               {t('configuracoes.localidades.continuarEditando')}
             </AlertDialogCancel>
-            <AlertDialogAction className="h-11 sm:h-10" onClick={fechar}>
+            <AlertDialogAction className="h-11 sm:h-10" onClick={pendente === 'voltar' ? voltar : fechar}>
               {t('configuracoes.localidades.descartar')}
             </AlertDialogAction>
           </AlertDialogFooter>

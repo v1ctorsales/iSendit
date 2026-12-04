@@ -38,7 +38,7 @@ export default {
       quem: 'Provider (firewall team)',
       paragrafos: [
         'Review the script, copy it and apply it on the firewall. iSendIt never connects to the FortiGate: your team always applies the change.',
-        'Then update the task status: open, in progress, done or canceled. The client sees the status in its own task list.',
+        'Then update the task status: open, in progress, waiting on client, done or canceled. The client sees the status in its own task list.',
       ],
     },
   ],

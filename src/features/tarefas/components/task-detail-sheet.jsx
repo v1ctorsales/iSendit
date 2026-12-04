@@ -1,9 +1,29 @@
-import { Building2, CalendarClock, Loader2, MapPin, RotateCw, TriangleAlert } from 'lucide-react';
+import { useEffect, useId, useRef, useState } from 'react';
+import {
+  Building2,
+  CalendarClock,
+  FileText,
+  Loader2,
+  MapPin,
+  MessagesSquare,
+  RotateCw,
+  TriangleAlert,
+} from 'lucide-react';
 import { Button } from '@/components/ui/button';
+import {
+  Dialog,
+  DialogContent,
+  DialogDescription,
+  DialogFooter,
+  DialogHeader,
+  DialogTitle,
+} from '@/components/ui/dialog';
 import { Label } from '@/components/ui/label';
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from '@/components/ui/select';
 import { Sheet, SheetContent, SheetDescription, SheetHeader, SheetTitle } from '@/components/ui/sheet';
 import { Skeleton } from '@/components/ui/skeleton';
+import { Tabs, TabsContent, TabsList, TabsTrigger } from '@/components/ui/tabs';
+import { Textarea } from '@/components/ui/textarea';
 import { useMediaQuery } from '@/hooks/use-media-query';
 import { useI18n } from '@/i18n';
 import { cn } from '@/lib/utils';
@@ -11,8 +31,13 @@ import { useTarefa } from '../queries';
 import { useAtualizarStatus } from '../mutations';
 import { getTipo, rotuloTipo, STATUS, STATUS_ORDEM } from '../constants';
 import { formatDate, formatKey, formatValue, isAccept, splitList } from '../format';
+import { Conversa } from './conversa';
 import { ScriptBlock } from './script-block';
 import { StatusBadge, TipoIcon } from './status-badge';
+
+/** Abas do painel (?aba=). Desconhecida = detalhes. */
+const ABAS_DETALHE = ['detalhes', 'conversa'];
+const MAX_COMENTARIO = 4000;
 
 /** Campos que nunca aparecem na grade (internos ou já no cabeçalho). */
 const OCULTOS = new Set([
@@ -28,6 +53,15 @@ const OCULTOS = new Set([
   'empresa_destino',
   'empresa_origem_uuid',
   'empresa_destino_uuid',
+  // Número (vai no cabeçalho) e o estado da conversa (lista e aba Conversa), nunca na grade.
+  'numero',
+  'naoLida',
+  'ultima_msg_em',
+  'ultima_msg_papel',
+  'lida_pai_em',
+  'lida_filha_em',
+  'aviso_pai_em',
+  'aviso_filha_em',
 ]);
 
 const LISTAS = new Set(['objeto_origem', 'objeto_destino', 'user', 'grupo', 'porta', 'membros']);
@@ -149,15 +183,105 @@ function DetailSkeleton() {
   );
 }
 
-/** Select de status (Pai). A mudança é otimista: a linha e o painel mudam na hora (ver useAtualizarStatus). */
+/**
+ * Diálogo "Mudar status para <badge>": comentário opcional (obrigatório para aguardando_cliente), visto pelo cliente na
+ * conversa. A atualização continua otimista (lista, chips e detalhe mudam na hora); o diálogo fecha no sucesso e, se a API
+ * falhar, tudo volta (toast do useAtualizarStatus) e o texto digitado continua aqui para tentar de novo.
+ */
+function MudarStatusConteudo({ taskId, anterior, proximo, onClose, atualizar }) {
+  const { t } = useI18n();
+  const base = useId();
+  const ref = useRef(null);
+  const [comentario, setComentario] = useState('');
+  const [tentou, setTentou] = useState(false);
+  const obrigatorio = proximo === 'aguardando_cliente';
+  const faltando = obrigatorio && comentario.trim() === '';
+  const salvando = atualizar.isPending;
+
+  const confirmar = async (e) => {
+    e?.preventDefault();
+    if (salvando) return;
+    if (faltando) {
+      setTentou(true);
+      ref.current?.focus();
+      return;
+    }
+    try {
+      await atualizar.mutateAsync({ taskId, status: proximo, anterior, comentario: comentario.trim() || undefined });
+      onClose();
+    } catch {
+      // O toast e o rollback estão no useAtualizarStatus; o texto fica para tentar de novo.
+    }
+  };
+
+  return (
+    <form onSubmit={confirmar} noValidate className="grid gap-4">
+      <DialogHeader>
+        <DialogTitle className="flex flex-wrap items-center gap-2">
+          {t('tarefas.mudarStatus.titulo')}
+          <StatusBadge status={proximo} />
+        </DialogTitle>
+        <DialogDescription>{t('tarefas.mudarStatus.visivel')}</DialogDescription>
+      </DialogHeader>
+      <div className="grid gap-2">
+        <Label htmlFor={`${base}-comentario`}>
+          {t(obrigatorio ? 'tarefas.mudarStatus.comentarioObrigatorio' : 'tarefas.mudarStatus.comentario')}
+        </Label>
+        <Textarea
+          ref={ref}
+          id={`${base}-comentario`}
+          value={comentario}
+          maxLength={MAX_COMENTARIO}
+          autoFocus
+          onChange={(e) => setComentario(e.target.value)}
+          onKeyDown={(e) => {
+            if (e.key === 'Enter' && (e.ctrlKey || e.metaKey)) confirmar(e);
+          }}
+          aria-invalid={(tentou && faltando) || undefined}
+          aria-describedby={`${base}-ajuda`}
+          className="max-h-60 min-h-24"
+        />
+        <p
+          id={`${base}-ajuda`}
+          role={tentou && faltando ? 'alert' : undefined}
+          className={cn('text-xs', tentou && faltando ? 'font-medium text-destructive' : 'text-muted-foreground')}
+        >
+          {tentou && faltando
+            ? t('tarefas.mudarStatus.informeComentario')
+            : obrigatorio
+              ? t('tarefas.mudarStatus.ajudaAguardando')
+              : t('tarefas.mudarStatus.atalho')}
+        </p>
+      </div>
+      <DialogFooter>
+        <Button type="button" variant="outline" className="h-11 sm:h-10" onClick={onClose} disabled={salvando}>
+          {t('app.cancelar')}
+        </Button>
+        <Button type="submit" className="h-11 sm:h-10" disabled={salvando} aria-busy={salvando}>
+          {salvando && <Loader2 className="animate-spin" aria-hidden="true" />}
+          {t('tarefas.mudarStatus.confirmar')}
+        </Button>
+      </DialogFooter>
+    </form>
+  );
+}
+
+/**
+ * Select de status (Pai). Escolher um status abre o diálogo de confirmação com o comentário; cancelar deixa o Select
+ * no status atual (ele só muda quando o status da tarefa muda).
+ */
 function StatusSelect({ taskId, status }) {
   const { t } = useI18n();
   const atualizar = useAtualizarStatus();
+  const [proximo, setProximo] = useState(null);
   const saving = atualizar.isPending && atualizar.variables?.taskId === taskId;
 
   const handleChange = (next) => {
     if (next === status) return;
-    atualizar.mutate({ taskId, status: next, anterior: status });
+    setProximo(next);
+  };
+  const fechar = () => {
+    if (!atualizar.isPending) setProximo(null);
   };
 
   const conhecido = STATUS[status] ? status : undefined;
@@ -168,7 +292,7 @@ function StatusSelect({ taskId, status }) {
         {t('tarefas.detalhe.status')}
       </Label>
       <Select value={conhecido ?? ''} onValueChange={handleChange} disabled={saving}>
-        <SelectTrigger id={`status-${taskId}`} className="h-10 min-w-48" aria-busy={saving}>
+        <SelectTrigger id={`status-${taskId}`} className="h-11 min-w-48 sm:h-10" aria-busy={saving}>
           <SelectValue placeholder={t('tarefas.detalhe.escolhaStatus')} />
         </SelectTrigger>
         <SelectContent position="popper">
@@ -191,6 +315,31 @@ function StatusSelect({ taskId, status }) {
           {t('tarefas.detalhe.salvando')}
         </span>
       )}
+
+      <Dialog open={Boolean(proximo)} onOpenChange={(open) => !open && fechar()}>
+        <DialogContent className="max-h-[calc(100dvh-2rem)] overflow-y-auto sm:max-w-md">
+          {proximo && (
+            <MudarStatusConteudo
+              key={proximo}
+              taskId={taskId}
+              anterior={status}
+              proximo={proximo}
+              onClose={fechar}
+              atualizar={atualizar}
+            />
+          )}
+        </DialogContent>
+      </Dialog>
+    </div>
+  );
+}
+
+function CabecalhoSkeleton() {
+  return (
+    <div className="grid gap-3" aria-hidden="true">
+      <Skeleton className="h-3 w-32" />
+      <Skeleton className="h-6 w-3/4" />
+      <Skeleton className="h-5 w-48" />
     </div>
   );
 }
@@ -199,14 +348,18 @@ function StatusSelect({ taskId, status }) {
  * Detalhe da tarefa. Painel lateral de 560px em ≥ md; de baixo e em tela cheia no celular.
  * `task` é o resumo da lista: entra como placeholderData de useTarefa, então o cabeçalho aparece na hora
  * e os campos (e o script, para a Pai) completam quando o detalhe chega. Com o detalhe em cache (prefetch
- * ao passar o mouse na linha), abre completo e sem requisição.
+ * ao passar o mouse na linha), abre completo e sem requisição. Aberto pela URL (?chamado=<id>) sem a linha na
+ * lista, `task` é só `{ id }` e o cabeçalho fica em skeleton até o detalhe chegar.
+ *
+ * Duas abas: Detalhes (status, campos e script) e Conversa (linha do tempo e compositor). `aba`/`onAba` vêm da URL
+ * (?aba=conversa). `onNaoEncontrada`: o chamado não existe ou é de outra empresa (404).
  */
-export function TaskDetailSheet({ task, role, open, onOpenChange }) {
+export function TaskDetailSheet({ task, role, open, onOpenChange, aba, onAba, onNaoEncontrada }) {
   const i18n = useI18n();
   const { t, locale } = i18n;
   const isDesktop = useMediaQuery('(min-width: 768px)');
   const taskId = task?.id;
-  const detalhe = useTarefa(taskId, task, { enabled: open });
+  const detalhe = useTarefa(taskId, task?.nome !== undefined ? task : undefined, { enabled: open });
 
   const temDetalhe = detalhe.data !== undefined && !detalhe.isPlaceholderData;
   const state =
@@ -214,12 +367,20 @@ export function TaskDetailSheet({ task, role, open, onOpenChange }) {
   const error = detalhe.error?.message || t('app.erros.buscarTarefa');
   const load = () => detalhe.refetch();
 
+  const naoEncontrada = open && detalhe.isError && detalhe.error?.status === 404;
+  useEffect(() => {
+    if (naoEncontrada) onNaoEncontrada?.(detalhe.error);
+  }, [naoEncontrada, onNaoEncontrada, detalhe.error]);
+
   // Resumo da lista + detalhe. O status otimista está nos dois caches (lista e detalhe).
   const merged = { ...(task ?? {}), ...(temDetalhe ? detalhe.data : {}) };
+  const semResumo = merged.nome === undefined && merged.type === undefined;
 
   const tipo = getTipo(merged.type);
   const isPai = role === 'pai';
   const fields = state === 'ready' ? buildFields(merged, i18n) : [];
+  const ativa = ABAS_DETALHE.includes(aba) ? aba : 'detalhes';
+  const numero = merged.numero ? `#${merged.numero}` : null;
 
   return (
     <Sheet open={open} onOpenChange={onOpenChange}>
@@ -228,86 +389,137 @@ export function TaskDetailSheet({ task, role, open, onOpenChange }) {
         className={cn('gap-0 p-0', isDesktop ? 'w-full sm:max-w-[560px]' : 'h-svh max-h-svh')}
       >
         <SheetHeader className="gap-3 border-b p-4 pr-12 sm:p-6 sm:pr-14">
-          <div className="flex items-center gap-2 text-xs font-medium text-muted-foreground">
-            <TipoIcon type={merged.type} />
-            <span>{rotuloTipo(t, tipo)}</span>
-          </div>
-          <SheetTitle className="text-lg leading-snug break-words">{merged.nome || t('app.semNome')}</SheetTitle>
-          <SheetDescription asChild>
-            <div className="flex flex-wrap items-center gap-x-4 gap-y-2 text-sm text-muted-foreground">
-              <StatusBadge status={merged.status} />
-              {merged.created_at && (
-                <span className="inline-flex items-center gap-1.5">
-                  <CalendarClock className="size-4" aria-hidden="true" />
-                  {formatDate(merged.created_at, locale)}
-                </span>
-              )}
-              {merged.localidade && (
-                <span className="inline-flex items-center gap-1.5">
-                  <MapPin className="size-4" aria-hidden="true" />
-                  {merged.localidade}
-                </span>
-              )}
-              {isPai && merged.empresa_origem && (
-                <span className="inline-flex items-center gap-1.5">
-                  <Building2 className="size-4" aria-hidden="true" />
-                  {merged.empresa_origem}
-                </span>
-              )}
-            </div>
-          </SheetDescription>
-        </SheetHeader>
-
-        <div className="flex-1 space-y-6 overflow-y-auto p-4 sm:p-6">
-          {isPai && taskId !== undefined && (
-            <section aria-label={t('tarefas.detalhe.alterarStatus')} className="rounded-lg border bg-muted/40 p-3">
-              <StatusSelect taskId={taskId} status={merged.status} />
-            </section>
-          )}
-
-          {state === 'loading' && <DetailSkeleton />}
-
-          {state === 'error' && (
-            <div role="alert" className="flex flex-col items-start gap-3 rounded-lg bg-destructive/10 p-4 text-sm">
-              <p className="flex items-start gap-2 text-destructive">
-                <TriangleAlert className="mt-0.5 size-4 shrink-0" aria-hidden="true" />
-                {error}
-              </p>
-              <Button variant="outline" className="h-10" onClick={load}>
-                <RotateCw aria-hidden="true" />
-                {t('app.tentarDeNovo')}
-              </Button>
-            </div>
-          )}
-
-          {state === 'ready' && (
+          {semResumo ? (
             <>
-              <section aria-labelledby="detalhe-campos">
-                <h3 id="detalhe-campos" className="sr-only">
-                  {t('tarefas.detalhe.campos')}
-                </h3>
-                {fields.length ? (
-                  <dl className="m-0 grid grid-cols-1 gap-x-6 gap-y-4 sm:grid-cols-2">
-                    {fields.map((field) => (
-                      <Field key={field.key} field={field} />
-                    ))}
-                  </dl>
-                ) : (
-                  <p className="text-sm text-muted-foreground">{t('tarefas.detalhe.nenhumDetalhe')}</p>
+              <SheetTitle className="sr-only">{t('tarefas.detalhe.carregando')}</SheetTitle>
+              <SheetDescription className="sr-only">{t('tarefas.detalhe.carregando')}</SheetDescription>
+              <CabecalhoSkeleton />
+            </>
+          ) : (
+            <>
+              <div className="flex items-center gap-2 text-xs font-medium text-muted-foreground">
+                <TipoIcon type={merged.type} />
+                <span>{rotuloTipo(t, tipo)}</span>
+                {numero && (
+                  <>
+                    <span aria-hidden="true">·</span>
+                    <span className="font-mono tabular-nums">{numero}</span>
+                  </>
                 )}
-              </section>
-
-              {isPai && !vazio(merged.script) && (
-                <section aria-labelledby="detalhe-script" className="space-y-2">
-                  <h3 id="detalhe-script" className="text-sm font-semibold">
-                    {t('tarefas.detalhe.script')}
-                  </h3>
-                  <ScriptBlock script={merged.script} formato={merged.script_formato} />
-                </section>
-              )}
+              </div>
+              <SheetTitle className="text-lg leading-snug break-words">{merged.nome || t('app.semNome')}</SheetTitle>
+              <SheetDescription asChild>
+                <div className="flex flex-wrap items-center gap-x-4 gap-y-2 text-sm text-muted-foreground">
+                  <StatusBadge status={merged.status} />
+                  {merged.created_at && (
+                    <span className="inline-flex items-center gap-1.5">
+                      <CalendarClock className="size-4" aria-hidden="true" />
+                      {formatDate(merged.created_at, locale)}
+                    </span>
+                  )}
+                  {merged.localidade && (
+                    <span className="inline-flex items-center gap-1.5">
+                      <MapPin className="size-4" aria-hidden="true" />
+                      {merged.localidade}
+                    </span>
+                  )}
+                  {isPai && merged.empresa_origem && (
+                    <span className="inline-flex items-center gap-1.5">
+                      <Building2 className="size-4" aria-hidden="true" />
+                      {merged.empresa_origem}
+                    </span>
+                  )}
+                </div>
+              </SheetDescription>
             </>
           )}
-        </div>
+        </SheetHeader>
+
+        <Tabs value={ativa} onValueChange={onAba} className="flex min-h-0 flex-1 flex-col gap-0">
+          <div className="border-b px-4 py-2 sm:px-6">
+            <TabsList className="grid h-11 w-full grid-cols-2 sm:h-9">
+              <TabsTrigger value="detalhes" className="min-w-0 px-2">
+                <FileText aria-hidden="true" />
+                <span className="truncate">{t('tarefas.detalhe.abas.detalhes')}</span>
+              </TabsTrigger>
+              <TabsTrigger value="conversa" className="min-w-0 px-2">
+                <MessagesSquare aria-hidden="true" />
+                <span className="truncate">{t('tarefas.detalhe.abas.conversa')}</span>
+                {merged.naoLida && ativa !== 'conversa' && (
+                  <>
+                    <span className="size-2 shrink-0 rounded-full bg-primary" aria-hidden="true" />
+                    <span className="sr-only">{t('tarefas.detalhe.conversaNaoLida')}</span>
+                  </>
+                )}
+              </TabsTrigger>
+            </TabsList>
+          </div>
+
+          <TabsContent value="detalhes" className="min-h-0 flex-1 space-y-6 overflow-y-auto p-4 sm:p-6">
+            {isPai && taskId !== undefined && !semResumo && (
+              <section aria-label={t('tarefas.detalhe.alterarStatus')} className="rounded-lg border bg-muted/40 p-3">
+                <StatusSelect taskId={taskId} status={merged.status} />
+              </section>
+            )}
+
+            {state === 'loading' && <DetailSkeleton />}
+
+            {state === 'error' && (
+              <div role="alert" className="flex flex-col items-start gap-3 rounded-lg bg-destructive/10 p-4 text-sm">
+                <p className="flex items-start gap-2 text-destructive">
+                  <TriangleAlert className="mt-0.5 size-4 shrink-0" aria-hidden="true" />
+                  {error}
+                </p>
+                <Button variant="outline" className="h-10" onClick={load}>
+                  <RotateCw aria-hidden="true" />
+                  {t('app.tentarDeNovo')}
+                </Button>
+              </div>
+            )}
+
+            {state === 'ready' && (
+              <>
+                <section aria-labelledby="detalhe-campos">
+                  <h3 id="detalhe-campos" className="sr-only">
+                    {t('tarefas.detalhe.campos')}
+                  </h3>
+                  {fields.length ? (
+                    <dl className="m-0 grid grid-cols-1 gap-x-6 gap-y-4 sm:grid-cols-2">
+                      {fields.map((field) => (
+                        <Field key={field.key} field={field} />
+                      ))}
+                    </dl>
+                  ) : (
+                    <p className="text-sm text-muted-foreground">{t('tarefas.detalhe.nenhumDetalhe')}</p>
+                  )}
+                </section>
+
+                {isPai && !vazio(merged.script) && (
+                  <section aria-labelledby="detalhe-script" className="space-y-2">
+                    <h3 id="detalhe-script" className="text-sm font-semibold">
+                      {t('tarefas.detalhe.script')}
+                    </h3>
+                    <ScriptBlock script={merged.script} formato={merged.script_formato} />
+                  </section>
+                )}
+              </>
+            )}
+          </TabsContent>
+
+          <TabsContent value="conversa" className="flex min-h-0 flex-1 flex-col">
+            {taskId !== undefined && taskId !== null && !naoEncontrada && (
+              <Conversa
+                key={taskId}
+                taskId={taskId}
+                createdAt={merged.created_at}
+                naoLida={Boolean(merged.naoLida)}
+                isPai={isPai}
+                nomes={{ cliente: merged.empresa_origem, administradora: merged.empresa_destino }}
+                ativa={open && ativa === 'conversa'}
+              />
+            )}
+          </TabsContent>
+        </Tabs>
       </SheetContent>
     </Sheet>
   );

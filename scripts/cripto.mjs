@@ -29,6 +29,7 @@ const COLUNAS_LIDAS = {
   tasks: ['id', ...CAMPOS.tasks, 'mascara'],
   objetos: ['id', 'empresa', ...CAMPOS.objetos, 'nome_hash'],
   empresas: ['id', 'uuid', ...CAMPOS.empresas, 'email_hash'],
+  tarefa_mensagens: ['id', ...CAMPOS.tarefa_mensagens],
 };
 
 /** Percorre a tabela inteira por id crescente, em lotes. */

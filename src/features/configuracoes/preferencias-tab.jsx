@@ -1,11 +1,13 @@
-import { Languages, Loader2, Monitor, Moon, SlidersHorizontal, Sun } from 'lucide-react';
+import { Bell, Languages, Loader2, Monitor, Moon, SlidersHorizontal, Sun } from 'lucide-react';
 import { useTheme } from '@/components/theme-provider';
 import { FormSection } from '@/components/forms/form-layout';
 import { Label } from '@/components/ui/label';
+import { Switch } from '@/components/ui/switch';
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from '@/components/ui/select';
 import { ToggleGroup, ToggleGroupItem } from '@/components/ui/toggle-group';
 import { useAuth } from '@/contexts/AuthContext';
-import { useAtualizarPreferencias } from '@/features/conta/mutations';
+import { useAtualizarEmailMensagens, useAtualizarPreferencias } from '@/features/conta/mutations';
+import { useMe } from '@/features/conta/queries';
 import { useI18n } from '@/i18n';
 
 // Valor do Select ('auto' = null no servidor: segue o navegador e a região).
@@ -101,13 +103,50 @@ function TemaPreferencia() {
   );
 }
 
-/** Aba Preferências (Pai e Filha): idioma da empresa e tema deste navegador. */
+/** Avisos por e-mail de mensagens nos chamados (no servidor, vale para todos deste login). */
+function NotificacoesPreferencia() {
+  const { t } = useI18n();
+  const { role } = useAuth();
+  const { data: me, isPending } = useMe();
+  const salvar = useAtualizarEmailMensagens();
+  const ligado = me?.emailMensagens !== false;
+
+  return (
+    <div className="flex items-start justify-between gap-4">
+      <div className="grid gap-1">
+        <Label htmlFor="pref-email-mensagens">{t('configuracoes.preferencias.emailMensagens')}</Label>
+        <p id="pref-email-mensagens-ajuda" className="text-sm text-muted-foreground">
+          {t(
+            role === 'pai'
+              ? 'configuracoes.preferencias.emailMensagensPai'
+              : 'configuracoes.preferencias.emailMensagensFilha'
+          )}
+        </p>
+      </div>
+      {/* Área de toque de 44px no celular em volta do Switch. */}
+      <span className="flex h-11 shrink-0 items-center sm:h-auto sm:pt-0.5">
+        <Switch
+          id="pref-email-mensagens"
+          checked={ligado}
+          disabled={isPending || !me}
+          onCheckedChange={(valor) => salvar.mutate(valor)}
+          aria-describedby="pref-email-mensagens-ajuda"
+        />
+      </span>
+    </div>
+  );
+}
+
+/** Aba Preferências (Pai e Filha): idioma da empresa, avisos por e-mail e tema deste navegador. */
 export function PreferenciasTab() {
   const { t } = useI18n();
   return (
     <div className="grid gap-4">
       <FormSection icon={Languages} title={t('configuracoes.preferencias.idioma')}>
         <IdiomaPreferencia />
+      </FormSection>
+      <FormSection icon={Bell} title={t('configuracoes.preferencias.notificacoes')}>
+        <NotificacoesPreferencia />
       </FormSection>
       <FormSection icon={SlidersHorizontal} title={t('configuracoes.preferencias.tema')}>
         <TemaPreferencia />

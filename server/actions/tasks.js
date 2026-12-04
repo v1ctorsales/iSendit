@@ -7,9 +7,10 @@ import { enviarEmail, escapeHtml } from '../mailer.js';
 import { cidrToMask } from '../net.js';
 import { buildObjetoScript, buildPolicyScript, cleanAlias, escapeFortiValue, separarLista } from '../fortios/script.js';
 import { emSegundoPlano } from '../segundo-plano.js';
+import { env } from '../env.js';
 import { bloco, idiomaValido, m } from '../i18n.js';
 import { falhaNoBanco, supabase } from '../supabase.js';
-import { chave, CONTROLE, STATUS, taskId, texto, textoOpcional } from '../validar.js';
+import { chave, CONTROLE, STATUS, taskId, texto, textoLivre, textoOpcional } from '../validar.js';
 
 /* ------------------------------------------------------------------ */
 /* Colunas e limites                                                   */
@@ -18,18 +19,33 @@ import { chave, CONTROLE, STATUS, taskId, texto, textoOpcional } from '../valida
 const LIMITE_PADRAO = 20;
 const LIMITE_MAXIMO = 50;
 
-/** Só o que a lista mostra (nunca o script). */
+/**
+ * Só o que a lista mostra (nunca o script). As colunas da conversa (`ultima_msg_*`, `lida_*_em`) só servem para calcular
+ * `naoLida` e não vão para o front.
+ */
 const COLUNAS_LISTA = {
-  pai: 'id, created_at, type, nome, localidade, status, empresa_origem',
-  filha: 'id, created_at, type, nome, localidade, status',
+  pai: 'id, numero, created_at, type, nome, localidade, status, empresa_origem, ultima_msg_em, ultima_msg_papel, lida_pai_em',
+  filha: 'id, numero, created_at, type, nome, localidade, status, ultima_msg_em, ultima_msg_papel, lida_filha_em',
 };
+
+/** Linha da lista → resposta: `naoLida` = a última mensagem é do OUTRO lado e chegou depois da última leitura minha. */
+function linhaDaLista(papel, linha) {
+  const { ultima_msg_em, ultima_msg_papel, lida_pai_em, lida_filha_em, ...resto } = linha;
+  const lida = papel === 'pai' ? lida_pai_em : lida_filha_em;
+  const naoLida =
+    Boolean(ultima_msg_em) &&
+    Boolean(ultima_msg_papel) &&
+    ultima_msg_papel !== papel &&
+    (!lida || new Date(ultima_msg_em).getTime() > new Date(lida).getTime());
+  return { ...resto, naoLida };
+}
 
 /**
  * Campos do detalhe. A Filha não recebe o script (como antes). As colunas de CAMPOS.tasks vêm cifradas e passam por
  * `decifrarLinha` (a `mascara` volta como número; `mascara_cifrada` não aparece na resposta).
  */
 const COLUNAS_DETALHE_COMUNS =
-  'id, created_at, status, type, nome, descricao, observacao, localidade, empresa_origem, empresa_destino, ' +
+  'id, numero, created_at, status, type, nome, descricao, observacao, localidade, empresa_origem, empresa_destino, ' +
   'porta, nat, acao, interface_origem, interface_destino, objeto_origem, objeto_destino, user, grupo, ' +
   'ip, mascara, mascara_cifrada, fqdn, membros';
 const COLUNAS_DETALHE = {
@@ -82,7 +98,17 @@ const valorPostgrest = (s) => `"${String(s).replace(/[\\"]/g, (c) => `\\${c}`)}"
 /** Escapa os curingas do LIKE (`%`, `_`) e a própria barra, para a busca ser literal. */
 const escaparLike = (s) => String(s).replace(/[\\%_]/g, (c) => `\\${c}`);
 
-const CONTAGEM_VAZIA = () => ({ aberto: 0, em_andamento: 0, concluido: 0, cancelado: 0, total: 0 });
+const CONTAGEM_VAZIA = () => ({
+  aberto: 0,
+  em_andamento: 0,
+  aguardando_cliente: 0,
+  concluido: 0,
+  cancelado: 0,
+  total: 0,
+});
+
+/** Busca pelo número do chamado: `#123` ou só dígitos (até 9). */
+const NUMERO_NA_BUSCA = /^#?(\d{1,9})$/;
 
 async function contarPorStatus(sessao) {
   const { data, error } = await supabase.rpc('contar_tarefas', { p_empresa: sessao.sub, p_papel: sessao.papel });
@@ -200,6 +226,8 @@ const campo = (rotulo, valor) => `<p><strong>${escapeHtml(rotulo)}:</strong> "${
 /** Textos do e-mail para a Pai, no idioma salvo DA PAI (`empresas.idioma`; null = pt-BR), nunca no da Filha. */
 const textosDoEmail = (pai) => bloco(idiomaValido(pai.idioma), 'email.tarefa');
 const comTipo = (modelo, tipo) => modelo.replace('{tipo}', tipo);
+/** Assunto do e-mail de chamado novo com o número no começo (`#12 [ISENDIT] …`). */
+const comNumero = (assunto, numero) => (numero ? `#${numero} ${assunto}` : assunto);
 
 /** Valor que vai para uma linha do script: sem quebra de linha nem caractere de controle (S8). */
 const linha = (rotulo, opts) => texto(rotulo, { ...opts, linha: true });
@@ -256,6 +284,168 @@ function infoDoObjeto({ formType, ip, masc, fqdn, membros }) {
 }
 
 /* ------------------------------------------------------------------ */
+/* Conversa do chamado (migration 011)                                 */
+/* ------------------------------------------------------------------ */
+
+const MAX_MENSAGEM = 4000;
+const EVENTOS_POR_PAGINA = 100;
+/** Mensagens por minuto por empresa (mesma ideia do limite de convites por hora). */
+export const LIMITE_MENSAGENS_MINUTO = 30;
+/** Intervalo mínimo entre dois avisos por e-mail de conversa do mesmo chamado para o mesmo lado. */
+const INTERVALO_AVISO = '10 minutes';
+
+/** Texto opcional de várias linhas: ausente, null ou só espaços = null. */
+const textoLivreOpcional = (rotulo) =>
+  z.preprocess(
+    (v) => (typeof v === 'string' && v.trim() === '' ? null : v),
+    textoLivre(rotulo, { max: MAX_MENSAGEM }).nullish()
+  );
+
+/** Erros das funções SQL do chamado: IS404 = não é desta empresa ou não existe; IS422 = regra violada. */
+function erroDaTarefa(contexto, error) {
+  if (error?.code === 'IS404') return new HttpError(404, 'tarefas.naoEncontrada', 'nao_encontrada');
+  if (error?.code === 'IS422') return new HttpError(400, 'http.dadosInvalidos', 'validacao');
+  return falhaNoBanco(contexto, error);
+}
+
+/** O chamado é da empresa logada (pela coluna do papel)? Senão 404, a mesma resposta de "não existe". */
+async function exigirTarefa(sessao, id) {
+  const { data, error } = await supabase
+    .from('tasks')
+    .select('id')
+    .eq('id', id)
+    .eq(colunaDona(sessao.papel), sessao.sub)
+    .maybeSingle();
+  if (error) throw falhaNoBanco('Erro ao buscar a tarefa', error);
+  if (!data) throw new HttpError(404, 'tarefas.naoEncontrada', 'nao_encontrada');
+}
+
+/** Texto da conversa cifrado para gravar (null fica null). */
+async function cifrarTexto(texto) {
+  if (!texto) return null;
+  return (await paraGravar(supabase, 'tarefa_mensagens', { texto })).texto;
+}
+
+/** No máximo 30 mensagens por minuto por empresa (contadas em tarefa_mensagens pelo autor). */
+async function exigirLimiteMensagens(sessao, agora = Date.now()) {
+  const desde = new Date(agora - 60 * 1000).toISOString();
+  const { data, error } = await supabase
+    .from('tarefa_mensagens')
+    .select('id')
+    .eq('autor_uuid', sessao.sub)
+    .eq('tipo', 'mensagem')
+    .gte('created_at', desde)
+    .limit(LIMITE_MENSAGENS_MINUTO);
+  if (error) throw falhaNoBanco('Erro ao contar as mensagens', error);
+  if ((data?.length ?? 0) >= LIMITE_MENSAGENS_MINUTO) {
+    throw new HttpError(429, 'tarefas.limiteMensagens', 'limite_mensagens', { max: LIMITE_MENSAGENS_MINUTO });
+  }
+}
+
+/** Evento do banco (texto cifrado) → resposta. Nunca devolve `autor_uuid`. */
+function eventoDaResposta(linha, sessao) {
+  const e = decifrarLinha('tarefa_mensagens', linha);
+  return {
+    id: e.id,
+    created_at: e.created_at,
+    tipo: e.tipo,
+    autorPapel: e.autor_papel,
+    texto: e.texto ?? null,
+    statusAnterior: e.status_anterior ?? null,
+    statusNovo: e.status_novo ?? null,
+    automatico: Boolean(e.automatico),
+    meu: e.autor_papel === sessao.papel,
+  };
+}
+
+/** E-mail de conversa no idioma do destinatário. Nunca leva o texto da mensagem (ele é cifrado no banco). */
+export function emailDeConversa(idioma, { motivo, tarefa, autor, status }) {
+  const b = bloco(idioma, 'email.conversa');
+  const chamado = tarefa.numero ? `#${tarefa.numero}` : '';
+  const vars = {
+    chamado,
+    nome: tarefa.nome || '',
+    empresa: autor || '',
+    localidade: tarefa.localidade || '',
+    status: b.status[status] ?? status ?? '',
+  };
+  const f = (modelo) => modelo.replace(/\{(\w+)\}/g, (inteiro, k) => (k in vars ? vars[k] : inteiro));
+  const sufixo = { mensagem: 'Mensagem', comentario: 'Comentario', aguardando: 'Aguardando' }[motivo] ?? 'Mensagem';
+  const assunto = f(b[`assunto${sufixo}`]);
+  const link = `${env.BASE_URL}/tarefas?chamado=${encodeURIComponent(tarefa.id)}&aba=conversa`;
+  return {
+    subject: assunto,
+    html: `
+<div style="font-family: Arial, Helvetica, sans-serif; color: #1f1f1f; line-height: 1.5; max-width: 560px;">
+  <h1 style="font-size: 20px; color: #7D33A3;">${escapeHtml(assunto)}</h1>
+  <p>${escapeHtml(f(b[`intro${sufixo}`]))}</p>
+  ${tarefa.localidade ? `<p>${escapeHtml(f(b.localidade))}</p>` : ''}
+  <p style="margin: 24px 0;">
+    <a href="${escapeHtml(link)}" style="background: #AD49E1; color: #ffffff; padding: 12px 20px; border-radius: 6px; text-decoration: none; font-weight: bold; display: inline-block;">${escapeHtml(b.botao)}</a>
+  </p>
+  <p style="color: #555;">${escapeHtml(b.privacidade)}</p>
+  <p style="color: #555;">${escapeHtml(b.rodape)}</p>
+</div>`,
+  };
+}
+
+/**
+ * Aviso por e-mail de conversa, depois da resposta e sem nunca falhar a requisição. Destinatário lido do banco (nunca do
+ * body); `email_mensagens = false` = não manda; `reservar_aviso_tarefa` garante no máximo um aviso a cada 10 minutos por
+ * chamado e lado (`forcar` na mudança para aguardando_cliente). Logs sem e-mail, sem texto e sem dados de rede.
+ */
+function avisarConversa({ tarefaId, destino, motivo, status, forcar, acao }) {
+  const enviar = async () => {
+    const { data: tarefa, error } = await supabase
+      .from('tasks')
+      .select(
+        'id, numero, nome, localidade, empresa_origem, empresa_destino, empresa_origem_uuid, empresa_destino_uuid'
+      )
+      .eq('id', tarefaId)
+      .maybeSingle();
+    if (error) throw falhaNoBanco('Erro ao ler o chamado do aviso', error);
+    const uuid = destino === 'pai' ? tarefa?.empresa_destino_uuid : tarefa?.empresa_origem_uuid;
+    if (!uuid) return;
+
+    const { data: linha, error: e } = await supabase
+      .from('empresas')
+      .select('uuid, email, idioma, email_mensagens')
+      .eq('uuid', uuid)
+      .maybeSingle();
+    if (e) throw falhaNoBanco('Erro ao ler o destinatário do aviso', e);
+    const empresa = decifrarLinha('empresas', linha);
+    if (!empresa?.email) return;
+    if (empresa.email_mensagens === false) {
+      // eslint-disable-next-line no-console
+      console.log(`[tasks] ${acao}: aviso não enviado (preferência desligada)`);
+      return;
+    }
+
+    const { data: pode, error: r } = await supabase.rpc('reservar_aviso_tarefa', {
+      p_tarefa: tarefaId,
+      p_destino: destino,
+      p_intervalo: INTERVALO_AVISO,
+      p_forcar: Boolean(forcar),
+    });
+    if (r) throw falhaNoBanco('Erro ao reservar o aviso', r);
+    if (!pode) return;
+
+    const autor = destino === 'pai' ? tarefa.empresa_origem : tarefa.empresa_destino;
+    await enviarEmail({
+      to: empresa.email,
+      ...emailDeConversa(idiomaValido(empresa.idioma), { motivo, tarefa, autor, status }),
+      tipo: 'conversa',
+    });
+  };
+  return emSegundoPlano(
+    enviar().catch((err) => {
+      const st = err?.status ? `, status ${err.status}` : '';
+      console.error(`[tasks] ${acao}: o aviso por e-mail falhou (${err?.code || err?.name || 'erro'}${st})`);
+    })
+  );
+}
+
+/* ------------------------------------------------------------------ */
 /* Ações                                                               */
 /* ------------------------------------------------------------------ */
 
@@ -274,7 +464,10 @@ export const tasksActions = {
       if (status) consulta = consulta.eq('status', status);
       if (busca) {
         const padrao = valorPostgrest(`%${escaparLike(busca)}%`);
-        consulta = consulta.or(COLUNAS_BUSCA[sessao.papel].map((c) => `${c}.ilike.${padrao}`).join(','));
+        const filtros = COLUNAS_BUSCA[sessao.papel].map((c) => `${c}.ilike.${padrao}`);
+        const numero = busca.match(NUMERO_NA_BUSCA);
+        if (numero) filtros.push(`numero.eq.${Number(numero[1])}`);
+        consulta = consulta.or(filtros.join(','));
       }
       if (cursor) {
         const { criado, id } = decodificarCursor(cursor);
@@ -292,8 +485,9 @@ export const tasksActions = {
       if (error) throw falhaNoBanco('Erro ao buscar tarefas', error);
 
       const linhas = data ?? [];
-      const tasks = linhas.slice(0, limite);
-      const nextCursor = linhas.length > limite ? codificarCursor(tasks.at(-1)) : null;
+      const daPagina = linhas.slice(0, limite);
+      const nextCursor = linhas.length > limite ? codificarCursor(daPagina.at(-1)) : null;
+      const tasks = daPagina.map((l) => linhaDaLista(sessao.papel, l));
       // Sem tarefas = lista vazia, não 404 (B3).
       return { tasks, nextCursor, ...(counts ? { counts } : {}) };
     },
@@ -351,7 +545,7 @@ export const tasksActions = {
         script,
         script_formato: 'texto',
       });
-      const { data: tarefa, error } = await supabase.from('tasks').insert([linhaRegra]).select('id').single();
+      const { data: tarefa, error } = await supabase.from('tasks').insert([linhaRegra]).select('id, numero').single();
       if (error) throw falhaNoBanco('Erro ao salvar a tarefa de regra', error);
 
       const e = textosDoEmail(pai);
@@ -359,7 +553,7 @@ export const tasksActions = {
       await avisarPai({
         type: 'createRegra',
         to: pai.email,
-        subject: e.assuntoRegra,
+        subject: comNumero(e.assuntoRegra, tarefa.numero),
         html: `
         <h2>${escapeHtml(e.scriptRegra)}</h2>
         ${preScript(script)}
@@ -382,7 +576,7 @@ export const tasksActions = {
         <p>${escapeHtml(e.rodape)}</p>`,
       });
 
-      return { message: t('tarefas.regraEnviada'), taskId: tarefa.id };
+      return { message: t('tarefas.regraEnviada'), taskId: tarefa.id, numero: tarefa.numero ?? null };
     },
   },
 
@@ -435,7 +629,7 @@ export const tasksActions = {
         script,
         script_formato: 'texto',
       });
-      const { data: tarefa, error } = await supabase.from('tasks').insert([linhaObjeto]).select('id').single();
+      const { data: tarefa, error } = await supabase.from('tasks').insert([linhaObjeto]).select('id, numero').single();
       if (error) throw falhaNoBanco('Erro ao salvar a tarefa de objeto', error);
 
       // O objeto entra no inventário já na abertura (para aparecer no autocomplete), marcado como
@@ -464,7 +658,7 @@ export const tasksActions = {
       await avisarPai({
         type: 'createObjeto',
         to: pai.email,
-        subject: comTipo(e.assuntoObjeto, label),
+        subject: comNumero(comTipo(e.assuntoObjeto, label), tarefa.numero),
         html: `
                     <h2>${escapeHtml(comTipo(e.scriptObjeto, label))}</h2>
                     ${preScript(script)}
@@ -481,40 +675,130 @@ export const tasksActions = {
                     <p>${escapeHtml(e.rodape)}</p>`,
       });
 
-      return { message: t('tarefas.objetoEnviado'), taskId: tarefa.id };
+      return { message: t('tarefas.objetoEnviado'), taskId: tarefa.id, numero: tarefa.numero ?? null };
     },
   },
 
   updateStatus: {
     papeis: ['pai'],
-    schema: z.object({
-      taskId,
-      status: z.enum(STATUS, { error: m('validacao.statusInvalido') }),
-    }),
+    schema: z
+      .object({
+        taskId,
+        status: z.enum(STATUS, { error: m('validacao.statusInvalido') }),
+        comentario: textoLivreOpcional('comentario'),
+      })
+      .superRefine((v, ctx) => {
+        // O cliente precisa saber o que fazer: o comentário é obrigatório ao pedir uma ação dele.
+        if (v.status === 'aguardando_cliente' && !v.comentario) {
+          ctx.addIssue({ code: 'custom', path: ['comentario'], message: m('validacao.comentarioObrigatorio') });
+        }
+      }),
     run: async ({ input, sessao, t }) => {
-      const { data, error } = await supabase
-        .from('tasks')
-        .update({ status: input.status })
-        .eq('id', input.taskId)
-        .eq('empresa_destino_uuid', sessao.sub)
-        .select('id, status');
-      if (error) throw falhaNoBanco('Erro ao atualizar a tarefa', error);
+      const textoCifrado = await cifrarTexto(input.comentario);
+      // Uma transação: status, evento na linha do tempo e (cancelado) a remoção dos objetos criados pela tarefa (B14).
+      // Voltar de "cancelado" para outro status NÃO recria o objeto (ele só volta com um novo import ou uma nova tarefa).
+      const { data, error } = await supabase.rpc('mudar_status_tarefa', {
+        p_empresa: sessao.sub,
+        p_tarefa: input.taskId,
+        p_status: input.status,
+        p_texto: textoCifrado,
+      });
       // De outra empresa ou inexistente: mesma resposta (S2).
-      if (!data?.length) throw new HttpError(404, 'tarefas.naoEncontrada', 'nao_encontrada');
+      if (error) throw erroDaTarefa('Erro ao atualizar a tarefa', error);
 
-      // B14: cancelar tira do inventário o objeto que a tarefa tinha criado. Voltar de "cancelado"
-      // para outro status NÃO recria o objeto (ele só volta com um novo import ou uma nova tarefa).
-      if (input.status === 'cancelado') {
-        const { error: erroObjetos } = await supabase
-          .from('objetos')
-          .delete()
-          .eq('tarefa_id', input.taskId)
-          .eq('empresa', sessao.sub)
-          .eq('origem', 'tarefa');
-        if (erroObjetos) throw falhaNoBanco('Erro ao remover o objeto da tarefa cancelada', erroObjetos);
+      const evento = data?.evento ? eventoDaResposta(data.evento, sessao) : null;
+      const paraAguardando = data?.mudou && input.status === 'aguardando_cliente';
+      if (paraAguardando || evento?.texto) {
+        await avisarConversa({
+          tarefaId: input.taskId,
+          destino: 'filha',
+          motivo: paraAguardando ? 'aguardando' : data.mudou ? 'comentario' : 'mensagem',
+          status: input.status,
+          forcar: paraAguardando,
+          acao: 'updateStatus',
+        });
       }
 
-      return { message: t('tarefas.atualizada'), task: data[0] };
+      return {
+        message: t('tarefas.atualizada'),
+        task: { id: input.taskId, status: data?.status ?? input.status },
+        mudou: Boolean(data?.mudou),
+        evento,
+      };
+    },
+  },
+
+  /** Linha do tempo do chamado: os 100 eventos mais recentes (antes de `antesDe`), em ordem crescente. */
+  mensagens: {
+    papeis: ['pai', 'filha'],
+    schema: z.object({
+      taskId,
+      antesDe: z.coerce
+        .number({ error: m('validacao.eventoInvalido') })
+        .int(m('validacao.eventoInvalido'))
+        .positive(m('validacao.eventoInvalido'))
+        .nullish(),
+    }),
+    run: async ({ input, sessao }) => {
+      await exigirTarefa(sessao, input.taskId);
+      let consulta = supabase
+        .from('tarefa_mensagens')
+        .select('id, created_at, tipo, autor_papel, texto, status_anterior, status_novo, automatico')
+        .eq('tarefa_id', input.taskId);
+      if (input.antesDe) consulta = consulta.lt('id', input.antesDe);
+      const { data, error } = await consulta.order('id', { ascending: false }).limit(EVENTOS_POR_PAGINA + 1);
+      if (error) throw falhaNoBanco('Erro ao buscar a conversa', error);
+      const linhas = data ?? [];
+      const eventos = linhas
+        .slice(0, EVENTOS_POR_PAGINA)
+        .reverse()
+        .map((l) => eventoDaResposta(l, sessao));
+      return { eventos, maisAntigos: linhas.length > EVENTOS_POR_PAGINA };
+    },
+  },
+
+  enviarMensagem: {
+    papeis: ['pai', 'filha'],
+    schema: z.object({ taskId, texto: textoLivre('mensagem', { max: MAX_MENSAGEM }) }),
+    run: async ({ input, sessao, t }) => {
+      await exigirLimiteMensagens(sessao);
+      const textoCifrado = await cifrarTexto(input.texto);
+      const { data, error } = await supabase.rpc('enviar_mensagem_tarefa', {
+        p_empresa: sessao.sub,
+        p_papel: sessao.papel,
+        p_tarefa: input.taskId,
+        p_texto: textoCifrado,
+      });
+      if (error) throw erroDaTarefa('Erro ao enviar a mensagem', error);
+
+      await avisarConversa({
+        tarefaId: input.taskId,
+        destino: sessao.papel === 'pai' ? 'filha' : 'pai',
+        motivo: 'mensagem',
+        forcar: false,
+        acao: 'enviarMensagem',
+      });
+
+      return {
+        evento: eventoDaResposta(data.mensagem, sessao),
+        status: data.status,
+        statusMudou: Boolean(data.status_mudou),
+        message: t('tarefas.mensagemEnviada'),
+      };
+    },
+  },
+
+  marcarLida: {
+    papeis: ['pai', 'filha'],
+    schema: z.object({ taskId }),
+    run: async ({ input, sessao }) => {
+      const { error } = await supabase.rpc('marcar_conversa_lida', {
+        p_empresa: sessao.sub,
+        p_papel: sessao.papel,
+        p_tarefa: input.taskId,
+      });
+      if (error) throw erroDaTarefa('Erro ao marcar a conversa como lida', error);
+      return { ok: true };
     },
   },
 

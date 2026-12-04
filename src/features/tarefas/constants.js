@@ -1,4 +1,4 @@
-import { CircleCheck, CircleDot, CircleHelp, CircleX, Box, Flame, RefreshCw } from 'lucide-react';
+import { CircleCheck, CircleDot, CircleHelp, CircleX, Box, Flame, Hourglass, RefreshCw } from 'lucide-react';
 
 /**
  * Status gravados em tasks.status. As cores vêm dos tokens --status-* (globals.css).
@@ -23,6 +23,15 @@ export const STATUS = {
     badge:
       'bg-status-em-andamento/20 text-[color-mix(in_oklab,var(--status-em-andamento)_40%,var(--foreground))] ring-status-em-andamento/50',
     dot: 'bg-status-em-andamento',
+  },
+  aguardando_cliente: {
+    value: 'aguardando_cliente',
+    chave: 'tarefas.status.aguardando_cliente',
+    chavePlural: 'tarefas.statusPlural.aguardando_cliente',
+    icon: Hourglass,
+    badge:
+      'bg-status-aguardando/15 text-[color-mix(in_oklab,var(--status-aguardando)_70%,var(--foreground))] ring-status-aguardando/40',
+    dot: 'bg-status-aguardando',
   },
   concluido: {
     value: 'concluido',
@@ -54,7 +63,7 @@ export const STATUS_DESCONHECIDO = {
 };
 
 /** Ordem de exibição (filtros e Select de status). */
-export const STATUS_ORDEM = ['aberto', 'em_andamento', 'concluido', 'cancelado'];
+export const STATUS_ORDEM = ['aberto', 'em_andamento', 'aguardando_cliente', 'concluido', 'cancelado'];
 
 export function getStatus(value) {
   return STATUS[String(value ?? '').toLowerCase()] ?? STATUS_DESCONHECIDO;

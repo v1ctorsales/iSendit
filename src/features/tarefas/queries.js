@@ -1,4 +1,4 @@
-import { useCallback } from 'react';
+import { useCallback, useMemo } from 'react';
 import { keepPreviousData, useInfiniteQuery, useQuery, useQueryClient } from '@tanstack/react-query';
 import { useAuth } from '@/contexts/AuthContext';
 import { traduzirAgora } from '@/i18n/nucleo';
@@ -67,6 +67,44 @@ export function useTarefa(id, resumo, { enabled = true } = {}) {
     enabled: ativo,
     placeholderData: resumo && resumo.id === id ? resumo : undefined,
   });
+}
+
+/** Conversa aberta: volta sozinha a cada 15 s (só com a aba do navegador visível). */
+const INTERVALO_CONVERSA = 15_000;
+
+/**
+ * Linha do tempo do chamado (tasks/mensagens). Páginas PARA TRÁS: a primeira é a dos 100 eventos mais recentes e cada
+ * página seguinte (`fetchNextPage`, "Carregar anteriores") pede os anteriores com `antesDe` = id do evento mais antigo.
+ * `eventos` devolve tudo em ordem crescente, sem repetir.
+ */
+export function useConversa(taskId, { enabled = true } = {}) {
+  const { uuid } = useAuth();
+  const ativo = enabled && Boolean(uuid) && taskId !== undefined && taskId !== null;
+  const query = useInfiniteQuery({
+    queryKey: chaves.conversa(uuid, taskId ?? 0),
+    queryFn: ({ pageParam, signal }) =>
+      api(
+        'tasks',
+        'mensagens',
+        { taskId, ...(pageParam ? { antesDe: pageParam } : {}) },
+        { fallback: 'tarefas.conversa.erro', signal }
+      ),
+    initialPageParam: null,
+    getNextPageParam: (pagina) => (pagina?.maisAntigos ? (pagina.eventos?.[0]?.id ?? undefined) : undefined),
+    enabled: ativo,
+    staleTime: 0,
+    refetchInterval: ativo ? INTERVALO_CONVERSA : false,
+    refetchIntervalInBackground: false,
+  });
+  const paginas = query.data?.pages;
+  const eventos = useMemo(() => {
+    const porId = new Map();
+    for (const pagina of [...(paginas ?? [])].reverse()) {
+      for (const e of pagina.eventos ?? []) porId.set(e.id, e);
+    }
+    return [...porId.values()].sort((a, b) => a.id - b.id);
+  }, [paginas]);
+  return { ...query, eventos };
 }
 
 /** Prefetch do detalhe ao passar o mouse ou focar uma linha (nada se o cache estiver fresco). */

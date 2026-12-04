@@ -608,10 +608,17 @@ describe('tasks.list: paginação, filtros e contagens (B19)', () => {
     expect(r.body.tasks).toHaveLength(20);
     expect(r.body.tasks.slice(0, 3).map((t) => t.id)).toEqual([102, 101, 100]);
     expect(r.body.nextCursor).toEqual(expect.any(String));
-    expect(r.body.counts).toEqual({ aberto: 19, em_andamento: 0, concluido: 7, cancelado: 0, total: 26 });
+    expect(r.body.counts).toEqual({
+      aberto: 19,
+      em_andamento: 0,
+      aguardando_cliente: 0,
+      concluido: 7,
+      cancelado: 0,
+      total: 26,
+    });
     expect(r.body.tasks[0]).not.toHaveProperty('script');
     expect(Object.keys(r.body.tasks[0]).sort()).toEqual(
-      ['created_at', 'empresa_origem', 'id', 'localidade', 'nome', 'status', 'type'].sort()
+      ['created_at', 'empresa_origem', 'id', 'localidade', 'naoLida', 'nome', 'status', 'type'].sort()
     );
   });
 
@@ -1041,7 +1048,7 @@ describe('idiomas (X-Idioma, idioma da empresa e e-mails)', () => {
     });
     // A resposta segue o idioma da tela da Filha.
     expect(r.body.message).toBe('Regra de firewall enviada.');
-    expect(emails[0].subject).toBe('[ISENDIT] New firewall rule request');
+    expect(emails[0].subject).toBe('#1 [ISENDIT] New firewall rule request');
     expect(emails[0].html).toContain('Script to create the rule:');
     expect(emails[0].html).toContain('<strong>Site:</strong>');
     expect(emails[0].html).not.toContain('Localidade');
@@ -1052,7 +1059,7 @@ describe('idiomas (X-Idioma, idioma da empresa e e-mails)', () => {
     emails.length = 0;
     linhaEmpresa(PAI_A).idioma = null;
     await chamar(tasks, { body: { type: 'createRegra', ...regra }, token: token.filhaA, headers: en });
-    expect(emails[0].subject).toBe('[ISENDIT] Nova solicitação de regra de Firewall criada');
+    expect(emails[0].subject).toBe('#2 [ISENDIT] Nova solicitação de regra de Firewall criada');
   });
 
   it('e-mail de objeto no idioma da Pai', async () => {
@@ -1062,7 +1069,7 @@ describe('idiomas (X-Idioma, idioma da empresa e e-mails)', () => {
       token: token.filhaA,
     });
     expect(r.status).toBe(200);
-    expect(emails[0].subject).toBe('[ISENDIT] New FQDN request');
+    expect(emails[0].subject).toBe('#1 [ISENDIT] New FQDN request');
     expect(emails[0].html).toContain('Object name');
   });
 

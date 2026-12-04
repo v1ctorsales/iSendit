@@ -100,7 +100,7 @@ PageSeeAllTasksRecebidas
 ```
 PageSeeAllTasks → POST getTasks {uuid} → últimas 10 → "Detalhes" mostra campos SEM o script, status só leitura
 ```
-Não há notificação para a filha quando o status muda (nem e-mail, nem badge).
+Não havia notificação para a filha quando o status mudava. Desde a 011: comentário de status e `aguardando_cliente` geram e-mail e aparecem na conversa (fluxo 13).
 
 ## 11. Informações / Ajuda / Planos
 - `Informacoes` → `POST getEmpresaInfo {uuid, destinataria}`: pai vê as filhas; filha vê a pai.
@@ -122,4 +122,30 @@ Reenviar (painel ou "Esqueci minha senha" da conta pendente) → senha aleatóri
 30 por hora por Administradora.
 Excluir (painel > zona de perigo, digitando o nome) → excluir_cliente: localidades ficam sem cliente (ou saem, com a caixa);
 tarefas ficam. O token do cliente excluído dá 401 no próximo `me` (logout).
+```
+
+## 13. Conversa no chamado e status com comentário (migration 011)
+```
+TaskList (?chamado=<id>&aba=conversa) → TaskDetailSheet, aba Conversa → Conversa
+  mount → POST /api/tasks {type:'mensagens', taskId} (15 s enquanto aberta e visível; "Carregar anteriores" = antesDe)
+        → marcarLida (lida_<papel>_em) → o ponto de "mensagem nova" sai da lista
+  enviar → POST {type:'enviarMensagem', taskId, texto} → paraGravar (cifra) → enviar_mensagem_tarefa
+     (Filha num chamado aguardando_cliente → status em_andamento + evento automático)
+     → aviso por e-mail ao outro lado (waitUntil; 1 a cada 10 min por chamado; respeita email_mensagens)
+Pai, aba Detalhes: escolhe o status → Dialog "Mudar status para" (comentário; obrigatório em aguardando_cliente)
+  → POST {type:'updateStatus', taskId, status, comentario} → mudar_status_tarefa (status + evento + objetos se cancelado)
+  → aviso ao Cliente se houve comentário (aguardando_cliente: sempre, sem o limite de 10 min)
+E-mail: "Nova mensagem no chamado #N" com o link /tarefas?chamado=<id>&aba=conversa (sem o texto da mensagem).
+Preferências > Notificações: updatePreferencias {emailMensagens} liga/desliga os avisos da empresa.
+```
+
+## 14. Administradora configura uma localidade (pela aba Clientes)
+```
+Configurações > Clientes > Gerenciar <cliente> > Localidades > Configurar  (push; state.voltarParaCliente)
+  → ?aba=clientes&cliente=<uuid>&secao=localidades&localidade=<nome>&lsecao=geral|interfaces|importar
+  → LocalidadePainel (Geral, Interfaces, Importar config); o painel do cliente fecha (um por vez)
+  Voltar → navigate(-1) (chegou por push, mesmo cliente) ou replace sem localidade, com secao=localidades
+  Trocar o cliente em Geral e salvar → cliente da URL acompanha (replace); excluir → volta para o cliente
+Localidades sem cliente: aviso âmbar acima da lista de clientes → Ver → Configurar (?aba=clientes&localidade=<nome>)
+Links antigos ?aba=localidades|interfaces|importar → links-antigos.js (replace) depois de carregar localidades e clientes
 ```
