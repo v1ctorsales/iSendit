@@ -638,11 +638,20 @@ const FUNCOES = {
   },
 
   /** 011: status + evento (+ remoção dos objetos ao cancelar) numa transação. */
-  mudar_status_tarefa(banco, { p_empresa: e, p_tarefa: id, p_status: status, p_texto, p_usuario, p_autor_nome }) {
+  mudar_status_tarefa(banco, args) {
+    return FUNCOES.mudar_status_chamado(banco, { ...args, p_papel: 'pai' });
+  },
+
+  /** 014: a de cima com o papel de quem muda (o cliente não pede aguardando_cliente; cancelar limpa a Administradora). */
+  mudar_status_chamado(
+    banco,
+    { p_empresa: e, p_papel: papel, p_tarefa: id, p_status: status, p_texto, p_usuario, p_autor_nome }
+  ) {
     const quem = { autor_usuario: p_usuario ?? null, autor_nome: p_autor_nome ?? null };
     const texto = p_texto || null;
+    if (!['pai', 'filha'].includes(papel)) return erroSql('IS422');
     if (!STATUS_VALIDOS.includes(status)) return erroSql('IS422');
-    const tarefa = tarefaDoPapel(banco, e, 'pai', id);
+    const tarefa = tarefaDoPapel(banco, e, papel, id);
     if (!tarefa) return erroSql('IS404');
     const anterior = tarefa.status;
     let evento = null;
@@ -651,19 +660,20 @@ const FUNCOES = {
       if (!texto) return { data: { mudou: false, anterior, status, numero: tarefa.numero, evento: null }, error: null };
       evento = inserirEvento(banco, {
         tarefa_id: tarefa.id,
-        autor_papel: 'pai',
+        autor_papel: papel,
         autor_uuid: e,
         tipo: 'mensagem',
         texto,
         ...quem,
       });
     } else {
+      if (papel === 'filha' && status === 'aguardando_cliente') return erroSql('IS422');
       if (status === 'aguardando_cliente' && !texto) return erroSql('IS422');
       tarefa.status = status;
       mudou = true;
       evento = inserirEvento(banco, {
         tarefa_id: tarefa.id,
-        autor_papel: 'pai',
+        autor_papel: papel,
         autor_uuid: e,
         tipo: 'status',
         texto,
@@ -671,17 +681,18 @@ const FUNCOES = {
         status_novo: status,
         ...quem,
       });
-      if (status === 'cancelado') {
+      if (status === 'cancelado' && tarefa.empresa_destino_uuid) {
+        const dona = String(tarefa.empresa_destino_uuid);
         banco.tabelas.objetos = (banco.tabelas.objetos ?? []).filter(
-          (o) => !(o.origem === 'tarefa' && o.tarefa_id === tarefa.id && o.empresa === e)
+          (o) => !(o.origem === 'tarefa' && o.tarefa_id === tarefa.id && o.empresa === dona)
         );
       }
     }
     if (texto) {
       Object.assign(tarefa, {
         ultima_msg_em: evento.created_at,
-        ultima_msg_papel: 'pai',
-        lida_pai_em: evento.created_at,
+        ultima_msg_papel: papel,
+        [`lida_${papel}_em`]: evento.created_at,
       });
     }
     return { data: { mudou, anterior, status, numero: tarefa.numero, evento }, error: null };

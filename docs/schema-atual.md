@@ -369,3 +369,13 @@ Roteiro em `docs/deploy-usuarios.md` (ordem combinada das fases 1 e 2). Só adit
 | `liberar_conta(p_empresa, p_plano, p_ate) → jsonb` | plano e prazo de uma Administradora (`p_ate` null = sem limite); só pelo script | `IS404`, `IS422` (cliente ou plano inválido) |
 
 Todas `security invoker`, `search_path = public`, `execute` só para `service_role`.
+
+## Migration 014 `cliente_status` (pendente: rodar antes do deploy)
+
+Roteiro em `docs/deploy-cliente-status.md`. Só aditiva: uma função nova, nada alterado.
+
+| Função | Faz | Erros |
+|---|---|---|
+| `mudar_status_chamado(p_empresa uuid, p_papel text, p_tarefa bigint, p_status text, p_texto text, p_usuario uuid, p_autor_nome text) → jsonb` | a `mudar_status_tarefa_usuario` (012) com o papel: `pai` acha o chamado por `empresa_destino_uuid` (text), `filha` por `empresa_origem_uuid` (uuid); o evento, `ultima_msg_papel` e `lida_<papel>_em` seguem `p_papel`; `cancelado` apaga os objetos `origem = 'tarefa'` do chamado com `empresa = tasks.empresa_destino_uuid` (o inventário é da Administradora). Mesmo retorno (`mudou`, `anterior`, `status`, `numero`, `evento` sem `autor_uuid`) | `IS404` (não é da empresa pelo papel), `IS422` (papel ou status inválido, comentário faltando em `aguardando_cliente`, cliente pedindo `aguardando_cliente`) |
+
+A `mudar_status_tarefa_usuario` (012) fica até o `supabase/sql/pos-deploy-cliente-status.sql`.

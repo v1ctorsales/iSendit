@@ -418,13 +418,11 @@ describe('updateStatus com comentário (D)', () => {
     expect(db().linhas('objetos')).toHaveLength(0);
   });
 
-  it('outra empresa = 404 e nada muda; Cliente = 403', async () => {
+  it('outra empresa = 404 e nada muda (o cliente: server/actions/cliente-status.test.js)', async () => {
     const outra = await t({ type: 'updateStatus', taskId: 1, status: 'concluido', comentario: 'x' }, token.paiB);
     expect(outra.status).toBe(404);
     expect(linhaTarefa(1).status).toBe('aberto');
     expect(eventos(1)).toEqual([]);
-    const filha = await t({ type: 'updateStatus', taskId: 1, status: 'concluido' }, token.filhaA);
-    expect(filha.status).toBe(403);
   });
 });
 

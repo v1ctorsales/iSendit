@@ -8,6 +8,9 @@ Administradora em `/cadastro`, teste de 14 dias do Pro, conta desativada no fim)
 `docs/schema-atual.md`, `docs/cripto.md` e `docs/i18n.md`; na fase 2 também `docs/fluxos.md` (fluxos 18 e 19) e `docs/dados.md`.
 As contas que já existem **não ganham limite** (`acesso_ate` null).
 
+Status pelo Admin do cliente (migration 014): roteiro próprio em `docs/deploy-cliente-status.md` (se subir junto com
+estas fases, rode a 014 logo depois da 013).
+
 **Depois do deploy, todo mundo entra de novo**: o token novo leva o usuário (`usr`), e os tokens antigos dão 401.
 
 ## Ordem

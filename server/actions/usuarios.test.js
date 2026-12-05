@@ -31,7 +31,7 @@ vi.mock('../mailer.js', async (original) => ({
 import { assinarConvite, assinarReset } from '../auth.js';
 import { cifrarLinha } from '../campos-cifrados.js';
 import { esquecerConferencia } from '../cripto.js';
-import { PERFIS_PADRAO } from '../http.js';
+import { perfisDaAcao } from '../http.js';
 import { chamar } from '../test/chamar.js';
 import { claro, linhasCriptoChaves, textoPuroNoBanco } from '../test/cripto-banco.js';
 import { proprietariosDe, tokenDe, usuario } from '../test/usuarios.js';
@@ -164,6 +164,10 @@ describe('perfis por ação', () => {
     objetos: ['list'],
     account: ['me', 'updatePreferencias', 'updateMeusDados', 'changePassword'],
   };
+  // Exceções por papel (014): o cliente só muda status com o perfil Admin; na Administradora, Admin e Analista.
+  const POR_PAPEL = {
+    'tasks.updateStatus': { pai: ['admin', 'analista'], filha: ['admin'] },
+  };
   // 013: ações que funcionam com a conta da Administradora expirada (todas as outras = 403 conta_inativa).
   const CONTA_INATIVA = {
     account: ['me', 'updatePreferencias', 'updateMeusDados', 'changePassword'],
@@ -182,12 +186,15 @@ describe('perfis por ação', () => {
     for (const [endpoint, acoes] of Object.entries(ENDPOINTS)) {
       for (const [type, acao] of Object.entries(acoes)) {
         if (acao.auth === false) continue;
-        real[`${endpoint}.${type}`] = {
-          perfis: [...(acao.perfis ?? PERFIS_PADRAO)].sort(),
+        const nome = `${endpoint}.${type}`;
+        const papeis = acao.papeis ?? ['pai', 'filha'];
+        real[nome] = {
+          perfis: Object.fromEntries(papeis.map((papel) => [papel, [...perfisDaAcao(acao, papel)].sort()])),
           contaInativa: acao.contaInativa === true,
         };
-        esperado[`${endpoint}.${type}`] = {
-          perfis: ANALISTA[endpoint].includes(type) ? ['admin', 'analista'] : ['admin'],
+        const padrao = ANALISTA[endpoint].includes(type) ? ['admin', 'analista'] : ['admin'];
+        esperado[nome] = {
+          perfis: Object.fromEntries(papeis.map((papel) => [papel, POR_PAPEL[nome]?.[papel] ?? padrao])),
           contaInativa: (CONTA_INATIVA[endpoint] ?? []).includes(type),
         };
       }

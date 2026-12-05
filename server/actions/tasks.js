@@ -41,7 +41,8 @@ function linhaDaLista(papel, linha) {
 }
 
 /**
- * Campos do detalhe. A Filha não recebe o script (como antes). As colunas de CAMPOS.tasks vêm cifradas e passam por
+ * Campos do detalhe. O script vai para a Administradora (Admin e Analista) e, desde a 014, para o Admin do cliente; o
+ * Analista do cliente não recebe (como antes). As colunas de CAMPOS.tasks vêm cifradas e passam por
  * `decifrarLinha` (a `mascara` volta como número; `mascara_cifrada` não aparece na resposta).
  */
 const COLUNAS_DETALHE_COMUNS =
@@ -49,10 +50,12 @@ const COLUNAS_DETALHE_COMUNS =
   'autor_nome, ' +
   'porta, nat, acao, interface_origem, interface_destino, objeto_origem, objeto_destino, user, grupo, ' +
   'ip, mascara, mascara_cifrada, fqdn, membros';
-const COLUNAS_DETALHE = {
-  pai: `${COLUNAS_DETALHE_COMUNS}, script, script_formato`,
-  filha: COLUNAS_DETALHE_COMUNS,
-};
+const COLUNAS_DETALHE_SCRIPT = `${COLUNAS_DETALHE_COMUNS}, script, script_formato`;
+
+/** O usuário da sessão vê o script do chamado? Administradora: sempre; cliente: só o Admin. */
+export const veScript = (sessao) => sessao.papel === 'pai' || sessao.perfil === 'admin';
+
+const colunasDoDetalhe = (sessao) => (veScript(sessao) ? COLUNAS_DETALHE_SCRIPT : COLUNAS_DETALHE_COMUNS);
 
 /** Colunas pesquisadas pela busca, por papel. */
 const COLUNAS_BUSCA = {
@@ -417,7 +420,10 @@ export function emailDeConversa(idioma, { motivo, tarefa, autor, status }) {
     status: b.status[status] ?? status ?? '',
   };
   const f = (modelo) => modelo.replace(/\{(\w+)\}/g, (inteiro, k) => (k in vars ? vars[k] : inteiro));
-  const sufixo = { mensagem: 'Mensagem', comentario: 'Comentario', aguardando: 'Aguardando' }[motivo] ?? 'Mensagem';
+  const sufixo =
+    { mensagem: 'Mensagem', comentario: 'Comentario', aguardando: 'Aguardando', statusCliente: 'StatusCliente' }[
+      motivo
+    ] ?? 'Mensagem';
   const assunto = f(b[`assunto${sufixo}`]);
   const link = `${env.BASE_URL}/tarefas?chamado=${encodeURIComponent(tarefa.id)}&aba=conversa`;
   return {
@@ -489,6 +495,21 @@ function avisarConversa({ tarefaId, destino, motivo, status, forcar, acao, autor
   );
 }
 
+/** Aviso ao cliente quando a Administradora muda o status (aguardando_cliente força) ou comenta. */
+async function avisarCliente({ data, evento, input, sessao }) {
+  const paraAguardando = data?.mudou && input.status === 'aguardando_cliente';
+  if (!paraAguardando && !evento?.texto) return;
+  await avisarConversa({
+    tarefaId: input.taskId,
+    destino: 'filha',
+    motivo: paraAguardando ? 'aguardando' : data.mudou ? 'comentario' : 'mensagem',
+    status: input.status,
+    forcar: paraAguardando,
+    acao: 'updateStatus',
+    autorUsuario: sessao.usuario,
+  });
+}
+
 /* ------------------------------------------------------------------ */
 /* Ações                                                               */
 /* ------------------------------------------------------------------ */
@@ -545,7 +566,7 @@ export const tasksActions = {
     run: async ({ input, sessao }) => {
       const { data, error } = await supabase
         .from('tasks')
-        .select(COLUNAS_DETALHE[sessao.papel])
+        .select(colunasDoDetalhe(sessao))
         .eq('id', input.taskId)
         .eq(colunaDona(sessao.papel), sessao.sub)
         .maybeSingle();
@@ -742,27 +763,33 @@ export const tasksActions = {
     },
   },
 
+  /**
+   * Muda o status (com comentário opcional). Administradora: Admin e Analista, todos os status. Cliente (014): só o
+   * Admin, nos chamados que a empresa dele abriu, e nunca `aguardando_cliente` (422 `status_nao_permitido`).
+   */
   updateStatus: {
-    papeis: ['pai'],
-    perfis: ['admin', 'analista'],
-    schema: z
-      .object({
-        taskId,
-        status: z.enum(STATUS, { error: m('validacao.statusInvalido') }),
-        comentario: textoLivreOpcional('comentario'),
-      })
-      .superRefine((v, ctx) => {
-        // O cliente precisa saber o que fazer: o comentário é obrigatório ao pedir uma ação dele.
-        if (v.status === 'aguardando_cliente' && !v.comentario) {
-          ctx.addIssue({ code: 'custom', path: ['comentario'], message: m('validacao.comentarioObrigatorio') });
-        }
-      }),
+    papeis: ['pai', 'filha'],
+    perfis: { pai: ['admin', 'analista'], filha: ['admin'] },
+    schema: z.object({
+      taskId,
+      status: z.enum(STATUS, { error: m('validacao.statusInvalido') }),
+      comentario: textoLivreOpcional('comentario'),
+    }),
     run: async ({ input, sessao, t }) => {
+      const cliente = sessao.papel === 'filha';
+      if (input.status === 'aguardando_cliente') {
+        // O cliente não pede ação a si mesmo. Recusado antes de tocar no banco (a função SQL também recusa).
+        if (cliente) throw new HttpError(422, 'tarefas.statusNaoPermitido', 'status_nao_permitido');
+        // O cliente precisa saber o que fazer: o comentário é obrigatório ao pedir uma ação dele.
+        if (!input.comentario) throw new HttpError(400, 'validacao.comentarioObrigatorio', 'validacao');
+      }
       const textoCifrado = await cifrarTexto(input.comentario);
-      // Uma transação: status, evento na linha do tempo e (cancelado) a remoção dos objetos criados pela tarefa (B14).
+      // Uma transação: status, evento na linha do tempo e (cancelado) a remoção dos objetos criados pela tarefa (B14),
+      // que estão no inventário da Administradora mesmo quando quem cancela é o cliente.
       // Voltar de "cancelado" para outro status NÃO recria o objeto (ele só volta com um novo import ou uma nova tarefa).
-      const { data, error } = await supabase.rpc('mudar_status_tarefa_usuario', {
+      const { data, error } = await supabase.rpc('mudar_status_chamado', {
         p_empresa: sessao.sub,
+        p_papel: sessao.papel,
         p_tarefa: input.taskId,
         p_status: input.status,
         p_texto: textoCifrado,
@@ -773,17 +800,22 @@ export const tasksActions = {
       if (error) throw erroDaTarefa('Erro ao atualizar a tarefa', error);
 
       const evento = data?.evento ? eventoDaResposta(data.evento, sessao) : null;
-      const paraAguardando = data?.mudou && input.status === 'aguardando_cliente';
-      if (paraAguardando || evento?.texto) {
-        await avisarConversa({
-          tarefaId: input.taskId,
-          destino: 'filha',
-          motivo: paraAguardando ? 'aguardando' : data.mudou ? 'comentario' : 'mensagem',
-          status: input.status,
-          forcar: paraAguardando,
-          acao: 'updateStatus',
-          autorUsuario: sessao.usuario,
-        });
+      if (cliente) {
+        // Para a Administradora: mudou o status (ou comentou). Cancelar força o aviso: ela precisa saber antes de
+        // aplicar o script.
+        if (data?.mudou || evento?.texto) {
+          await avisarConversa({
+            tarefaId: input.taskId,
+            destino: 'pai',
+            motivo: data?.mudou ? 'statusCliente' : 'mensagem',
+            status: input.status,
+            forcar: Boolean(data?.mudou) && input.status === 'cancelado',
+            acao: 'updateStatus',
+            autorUsuario: sessao.usuario,
+          });
+        }
+      } else {
+        await avisarCliente({ data, evento, input, sessao });
       }
 
       return {

@@ -11,6 +11,7 @@ import {
   UserRound,
 } from 'lucide-react';
 import { Button } from '@/components/ui/button';
+import { useAuth } from '@/contexts/AuthContext';
 import {
   Dialog,
   DialogContent,
@@ -187,11 +188,12 @@ function DetailSkeleton() {
 }
 
 /**
- * Diálogo "Mudar status para <badge>": comentário opcional (obrigatório para aguardando_cliente), visto pelo cliente na
- * conversa. A atualização continua otimista (lista, chips e detalhe mudam na hora); o diálogo fecha no sucesso e, se a API
+ * Diálogo "Mudar status para <badge>": comentário opcional (obrigatório para aguardando_cliente), visto pelo outro lado na
+ * conversa. `cliente` (014, Admin do cliente): o texto fala da administradora e cancelar vira uma confirmação explícita
+ * ("Cancelar o chamado #N?"). A atualização continua otimista (lista, chips e detalhe mudam na hora); o diálogo fecha no sucesso e, se a API
  * falhar, tudo volta (toast do useAtualizarStatus) e o texto digitado continua aqui para tentar de novo.
  */
-function MudarStatusConteudo({ taskId, anterior, proximo, onClose, atualizar }) {
+function MudarStatusConteudo({ taskId, anterior, proximo, onClose, atualizar, cliente = false, numero }) {
   const { t } = useI18n();
   const base = useId();
   const ref = useRef(null);
@@ -200,6 +202,7 @@ function MudarStatusConteudo({ taskId, anterior, proximo, onClose, atualizar }) 
   const obrigatorio = proximo === 'aguardando_cliente';
   const faltando = obrigatorio && comentario.trim() === '';
   const salvando = atualizar.isPending;
+  const cancelando = cliente && proximo === 'cancelado';
 
   const confirmar = async (e) => {
     e?.preventDefault();
@@ -220,11 +223,24 @@ function MudarStatusConteudo({ taskId, anterior, proximo, onClose, atualizar }) 
   return (
     <form onSubmit={confirmar} noValidate className="grid gap-4">
       <DialogHeader>
-        <DialogTitle className="flex flex-wrap items-center gap-2">
-          {t('tarefas.mudarStatus.titulo')}
-          <StatusBadge status={proximo} />
-        </DialogTitle>
-        <DialogDescription>{t('tarefas.mudarStatus.visivel')}</DialogDescription>
+        {cancelando ? (
+          <>
+            <DialogTitle className="flex flex-wrap items-center gap-2">
+              {t('tarefas.mudarStatus.cancelarTitulo', { numero: numero ? `#${numero}` : '' }).replace(/\s+\?$/, '?')}
+            </DialogTitle>
+            <DialogDescription>{t('tarefas.mudarStatus.cancelarTexto')}</DialogDescription>
+          </>
+        ) : (
+          <>
+            <DialogTitle className="flex flex-wrap items-center gap-2">
+              {t('tarefas.mudarStatus.titulo')}
+              <StatusBadge status={proximo} />
+            </DialogTitle>
+            <DialogDescription>
+              {t(cliente ? 'tarefas.mudarStatus.visivelCliente' : 'tarefas.mudarStatus.visivel')}
+            </DialogDescription>
+          </>
+        )}
       </DialogHeader>
       <div className="grid gap-2">
         <Label htmlFor={`${base}-comentario`}>
@@ -258,11 +274,17 @@ function MudarStatusConteudo({ taskId, anterior, proximo, onClose, atualizar }) 
       </div>
       <DialogFooter>
         <Button type="button" variant="outline" className="h-11 sm:h-10" onClick={onClose} disabled={salvando}>
-          {t('app.cancelar')}
+          {t(cancelando ? 'tarefas.mudarStatus.voltar' : 'app.cancelar')}
         </Button>
-        <Button type="submit" className="h-11 sm:h-10" disabled={salvando} aria-busy={salvando}>
+        <Button
+          type="submit"
+          variant={cancelando ? 'destructive' : 'default'}
+          className="h-11 sm:h-10"
+          disabled={salvando}
+          aria-busy={salvando}
+        >
           {salvando && <Loader2 className="animate-spin" aria-hidden="true" />}
-          {t('tarefas.mudarStatus.confirmar')}
+          {t(cancelando ? 'tarefas.mudarStatus.cancelarConfirmar' : 'tarefas.mudarStatus.confirmar')}
         </Button>
       </DialogFooter>
     </form>
@@ -270,10 +292,12 @@ function MudarStatusConteudo({ taskId, anterior, proximo, onClose, atualizar }) 
 }
 
 /**
- * Select de status (Pai). Escolher um status abre o diálogo de confirmação com o comentário; cancelar deixa o Select
- * no status atual (ele só muda quando o status da tarefa muda).
+ * Select de status (Administradora e, desde a 014, o Admin do cliente). Escolher um status abre o diálogo de confirmação
+ * com o comentário; cancelar deixa o Select no status atual (ele só muda quando o status da tarefa muda).
+ * `cliente`: sem "Aguardando cliente" (é a administradora pedindo algo ao cliente); se o chamado já está nele, a opção
+ * aparece só como o status atual (desabilitada).
  */
-function StatusSelect({ taskId, status }) {
+function StatusSelect({ taskId, status, cliente = false, numero }) {
   const { t } = useI18n();
   const atualizar = useAtualizarStatus();
   const [proximo, setProximo] = useState(null);
@@ -300,10 +324,12 @@ function StatusSelect({ taskId, status }) {
         </SelectTrigger>
         <SelectContent position="popper">
           {STATUS_ORDEM.map((value) => {
+            const soAdministradora = cliente && value === 'aguardando_cliente';
+            if (soAdministradora && status !== value) return null;
             const s = STATUS[value];
             const Icon = s.icon;
             return (
-              <SelectItem key={value} value={value}>
+              <SelectItem key={value} value={value} disabled={soAdministradora}>
                 <span className={cn('size-2 rounded-full', s.dot)} aria-hidden="true" />
                 <Icon className="size-4" aria-hidden="true" />
                 {t(s.chave)}
@@ -329,6 +355,8 @@ function StatusSelect({ taskId, status }) {
               proximo={proximo}
               onClose={fechar}
               atualizar={atualizar}
+              cliente={cliente}
+              numero={numero}
             />
           )}
         </DialogContent>
@@ -381,6 +409,10 @@ export function TaskDetailSheet({ task, role, open, onOpenChange, aba, onAba, on
 
   const tipo = getTipo(merged.type);
   const isPai = role === 'pai';
+  // 014: o Admin do cliente vê o script e muda o status; o Analista do cliente só lê.
+  const { isAdmin } = useAuth();
+  const clienteAdmin = !isPai && isAdmin;
+  const podeMudarStatus = isPai || clienteAdmin;
   const fields = state === 'ready' ? buildFields(merged, i18n) : [];
   const ativa = ABAS_DETALHE.includes(aba) ? aba : 'detalhes';
   const numero = merged.numero ? `#${merged.numero}` : null;
@@ -465,9 +497,9 @@ export function TaskDetailSheet({ task, role, open, onOpenChange, aba, onAba, on
           </div>
 
           <TabsContent value="detalhes" className="min-h-0 flex-1 space-y-6 overflow-y-auto p-4 sm:p-6">
-            {isPai && taskId !== undefined && !semResumo && (
+            {podeMudarStatus && taskId !== undefined && !semResumo && (
               <section aria-label={t('tarefas.detalhe.alterarStatus')} className="rounded-lg border bg-muted/40 p-3">
-                <StatusSelect taskId={taskId} status={merged.status} />
+                <StatusSelect taskId={taskId} status={merged.status} cliente={clienteAdmin} numero={merged.numero} />
               </section>
             )}
 
@@ -503,11 +535,14 @@ export function TaskDetailSheet({ task, role, open, onOpenChange, aba, onAba, on
                   )}
                 </section>
 
-                {isPai && !vazio(merged.script) && (
+                {(isPai || clienteAdmin) && !vazio(merged.script) && (
                   <section aria-labelledby="detalhe-script" className="space-y-2">
                     <h3 id="detalhe-script" className="text-sm font-semibold">
                       {t('tarefas.detalhe.script')}
                     </h3>
+                    {clienteAdmin && (
+                      <p className="text-xs text-muted-foreground">{t('tarefas.detalhe.scriptCliente')}</p>
+                    )}
                     <ScriptBlock script={merged.script} formato={merged.script_formato} />
                   </section>
                 )}

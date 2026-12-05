@@ -24,6 +24,7 @@ constraint/índice único vem com a consulta que confere os dados antes.
 | 011 | `011_chamados_conversa.sql` | `tasks.numero` (+ `tarefas_numeracao`, triggers, backfill, unique por Administradora), status `aguardando_cliente`, tabela `tarefa_mensagens` (conversa, `texto` cifrado), `tasks.ultima_msg_*`/`lida_*`/`aviso_*`, `empresas.email_mensagens`, funções `mudar_status_tarefa`, `enviar_mensagem_tarefa`, `marcar_conversa_lida`, `reservar_aviso_tarefa`; recria `importar_config_cifrado` | **pendente**: depois da 010, antes do deploy (`docs/deploy-chamados.md`) |
 | 012 | `012_usuarios.sql` | vários usuários por empresa: tabela `usuarios` (e-mail cifrado + `email_hash` único, perfil admin/analista, um `dono` por empresa, `sessao_versao`, avisos e idioma pessoais), `autor_usuario`/`autor_nome` em `tasks` e `tarefa_mensagens`, funções `sessao_usuario`, `criar_usuario`, `criar_cliente_com_usuario`, `contar_convites_hora`, `mudar_status_tarefa_usuario`, `enviar_mensagem_tarefa_usuario`. Dados copiados pelo script `migrar-usuarios` | **pendente**: depois da 011, antes do script e do deploy (`docs/deploy-usuarios.md`) |
 | 013 | `013_cadastro_teste.sql` | cadastro pelo site e teste do Pro: `empresas.plano`, `acesso_ate` (null = sem limite), `origem` (`manual`/`cadastro`/`convite`, trigger nos clientes), `cadastro_ip_hash`; `usuarios.aviso_conta_em`; `sessao_usuario` com `conta`; funções `cadastrar_administradora`, `contar_cadastros`, `iniciar_teste`, `aceitar_convite`, `liberar_conta` | **pendente**: depois da 012 e do `migrar-usuarios`, antes do deploy (`docs/deploy-usuarios.md`) |
+| 014 | `014_cliente_status.sql` | função `mudar_status_chamado` (status por papel: o Admin do cliente muda o status dos chamados da empresa dele; cancelar limpa os objetos na Administradora) | **pendente**: antes do deploy (`docs/deploy-cliente-status.md`) |
 
 Depois do deploy: `supabase/sql/pos-deploy-rls.sql` (liga o RLS sem policies) e, conferida a 008 no ar,
 `supabase/sql/pos-deploy-localidades-filhas.sql` (apaga a tabela `localidades_filhas`, irreversível). Depois do backfill da
@@ -122,7 +123,7 @@ Desde a 010: `nome` e `info` **cifrados**, mais `nome_hash` (HMAC de Pai + nome 
 | `tasks` get | | R | | | |
 | `tasks` createRegra | R | W | | | |
 | `tasks` createObjeto | R | W | | | R, W (`origem = 'tarefa'`) |
-| `tasks` updateStatus (`mudar_status_tarefa`) | | U (+ W `tarefa_mensagens`) | | | D (se `cancelado`) |
+| `tasks` updateStatus (`mudar_status_chamado`, 014; Pai e Admin do cliente) | | U (+ W `tarefa_mensagens`) | | | D (se `cancelado`) |
 | `tasks` mensagens, enviarMensagem, marcarLida | (R, aviso) | R/U (`ultima_msg_*`, `lida_*`, `aviso_*`, status automático) + R/W `tarefa_mensagens` | | | |
 | `tasks` delete | | D | | | (`tarefa_id` vira null) |
 | `localidades` list | R (nomes das Filhas, Pai) | | R | | |

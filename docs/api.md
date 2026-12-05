@@ -98,7 +98,7 @@ Um token de um tipo nunca é aceito no lugar do outro (assinaturas e `purpose` d
 
 ### Códigos (`code`) usados
 
-`conta_inativa` 403 (com `motivo`) · `limite_cadastros` 429 · `perfil` 403 · `limite_usuarios` 422 · `dono_imutavel` 400 · `proprio_perfil` 400 · `remover_a_si` 400 · `senha_atual_incorreta` 400 ·
+`status_nao_permitido` 422 · `conta_inativa` 403 (com `motivo`) · `limite_cadastros` 429 · `perfil` 403 · `limite_usuarios` 422 · `dono_imutavel` 400 · `proprio_perfil` 400 · `remover_a_si` 400 · `senha_atual_incorreta` 400 ·
 `limite_mensagens` 429 · `email_em_uso` 409 · `email_bloqueado` 400 · `ja_ativo` 400 · `aguarde_reenvio` 429 (com `segundos`) · `limite_convites` 429 · `convite_invalido` 400 ·
 `metodo` 405 · `content_type` 415 · `json_invalido` 400 · `acao_desconhecida` 400 · `validacao` 400 · `filha_invalida` 400 · `sem_token` 401 · `sessao_invalida` 401 · `papel` 403 · `sem_pai` 403 · `login_invalido` 401 · `reset_invalido` 400 · `nao_encontrada` 404 · `duplicado` 409 · `arquivo_grande` 413 · `vazio` 400 · `configuracao` 500 · `interno` 500.
 
@@ -171,7 +171,11 @@ sendo o tenant (`sessao.sub`). Cada empresa tem um **proprietário** (`dono`, se
 | Perfil | Pode (ações com `perfis: ['admin', 'analista']`) |
 |---|---|
 | **Admin** | tudo (o padrão de toda ação) |
-| **Analista** | `tasks`: list, get, mensagens, enviarMensagem, marcarLida, updateStatus, createRegra, createObjeto; `localidades`/`interfaces`/`objetos`: list; `account`: me, updatePreferencias, updateMeusDados, changePassword |
+| **Analista** | `tasks`: list, get, mensagens, enviarMensagem, marcarLida, updateStatus (**só na Administradora**, 014), createRegra, createObjeto; `localidades`/`interfaces`/`objetos`: list; `account`: me, updatePreferencias, updateMeusDados, changePassword |
+
+`perfis` pode ser por papel (014): `{ pai: ['admin', 'analista'], filha: ['admin'] }` (`perfisDaAcao` em `server/http.js`;
+papel ausente = só admin). Hoje só o `tasks.updateStatus` usa. No cliente, o script do chamado e a mudança de status são do
+**Admin**; o Analista do cliente envia regras e objetos e conversa.
 
 Gestão de acessos (admin): sem `clienteUuid`, os usuários da própria empresa; com `clienteUuid` (só a Administradora), os de um
 cliente dela, conferido no banco (de outra Administradora, uma Administradora, ou um cliente mandando `clienteUuid`: 404). Um `id`
@@ -222,10 +226,10 @@ usuário ativo → "você já tem uma conta" (tag `ja_tem_conta`, 1 por hora, `u
 | `type` | Papéis | Entrada | Saída |
 |---|---|---|---|
 | `list` | pai, filha | `{ status?, busca?, cursor?, limite? }` | `{ tasks, nextCursor, counts? }` (detalhes abaixo). Sem tarefas: `tasks: []` (B3). |
-| `get` | pai, filha | `{ taskId }` | `{ task }` com as colunas do detalhe e `autorNome` (012: quem abriu, `null` nas antigas). A Pai recebe também `script` e `script_formato`; a Filha não recebe nenhum dos dois, nem `autor` ou os uuids. De outra empresa: 404. |
+| `get` | pai, filha | `{ taskId }` | `{ task }` com as colunas do detalhe e `autorNome` (012: quem abriu, `null` nas antigas). Recebem também `script` e `script_formato`: a Pai (Admin e Analista) e, desde a 014, o **Admin do cliente** (`veScript`, `colunasDoDetalhe(sessao)`); o Analista do cliente não recebe nenhum dos dois. O cliente nunca recebe `autor` nem os uuids. De outra empresa (inclusive outro cliente da mesma Pai): 404. |
 | `createRegra` | filha | (404 se a localidade não for da Filha; nada é gravado nem enviado) `{ nomeRegra, porta, interfaceOrigem, interfaceDestino, objetoorigem, objetodestino, objetouser?, objetogrupo?, desc?, obs?, action: accept\|deny, localidade, nat?: enable\|disable }` (listas como `"a,b"`) | `{ message, taskId }` |
 | `createObjeto` | filha | (404 se a localidade não for da Filha, antes do 409) `{ formType: ip\|fqdn\|addressGroup, nomeObj, localidade, ip?, masc?, fqdn?, membros?, desc?, obs? }`. `ip` + `masc` (`/0`-`/32`) obrigatórios só para `ip`; `fqdn` para `fqdn`; `membros` (`"a, b"`) para `addressGroup`. | `{ message, taskId }`; 409 se já existe objeto com o nome na localidade |
-| `updateStatus` | pai | `{ taskId, status: aberto\|em_andamento\|aguardando_cliente\|concluido\|cancelado, comentario? }` (`comentario` até 4000, várias linhas; **obrigatório** para `aguardando_cliente`) | `{ message, task: { id, status }, mudou, evento }` via `mudar_status_tarefa` (uma transação: status, evento na linha do tempo com o comentário cifrado e, em `cancelado`, a remoção do objeto da tarefa). Mesmo status + comentário = só o comentário entra (`mudou: false`). 404 se não for da Pai (S2). |
+| `updateStatus` | pai (admin, analista), filha (**só admin**, 014) | `{ taskId, status: aberto\|em_andamento\|aguardando_cliente\|concluido\|cancelado, comentario? }` (`comentario` até 4000, várias linhas; **obrigatório** para a Pai em `aguardando_cliente`) | `{ message, task: { id, status }, mudou, evento }` via `mudar_status_chamado` (014; uma transação: status, evento na linha do tempo com o comentário cifrado e `autor_papel` de quem mudou e, em `cancelado`, a remoção dos objetos da tarefa, que estão na empresa da Pai). Mesmo status + comentário = só o comentário entra (`mudou: false`). Pai: 404 se o chamado não for dela (S2). Cliente: só os chamados que a empresa dele abriu (senão 404), nunca `aguardando_cliente` (**422** `status_nao_permitido`, nada muda), comentário opcional; Analista do cliente = 403 `perfil`. Aviso: Pai mudou → o cliente (como antes); cliente mudou ou comentou → os usuários da Pai com `email_mensagens` ("{cliente} mudou o chamado #N para {status}", sem o comentário), 1 a cada 10 min por chamado, **cancelar força**. |
 | `delete` | pai | `{ taskId }` | `{ message }`; 404 se não for da Pai. O front não usa. As mensagens saem junto (`on delete cascade`). |
 | `mensagens` | pai, filha | `{ taskId, antesDe? }` | `{ eventos, maisAntigos }`: os 100 eventos mais recentes (antes do id `antesDe`), em ordem crescente. Evento: `{ id, created_at, tipo: 'mensagem'\|'status', autorPapel, autorNome, texto, statusAnterior, statusNovo, automatico, meu, meuUsuario }` (nunca o uuid do autor nem o id do usuário; `meu` = minha empresa, `meuUsuario` = fui eu; `autorNome` = o nome gravado na hora, 012). 404 se o chamado não for da empresa (Pai: destino; Filha: origem). |
 | `enviarMensagem` | pai, filha | `{ taskId, texto }` (1 a 4000, várias linhas, sem caracteres de controle) | `{ evento, status, statusMudou, message }` via `enviar_mensagem_tarefa`. A Filha respondendo um chamado em `aguardando_cliente` volta o status para `em_andamento` (evento automático). 429 `limite_mensagens` acima de 30 por minuto por empresa; 404 como acima. |

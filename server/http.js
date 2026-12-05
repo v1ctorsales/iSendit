@@ -9,6 +9,17 @@ import { carregarSessao } from './sessao.js';
 export const PERFIS_PADRAO = Object.freeze(['admin']);
 
 /**
+ * Perfis aceitos pela ação para um papel. `perfis` é uma lista (vale para os dois papéis) ou um objeto por papel
+ * (`{ pai: ['admin', 'analista'], filha: ['admin'] }`; papel ausente no objeto = o padrão, só admin).
+ */
+export function perfisDaAcao(acao, papel) {
+  const perfis = acao?.perfis;
+  if (Array.isArray(perfis)) return perfis;
+  if (perfis && typeof perfis === 'object') return perfis[papel] ?? PERFIS_PADRAO;
+  return PERFIS_PADRAO;
+}
+
+/**
  * Erro esperado: vira `{ message, code }` com o status, sem log de erro.
  * `mensagem` é uma chave de server/i18n.js (traduzida no idioma da requisição, com `vars`) ou um texto pronto.
  * `message` guarda o texto em pt-BR (logs e testes). `dados`: campos extras na resposta (ex.: `{ segundos }` do 429).
@@ -71,7 +82,8 @@ function lerToken(req) {
  * - `auth`: exige `Authorization: Bearer <token de sessão>` (401 se faltar, expirar ou for inválido). O usuário é
  *   carregado do banco a cada requisição (server/sessao.js): removido, senha trocada ou convite pendente = 401.
  * - `papeis`: `['pai']`, `['filha']` ou os dois (403 `papel` se o papel da sessão não estiver na lista).
- * - `perfis`: `['admin']` (padrão) ou `['admin', 'analista']` (403 `perfil` se o perfil do usuário não estiver).
+ * - `perfis`: `['admin']` (padrão) ou `['admin', 'analista']` (403 `perfil` se o perfil do usuário não estiver), ou um
+ *   objeto por papel (`{ pai: ['admin', 'analista'], filha: ['admin'] }`, ver `perfisDaAcao`).
  * - `contaInativa`: `true` = funciona com a conta da Administradora expirada (013: `me`, preferências, os próprios
  *   dados e a senha). Sem ela, conta expirada = 403 `conta_inativa` com `motivo` (server/conta.js).
  * - `schema`: zod; só os campos validados chegam em `input` (o resto, como uuid/empresa, é descartado).
@@ -117,7 +129,7 @@ export function defineEndpoint({ actions }) {
         if (acao.papeis && !acao.papeis.includes(sessao.papel)) {
           throw new HttpError(403, 'http.papel', 'papel');
         }
-        if (!(acao.perfis ?? PERFIS_PADRAO).includes(sessao.perfil)) {
+        if (!perfisDaAcao(acao, sessao.papel).includes(sessao.perfil)) {
           throw new HttpError(403, 'http.perfil', 'perfil');
         }
         exigirContaAtiva(sessao, acao);

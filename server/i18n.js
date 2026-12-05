@@ -132,6 +132,7 @@ const MENSAGENS = {
     },
     tarefas: {
       naoEncontrada: 'Tarefa não encontrada',
+      statusNaoPermitido: 'Este status só pode ser definido pela administradora.',
       regraEnviada: 'Regra de firewall enviada.',
       objetoEnviado: 'Objeto enviado.',
       objetoDuplicado: 'Já existe um objeto com esse nome nesta localidade',
@@ -220,11 +221,13 @@ const MENSAGENS = {
         assuntoMensagem: 'Nova mensagem no chamado {chamado}: {nome}',
         assuntoComentario: 'Novo comentário no chamado {chamado}: {nome}',
         assuntoAguardando: 'Chamado {chamado} aguarda sua ação: {nome}',
+        assuntoStatusCliente: '{empresa} mudou o chamado {chamado} para {status}',
         introMensagem: '{empresa} escreveu no chamado {chamado} ({nome}).',
         introComentario:
           '{empresa} mudou o status do chamado {chamado} ({nome}) para "{status}" e deixou um comentário.',
         introAguardando:
           '{empresa} mudou o chamado {chamado} ({nome}) para "Aguardando cliente": falta você validar ou fazer algo.',
+        introStatusCliente: '{empresa} mudou o status do chamado {chamado} ({nome}) para "{status}".',
         localidade: 'Localidade: {localidade}',
         botao: 'Abrir o chamado',
         privacidade: 'Por segurança, o texto não vai no e-mail: abra o chamado para ler a conversa.',
@@ -408,6 +411,7 @@ const MENSAGENS = {
     },
     tarefas: {
       naoEncontrada: 'Task not found',
+      statusNaoPermitido: 'Only the provider can set this status.',
       regraEnviada: 'Firewall rule submitted.',
       objetoEnviado: 'Address object submitted.',
       objetoDuplicado: 'An object with this name already exists on this site',
@@ -496,10 +500,12 @@ const MENSAGENS = {
         assuntoMensagem: 'New message on task {chamado}: {nome}',
         assuntoComentario: 'New comment on task {chamado}: {nome}',
         assuntoAguardando: 'Task {chamado} needs your action: {nome}',
+        assuntoStatusCliente: '{empresa} changed ticket {chamado} to {status}',
         introMensagem: '{empresa} wrote on task {chamado} ({nome}).',
         introComentario: '{empresa} changed task {chamado} ({nome}) to "{status}" and left a comment.',
         introAguardando:
           '{empresa} changed task {chamado} ({nome}) to "Waiting on client": you need to check or do something.',
+        introStatusCliente: '{empresa} changed the status of task {chamado} ({nome}) to "{status}".',
         localidade: 'Site: {localidade}',
         botao: 'Open the task',
         privacidade: 'For security, the text is not included in this email: open the task to read the conversation.',

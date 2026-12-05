@@ -152,8 +152,8 @@ describe('autenticação e papéis', () => {
     expect((await chamar(handler, { body: { type, localidade: 'MATRIZ' } })).status).toBe(401);
   });
 
+  // updateStatus: desde a 014 o Admin do cliente também muda (server/actions/cliente-status.test.js).
   it.each([
-    [tasks, { type: 'updateStatus', taskId: 1, status: 'concluido' }],
     [tasks, { type: 'delete', taskId: 1 }],
     [localidades, { type: 'import', localidade: 'MATRIZ', conteudo: 'x' }],
     [localidades, { type: 'create', nome: 'NOVA', filha: FILHA_A }],
@@ -281,9 +281,9 @@ describe('tasks', () => {
     expect(r).toMatchObject({ status: 200, body: { tasks: [] } });
   });
 
-  it('Filha não recebe o script; Pai recebe', async () => {
+  it('Admin do cliente recebe o script (014); Pai recebe', async () => {
     const f = await chamar(tasks, { body: { type: 'get', taskId: 1 }, token: token.filhaA });
-    expect(f.body.task).not.toHaveProperty('script');
+    expect(f.body.task.script).toBe('SCRIPT-A');
     const p = await chamar(tasks, { body: { type: 'get', taskId: '1' }, token: token.paiA });
     expect(p.body.task.script).toBe('SCRIPT-A');
   });
@@ -728,13 +728,14 @@ describe('tasks: script em texto, escape e validação (S7, S8)', () => {
     expect(emails[0].html).not.toContain('<b>');
   });
 
-  it('get: a Pai recebe script_formato; a Filha não recebe script nem formato', async () => {
+  it('get: a Pai e o Admin do cliente (014) recebem script_formato; o cliente nunca recebe os uuids', async () => {
     const p = await chamar(tasks, { body: { type: 'get', taskId: 1 }, token: token.paiA });
     expect(p.body.task).toHaveProperty('script_formato');
     const f = await chamar(tasks, { body: { type: 'get', taskId: 1 }, token: token.filhaA });
-    expect(f.body.task).not.toHaveProperty('script');
-    expect(f.body.task).not.toHaveProperty('script_formato');
+    expect(f.body.task).toHaveProperty('script');
+    expect(f.body.task).toHaveProperty('script_formato');
     expect(f.body.task).not.toHaveProperty('empresa_origem_uuid');
+    expect(f.body.task).not.toHaveProperty('empresa_destino_uuid');
   });
 
   it('busca a Filha e a Pai numa consulta só', async () => {
@@ -1468,7 +1469,8 @@ describe('campos cifrados (010)', () => {
 
     const filha = await get(r.body.taskId, token.filhaA);
     expect(filha.body.task).toMatchObject({ ip: '10.77.0.0', mascara: 24 });
-    expect(filha.body.task).not.toHaveProperty('script');
+    // O proprietário do cliente é Admin: desde a 014 recebe o mesmo script.
+    expect(filha.body.task.script).toBe(pai.body.task.script);
 
     const rr = await chamar(tasks, { body: { type: 'createRegra', ...regraSecreta }, token: token.filhaA });
     const regraLida = (await get(rr.body.taskId)).body.task;

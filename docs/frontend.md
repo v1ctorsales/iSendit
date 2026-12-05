@@ -80,13 +80,20 @@ de rede sejam da Pai (o servidor decide pelo token).
 | importar config | | interfaces e objetos da localidade |
 | salvar preferências (idioma) | `me.idioma` | `me` |
 | avisos por e-mail (Preferências > Notificações) | **otimista**: `me.emailMensagens`; rollback + toast | `me` |
-| mudar status (Pai, pelo diálogo com comentário) | **otimista**: a linha em todas as listas em cache, as contagens dos chips e o detalhe; rollback + toast se falhar (o texto fica no diálogo) | todas as listas (contagens refeitas no servidor), o detalhe e a conversa do chamado; `cancelado` também invalida os objetos (o objeto da tarefa sai do inventário) |
+| mudar status (Pai e, desde a 014, Admin do cliente, pelo diálogo com comentário) | **otimista**: a linha em todas as listas em cache, as contagens dos chips e o detalhe; rollback + toast se falhar (o texto fica no diálogo) | todas as listas (contagens refeitas no servidor), o detalhe e a conversa do chamado; `cancelado` também invalida os objetos (o objeto da tarefa sai do inventário) |
 | enviar mensagem | o evento entra na conversa em cache (a bolha "enviando" e o "Não enviada · Tentar de novo" ficam no componente) | a conversa; se o servidor mudou o status (Cliente respondeu `aguardando_cliente`): listas e detalhe |
 | marcar conversa como lida | `naoLida = false` na linha em todas as listas em cache | |
 | criar regra (Filha) | | listas de tarefas. Em **404** (a localidade deixou de ser da Filha): localidades, interfaces e objetos, e o formulário limpa só a localidade |
 | criar objeto (Filha) | | listas de tarefas; objetos da localidade. Em **404**: como na regra |
 
 ### Comportamentos
+
+- **Admin do cliente (014):** no detalhe do chamado (`task-detail-sheet.jsx`), o cliente com `isAdmin` vê a seção Script
+  (o mesmo `ScriptBlock`, com "Script gerado para a sua administradora aplicar no firewall.") e o mesmo Select de status da
+  Administradora (`StatusSelect` com `cliente`): sem "Aguardando cliente" (num chamado nele, a opção aparece só como o status
+  atual, desabilitada), diálogo com "A administradora verá este comentário…" e, para Cancelado, a confirmação "Cancelar o
+  chamado #N?" com botão destrutivo. O Analista do cliente continua só com o badge e sem script. A mutation é a mesma
+  (`useAtualizarStatus`), com as mesmas invalidações.
 
 - **Cadastro e teste (013):** `/cadastro` (`features/cadastro/cadastro-page.jsx`, `PublicOnlyRoute`, `AuthLayout` com o painel
   "Teste o Pro grátis por 14 dias"): Nome da empresa, Seu nome, E-mail de trabalho (sem senha), honeypot `site` (`sr-only`,

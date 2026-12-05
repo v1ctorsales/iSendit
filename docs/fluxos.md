@@ -173,7 +173,7 @@ Remover acesso → deleteUsuario → a próxima requisição dele = 401 (as mens
 
 ## 17. Perfis
 ```
-Admin: tudo. Analista: tarefas (listar, ver, conversar, mudar status, abrir regra/objeto), listas de rede,
+Admin: tudo. Analista: tarefas (listar, ver, conversar, mudar status só na Administradora, abrir regra/objeto), listas de rede,
 me, preferências, o próprio nome e a própria senha. Menu igual; em Configurações, só Informações (sem "Gerenciar clientes")
 e Preferências. Proprietário: admin fixo, não sai; cliente novo nasce com o proprietário = o responsável informado.
 Conversa: bolhas com "Nome · Empresa" ("Você" nas minhas); avisos por e-mail para cada usuário com o aviso ligado.
@@ -206,4 +206,20 @@ Front: api() dispara auth:conta-inativa → AuthContext marca a conta como expir
 Login continua funcionando (cai direto na tela de conta inativa). Os dados ficam.
 Assinou: npm run cripto -- liberar-conta --email … --plano … (--ate | --sem-limite) --aplicar → vale na próxima requisição.
 Nunca confirmados: npm run cripto -- limpar-cadastros (mais de 8 dias desde o último link).
+```
+
+## 20. Admin do cliente vê o script e muda o status (migration 014)
+```
+Cliente (perfil Admin) → TaskDetailSheet, aba Detalhes
+  get → script + script_formato (Analista do cliente: sem script) → seção Script com "Script gerado para a sua administradora
+        aplicar no firewall." e o Copiar
+  Select de status (sem "Aguardando cliente"; num chamado nele, só como o status atual) → Dialog com comentário opcional
+     ("A administradora verá este comentário…"); Cancelado = "Cancelar o chamado #N?" (botão destrutivo)
+  → POST /api/tasks {type:'updateStatus', taskId, status, comentario?}
+    → perfisDaAcao (filha: só admin; Analista = 403 perfil) → aguardando_cliente = 422 status_nao_permitido
+    → mudar_status_chamado(p_papel 'filha'): chamado por empresa_origem_uuid (outro cliente = 404), evento autor_papel 'filha'
+       + autor_usuario/autor_nome; comentário = conversa "nova" para a Administradora; cancelado apaga os objetos da tarefa
+       na empresa da Administradora (voltar não recria)
+    → aviso por e-mail aos usuários da Administradora com email_mensagens (10 min por chamado; cancelar força)
+Analista do cliente: status só leitura (badge), sem script.
 ```
