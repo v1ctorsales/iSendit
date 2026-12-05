@@ -236,5 +236,7 @@ TaskDetailSheet, aba Detalhes (Administradora: Admin e Analista; cliente: só Ad
   ← otimista na lista e no detalhe; toast "Responsável alterado." com Desfazer
 Lista: coluna Responsável; filtro Todos / Meus / Sem responsável (?responsavel=meus|sem) com as contagens
 Responsável do outro lado: "João · Cliente X"; qualquer lado troca ou tira. Analista do cliente: só lê.
+Sem responsável, o status não muda: Select desabilitado com "Defina um responsável para poder mudar o status." e, no
+servidor, updateStatus = 422 sem_responsavel (só comentar continua livre).
 Rebaixar o Admin do cliente para Analista: sai de responsável dos chamados do cliente. Remover o usuário: FK set null.
 ```

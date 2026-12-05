@@ -924,6 +924,18 @@ export const tasksActions = {
         // O cliente precisa saber o que fazer: o comentário é obrigatório ao pedir uma ação dele.
         if (!input.comentario) throw new HttpError(400, 'validacao.comentarioObrigatorio', 'validacao');
       }
+      // 015: o status só muda com um responsável definido (só comentar, com o mesmo status, continua livre).
+      // De outra empresa ou inexistente: segue para a função SQL, que responde 404 (S2).
+      const { data: atual, error: erroAtual } = await supabase
+        .from('tasks')
+        .select('status, responsavel_usuario')
+        .eq('id', input.taskId)
+        .eq(colunaDona(sessao.papel), sessao.sub)
+        .maybeSingle();
+      if (erroAtual) throw falhaNoBanco('Erro ao ler a tarefa', erroAtual);
+      if (atual && atual.status !== input.status && !atual.responsavel_usuario) {
+        throw new HttpError(422, 'tarefas.semResponsavel', 'sem_responsavel');
+      }
       const textoCifrado = await cifrarTexto(input.comentario);
       // Uma transação: status, evento na linha do tempo e (cancelado) a remoção dos objetos criados pela tarefa (B14),
       // que estão no inventário da Administradora mesmo quando quem cancela é o cliente.

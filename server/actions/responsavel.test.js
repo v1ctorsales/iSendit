@@ -328,6 +328,52 @@ describe('remover e rebaixar usuários', () => {
   });
 });
 
+describe('status só com responsável', () => {
+  const mudar = (taskId, status, tk, extra) => t({ type: 'updateStatus', taskId, status, ...extra }, tk);
+
+  it.each([
+    ['Administradora', 'pai', 'concluido'],
+    ['Admin do cliente', 'carla', 'cancelado'],
+  ])('%s sem responsável = 422 sem_responsavel e nada muda', async (_, quem, status) => {
+    const r = await mudar(1, status, token[quem]);
+    expect(r.status).toBe(422);
+    expect(r.body).toMatchObject({
+      code: 'sem_responsavel',
+      message: 'Defina um responsável antes de mudar o status do chamado.',
+    });
+    expect(linhaTarefa(1).status).toBe('aberto');
+    expect(eventos(1)).toEqual([]);
+    expect(emails).toHaveLength(0);
+  });
+
+  it('com responsável (de qualquer lado) muda; tirar o responsável bloqueia de novo', async () => {
+    await definir(1, CARLA, token.carla);
+    expect((await mudar(1, 'em_andamento', token.pai)).status).toBe(200);
+    await definir(1, null, token.pai);
+    expect((await mudar(1, 'concluido', token.ana)).body.code).toBe('sem_responsavel');
+    expect(linhaTarefa(1).status).toBe('em_andamento');
+  });
+
+  it('só comentar (mesmo status) continua livre sem responsável', async () => {
+    const r = await mudar(1, 'aberto', token.pai, { comentario: 'Olhando.' });
+    expect(r.status).toBe(200);
+    expect(r.body.mudou).toBe(false);
+  });
+
+  it('chamado de outra empresa continua 404 (não revela se tem responsável)', async () => {
+    expect((await mudar(4, 'concluido', token.pai)).status).toBe(404);
+  });
+
+  it('em inglês', async () => {
+    const r = await chamar(tasks, {
+      body: { type: 'updateStatus', taskId: 1, status: 'concluido' },
+      token: token.pai,
+      headers: { 'x-idioma': 'en' },
+    });
+    expect(r.body.message).toBe('Assign someone to the ticket before changing its status.');
+  });
+});
+
 describe('e-mail para o responsável', () => {
   it('sai para quem foi definido, no idioma dele, com o link do chamado', async () => {
     await definir(1, ANA, token.pai);

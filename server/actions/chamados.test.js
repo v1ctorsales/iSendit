@@ -63,6 +63,8 @@ const tarefa = (id, extra) => ({
   empresa_destino: 'MSP A',
   empresa_origem_uuid: FILHA_A,
   empresa_destino_uuid: PAI_A,
+  // 015: o status só muda com responsável; aqui, o proprietário da Administradora (id = uuid da empresa).
+  responsavel_usuario: PAI_A,
   ...extra,
 });
 
@@ -414,6 +416,7 @@ describe('updateStatus com comentário (D)', () => {
       token.filhaA
     );
     expect(db().linhas('objetos')).toHaveLength(1);
+    await t({ type: 'setResponsavel', taskId: r.body.taskId, responsavelId: PAI_A }, token.paiA);
     await t({ type: 'updateStatus', taskId: r.body.taskId, status: 'cancelado' }, token.paiA);
     expect(db().linhas('objetos')).toHaveLength(0);
   });

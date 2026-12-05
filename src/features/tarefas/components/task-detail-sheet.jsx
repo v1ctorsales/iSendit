@@ -301,7 +301,7 @@ function MudarStatusConteudo({ taskId, anterior, proximo, onClose, atualizar, cl
  * `cliente`: sem "Aguardando cliente" (é a administradora pedindo algo ao cliente); se o chamado já está nele, a opção
  * aparece só como o status atual (desabilitada).
  */
-function StatusSelect({ taskId, status, cliente = false, numero }) {
+function StatusSelect({ taskId, status, cliente = false, numero, semResponsavel = false }) {
   const { t } = useI18n();
   const atualizar = useAtualizarStatus();
   const [proximo, setProximo] = useState(null);
@@ -316,14 +316,21 @@ function StatusSelect({ taskId, status, cliente = false, numero }) {
   };
 
   const conhecido = STATUS[status] ? status : undefined;
+  const ajudaId = `status-${taskId}-sem-responsavel`;
 
   return (
     <div className="flex flex-wrap items-center gap-3">
       <Label htmlFor={`status-${taskId}`} className="text-sm">
         {t('tarefas.detalhe.status')}
       </Label>
-      <Select value={conhecido ?? ''} onValueChange={handleChange} disabled={saving}>
-        <SelectTrigger id={`status-${taskId}`} className="h-11 min-w-48 sm:h-10" aria-busy={saving}>
+      {/* 015: o status só muda com um responsável definido (o servidor também recusa, 422 sem_responsavel). */}
+      <Select value={conhecido ?? ''} onValueChange={handleChange} disabled={saving || semResponsavel}>
+        <SelectTrigger
+          id={`status-${taskId}`}
+          className="h-11 min-w-48 sm:h-10"
+          aria-busy={saving}
+          aria-describedby={semResponsavel ? ajudaId : undefined}
+        >
           <SelectValue placeholder={t('tarefas.detalhe.escolhaStatus')} />
         </SelectTrigger>
         <SelectContent position="popper">
@@ -342,6 +349,11 @@ function StatusSelect({ taskId, status, cliente = false, numero }) {
           })}
         </SelectContent>
       </Select>
+      {semResponsavel && (
+        <p id={ajudaId} className="w-full text-xs text-muted-foreground">
+          {t('tarefas.responsavel.antesDoStatus')}
+        </p>
+      )}
       {saving && (
         <span className="inline-flex items-center gap-1.5 text-xs text-muted-foreground" role="status">
           <Loader2 className="size-4 animate-spin" aria-hidden="true" />
@@ -506,10 +518,8 @@ export function TaskDetailSheet({ task, role, open, onOpenChange, aba, onAba, on
                 aria-label={t(podeMudarStatus ? 'tarefas.detalhe.alterarStatus' : 'tarefas.responsavel.titulo')}
                 className="space-y-4 rounded-lg border bg-muted/40 p-3"
               >
-                {podeMudarStatus && (
-                  <StatusSelect taskId={taskId} status={merged.status} cliente={clienteAdmin} numero={merged.numero} />
-                )}
-                {/* 015: Administradora (Admin e Analista) e Admin do cliente definem; o Analista do cliente só vê. */}
+                {/* 015: Administradora (Admin e Analista) e Admin do cliente definem; o Analista do cliente só vê.
+                    Vem antes do status: sem responsável, o status não muda. */}
                 <ResponsavelCampo
                   taskId={taskId}
                   responsavel={merged.responsavel ?? null}
@@ -517,6 +527,15 @@ export function TaskDetailSheet({ task, role, open, onOpenChange, aba, onAba, on
                   meuLado={isPai ? 'administradora' : 'cliente'}
                   empresaOutroLado={isPai ? merged.empresa_origem : merged.empresa_destino}
                 />
+                {podeMudarStatus && (
+                  <StatusSelect
+                    taskId={taskId}
+                    status={merged.status}
+                    cliente={clienteAdmin}
+                    numero={merged.numero}
+                    semResponsavel={!merged.responsavel}
+                  />
+                )}
               </section>
             )}
 

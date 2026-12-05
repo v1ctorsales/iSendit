@@ -135,6 +135,7 @@ const MENSAGENS = {
     tarefas: {
       naoEncontrada: 'Tarefa não encontrada',
       statusNaoPermitido: 'Este status só pode ser definido pela administradora.',
+      semResponsavel: 'Defina um responsável antes de mudar o status do chamado.',
       responsavelInvalido: 'Esta pessoa não pode ser responsável por este chamado.',
       responsavelAlterado: 'Responsável alterado.',
       regraEnviada: 'Regra de firewall enviada.',
@@ -426,6 +427,7 @@ const MENSAGENS = {
     tarefas: {
       naoEncontrada: 'Task not found',
       statusNaoPermitido: 'Only the provider can set this status.',
+      semResponsavel: 'Assign someone to the ticket before changing its status.',
       responsavelInvalido: 'This person cannot be assigned to this ticket.',
       responsavelAlterado: 'Assignee changed.',
       regraEnviada: 'Firewall rule submitted.',

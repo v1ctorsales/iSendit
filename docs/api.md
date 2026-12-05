@@ -99,7 +99,7 @@ Um token de um tipo nunca é aceito no lugar do outro (assinaturas e `purpose` d
 
 ### Códigos (`code`) usados
 
-`responsavel_invalido` 400 · `status_nao_permitido` 422 · `conta_inativa` 403 (com `motivo`) · `limite_cadastros` 429 · `perfil` 403 · `limite_usuarios` 422 · `dono_imutavel` 400 · `proprio_perfil` 400 · `remover_a_si` 400 · `senha_atual_incorreta` 400 ·
+`sem_responsavel` 422 · `responsavel_invalido` 400 · `status_nao_permitido` 422 · `conta_inativa` 403 (com `motivo`) · `limite_cadastros` 429 · `perfil` 403 · `limite_usuarios` 422 · `dono_imutavel` 400 · `proprio_perfil` 400 · `remover_a_si` 400 · `senha_atual_incorreta` 400 ·
 `limite_mensagens` 429 · `email_em_uso` 409 · `email_bloqueado` 400 · `ja_ativo` 400 · `aguarde_reenvio` 429 (com `segundos`) · `limite_convites` 429 · `convite_invalido` 400 ·
 `metodo` 405 · `content_type` 415 · `json_invalido` 400 · `acao_desconhecida` 400 · `validacao` 400 · `filha_invalida` 400 · `sem_token` 401 · `sessao_invalida` 401 · `papel` 403 · `sem_pai` 403 · `login_invalido` 401 · `reset_invalido` 400 · `nao_encontrada` 404 · `duplicado` 409 · `arquivo_grande` 413 · `vazio` 400 · `configuracao` 500 · `interno` 500.
 
@@ -248,6 +248,11 @@ usuário ativo → "você já tem uma conta" (tag `ja_tem_conta`, 1 por hora, `u
   (os do usuário logado) e `semResponsavel`, sem considerar `status`/`busca` (duas contagens `head` em paralelo).
 - Evento `tipo: 'responsavel'` na linha do tempo: `responsavelNome` = o nome gravado na hora (`null` = removeu; `''` =
   usuário sem nome), `texto` null. **Não** marca a conversa como nova (não mexe em `ultima_msg_*`).
+- **Status só com responsável:** `updateStatus` que **muda** o status de um chamado sem responsável = **422**
+  `sem_responsavel` ("Defina um responsável antes de mudar o status do chamado."), nada muda e nenhum e-mail sai. Vale para
+  a Administradora e o Admin do cliente. Só comentar (mesmo status) continua livre; a volta automática para `em_andamento`
+  quando o cliente responde um `aguardando_cliente` também. Conferido no servidor antes da função SQL (chamado de outra
+  empresa continua 404).
 - Rebaixar um Admin do **cliente** para Analista tira ele de responsável dos chamados daquele cliente (`updateUsuario`, log
   com a contagem). Remover o usuário: a FK limpa; os eventos antigos mantêm o nome.
 - **E-mail** para a pessoa definida (não quando ela mesma se definiu, nem ao tirar), em segundo plano, no idioma dela, só com

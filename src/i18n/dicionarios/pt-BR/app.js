@@ -110,6 +110,7 @@ export default {
       nenhum: 'Ninguém encontrado.',
       outroLado: 'Responsável atual: {nome}. Escolher outra pessoa troca o responsável.',
       alterado: 'Responsável alterado.',
+      antesDoStatus: 'Defina um responsável para poder mudar o status.',
       desfazer: 'Desfazer',
       erroSalvar: 'Não foi possível alterar o responsável.',
       erroLista: 'Não foi possível carregar as pessoas.',

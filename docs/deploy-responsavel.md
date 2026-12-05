@@ -14,9 +14,12 @@ Pré-requisito: a 014 já no banco (ou rodada junto, antes desta).
    `convalidated = true`, o índice `tasks_responsavel_idx`, 0 chamados com responsável e a função com
    `security_definer = false`, `anon_executa = false`, `authenticated_executa = false`, `service_role_executa = true`.
    O código no ar continua funcionando (coluna nullable, CHECK mais largo, função nova).
-3. **O deploy.** Deploy sem a 015 = a lista de tarefas dá 500 (a coluna `responsavel_usuario` não existe).
+3. **O deploy.** Deploy sem a 015 = a lista de tarefas dá 500 (a coluna `responsavel_usuario` não existe). Depois dele,
+   **nenhum chamado muda de status sem responsável**, inclusive os antigos (todos começam sem).
 4. **Teste manual** (uma Administradora com um Admin e um Analista; um cliente com dois Admins e um Analista):
-   - Administradora (Admin) abre um chamado e clica **Assumir**: a linha da lista mostra "Você" na hora; toast "Responsável
+   - Administradora abre um chamado sem responsável: o Select de status está **desabilitado** com "Defina um responsável
+     para poder mudar o status."; o mesmo no Admin do cliente;
+   - Administradora (Admin) clica **Assumir** (o status passa a mudar): a linha da lista mostra "Você" na hora; toast "Responsável
      alterado." com **Desfazer** (desfazer volta para "Sem responsável");
    - passa o chamado para o **Analista** pelo Combobox: o Analista recebe o e-mail "Você é o responsável pelo chamado #N"
      (no idioma dele) com o link que abre o chamado; quem se assume não recebe e-mail;
@@ -26,7 +29,10 @@ Pré-requisito: a 014 já no banco (ou rodada junto, antes desta).
    - Admin do cliente abre o mesmo chamado: vê "{nome} · {Administradora}" e pode trocar por **outro Admin do cliente**
      (o Combobox só lista os Admins dele); a Administradora vê "{nome} · {cliente}" e pode tirar;
    - **Analista do cliente**: vê o responsável, sem Combobox nem Assumir;
-   - rebaixar o Admin do cliente que é responsável para Analista (Clientes > Acesso): o chamado fica "Sem responsável";
+   - rebaixar o Admin do cliente que é responsável para Analista (Clientes > Acesso): o chamado fica "Sem responsável" e
+     o status volta a ficar bloqueado até alguém ser definido;
+   - chamados antigos (todos nascem sem responsável) precisam de um responsável antes da próxima mudança de status: avise
+     a equipe.
    - conferir lista e detalhe em 375 px e 1280 px, tema claro e escuro.
 
 ## Reversão

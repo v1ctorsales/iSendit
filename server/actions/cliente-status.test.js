@@ -79,6 +79,8 @@ const tarefa = (id, extra) => ({
   empresa_destino_uuid: PAI_A,
   script: 'config firewall address\n    edit "X"\n    next\nend',
   script_formato: 'texto',
+  // 015: o status só muda com responsável; aqui, o proprietário da Administradora (id = uuid da empresa).
+  responsavel_usuario: PAI_A,
   ...extra,
 });
 

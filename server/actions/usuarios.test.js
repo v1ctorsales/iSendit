@@ -127,6 +127,8 @@ beforeEach(() => {
         empresa_destino: 'MSP A',
         empresa_origem_uuid: FILHA_A,
         empresa_destino_uuid: PAI_A,
+        // 015: o status só muda com responsável (o proprietário da Administradora).
+        responsavel_usuario: PAI_A,
       },
     ],
   });

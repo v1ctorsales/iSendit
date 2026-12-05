@@ -108,6 +108,7 @@ export default {
       nenhum: 'No one found.',
       outroLado: 'Current assignee: {nome}. Choosing someone else changes the assignee.',
       alterado: 'Assignee changed.',
+      antesDoStatus: 'Assign someone to be able to change the status.',
       desfazer: 'Undo',
       erroSalvar: "Couldn't change the assignee.",
       erroLista: "Couldn't load people.",

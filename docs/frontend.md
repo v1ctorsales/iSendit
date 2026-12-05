@@ -95,7 +95,8 @@ de rede sejam da Pai (o servidor decide pelo token).
   (`?responsavel=meus|sem`) com as contagens (`counts.meus`, `counts.semResponsavel`). No detalhe, aba Detalhes, junto do
   status: Combobox com as pessoas de `useResponsaveis` (nome + perfil; "Sem responsável") e o atalho **Assumir**; responsável
   do outro lado aparece como "João · Cliente X" com a ajuda "Escolher outra pessoa troca o responsável.". Analista do cliente:
-  só leitura. Na conversa, o evento é uma linha centralizada com `UserCheck` ("{autor} definiu {nome} como responsável" /
+  só leitura. O campo vem **antes** do status: sem responsável, o Select de status fica desabilitado com "Defina um
+  responsável para poder mudar o status." (o servidor recusa com 422 `sem_responsavel`). Na conversa, o evento é uma linha centralizada com `UserCheck` ("{autor} definiu {nome} como responsável" /
   "{autor} removeu o responsável").
 
 - **Admin do cliente (014):** no detalhe do chamado (`task-detail-sheet.jsx`), o cliente com `isAdmin` vê a seção Script

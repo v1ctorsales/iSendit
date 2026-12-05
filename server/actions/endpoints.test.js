@@ -110,6 +110,8 @@ function semear() {
         localidade: 'MATRIZ',
         empresa_origem_uuid: FILHA_A,
         empresa_destino_uuid: PAI_A,
+        // 015: o status só muda com responsável (o proprietário da Administradora).
+        responsavel_usuario: PAI_A,
       },
       {
         id: 2,
@@ -619,9 +621,9 @@ describe('tasks.list: paginação, filtros e contagens (B19)', () => {
       concluido: 7,
       cancelado: 0,
       total: 26,
-      // 015: nenhum chamado com responsável.
-      meus: 0,
-      semResponsavel: 26,
+      // 015: só o chamado 1 da semente tem responsável (o proprietário, que é quem chama).
+      meus: 1,
+      semResponsavel: 25,
     });
     expect(r.body.tasks[0]).not.toHaveProperty('script');
     expect(Object.keys(r.body.tasks[0]).sort()).toEqual(
@@ -802,6 +804,10 @@ describe('objetos criados por tarefa (B14)', () => {
 
     const status = (s) =>
       chamar(tasks, { body: { type: 'updateStatus', taskId: r.body.taskId, status: s }, token: token.paiA });
+    await chamar(tasks, {
+      body: { type: 'setResponsavel', taskId: r.body.taskId, responsavelId: PAI_A },
+      token: token.paiA,
+    });
     expect((await status('cancelado')).status).toBe(200);
     expect(await nomes()).toEqual(['SRV_A', 'GRP_OUTRO']);
 
@@ -812,9 +818,14 @@ describe('objetos criados por tarefa (B14)', () => {
   it('concluir não remove o objeto', async () => {
     const r = await criarGrupo();
     await chamar(tasks, {
+      body: { type: 'setResponsavel', taskId: r.body.taskId, responsavelId: PAI_A },
+      token: token.paiA,
+    });
+    const ok = await chamar(tasks, {
       body: { type: 'updateStatus', taskId: r.body.taskId, status: 'concluido' },
       token: token.paiA,
     });
+    expect(ok.status).toBe(200);
     expect(
       db()
         .linhas('objetos')
