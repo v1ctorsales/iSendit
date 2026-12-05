@@ -14,6 +14,7 @@ import { cn } from '@/lib/utils';
 import { usePrefetchTarefa, useTarefas } from '../queries';
 import { getTipo, rotuloTipo, STATUS, STATUS_ORDEM } from '../constants';
 import { formatDate } from '../format';
+import { ResponsavelFilter, ResponsavelNome } from './responsavel';
 import { StatusBadge, TipoIcon } from './status-badge';
 import { TaskDetailSheet } from './task-detail-sheet';
 
@@ -237,6 +238,7 @@ function TasksTable({ tasks, isPai, onOpen, onPreview }) {
             <TableHead className="px-4">{t('tarefas.lista.colunas.nome')}</TableHead>
             <TableHead className="px-4">{t('tarefas.lista.colunas.localidade')}</TableHead>
             {isPai && <TableHead className="px-4 max-lg:hidden">{t('tarefas.lista.colunas.empresa')}</TableHead>}
+            <TableHead className="px-4">{t('tarefas.lista.colunas.responsavel')}</TableHead>
             <TableHead className="px-4">{t('tarefas.lista.colunas.status')}</TableHead>
             <TableHead className="w-10 px-2">
               <span className="sr-only">{t('tarefas.lista.colunas.abrir')}</span>
@@ -280,6 +282,9 @@ function TasksTable({ tasks, isPai, onOpen, onPreview }) {
                     {task.empresa_origem}
                   </TableCell>
                 )}
+                <TableCell className="max-w-[11rem] px-4 py-3">
+                  <ResponsavelNome responsavel={task.responsavel} />
+                </TableCell>
                 <TableCell className="px-4 py-3">
                   <StatusBadge status={task.status} />
                 </TableCell>
@@ -329,6 +334,7 @@ function TasksCards({ tasks, isPai, onOpen, onPreview }) {
                 {isPai && task.empresa_origem && (
                   <span className="block truncate text-xs text-muted-foreground">{task.empresa_origem}</span>
                 )}
+                <ResponsavelNome responsavel={task.responsavel} className="text-xs" />
                 <span className="flex flex-wrap items-center gap-2 pt-1">
                   <StatusBadge status={task.status} />
                   <span className="text-xs text-muted-foreground tabular-nums">
@@ -418,7 +424,15 @@ export function TaskList() {
   const [ultimoId, setUltimoId] = useState(chamadoId);
   if (chamadoId !== null && chamadoId !== ultimoId) setUltimoId(chamadoId);
 
-  const tarefas = useTarefas({ status: statusFilter === 'todas' ? null : statusFilter, busca });
+  // Filtro de responsável na URL (?responsavel=meus|sem), como o painel.
+  const responsavelParam = params.get('responsavel');
+  const responsavelFilter = ['meus', 'sem'].includes(responsavelParam) ? responsavelParam : null;
+
+  const tarefas = useTarefas({
+    status: statusFilter === 'todas' ? null : statusFilter,
+    busca,
+    responsavel: responsavelFilter,
+  });
   const prefetch = usePrefetchTarefa();
 
   const paginas = tarefas.data?.pages;
@@ -434,7 +448,7 @@ export function TaskList() {
   const totalGeral = typeof counts.total === 'number' ? counts.total : tasks.length;
 
   const state = tarefas.data ? 'ready' : tarefas.isError ? 'error' : 'loading';
-  const filtrando = statusFilter !== 'todas' || query.trim() !== '';
+  const filtrando = statusFilter !== 'todas' || query.trim() !== '' || responsavelFilter !== null;
   const semTarefas = state === 'ready' && totalGeral === 0 && !filtrando;
   // Filtro/busca novos: a lista anterior fica (keepPreviousData), esmaecida até a resposta.
   const trocandoFiltro = tarefas.isPlaceholderData || busca !== query.trim();
@@ -479,7 +493,16 @@ export function TaskList() {
   const clearFilters = () => {
     setStatusFilter('todas');
     setQuery('');
+    mudarParams({ responsavel: null });
   };
+  // Total para o rodapé: as contagens não cruzam filtros (status x responsável), então com os dois só "N encontradas".
+  const totalFiltrado = responsavelFilter
+    ? statusFilter === 'todas'
+      ? counts[responsavelFilter === 'meus' ? 'meus' : 'semResponsavel']
+      : undefined
+    : statusFilter === 'todas'
+      ? counts.total
+      : counts[statusFilter];
 
   return (
     <PageContainer size="xl">
@@ -498,9 +521,17 @@ export function TaskList() {
 
       <div className="space-y-4">
         {state === 'ready' && !semTarefas && (
-          <div className="flex flex-col gap-3 lg:flex-row lg:items-center lg:justify-between">
-            <StatusFilter value={statusFilter} onChange={setStatusFilter} counts={counts} total={totalGeral} />
-            <SearchBox value={query} onChange={setQuery} isPai={isPai} />
+          <div className="space-y-3">
+            <div className="flex flex-col gap-3 lg:flex-row lg:items-center lg:justify-between">
+              <StatusFilter value={statusFilter} onChange={setStatusFilter} counts={counts} total={totalGeral} />
+              <SearchBox value={query} onChange={setQuery} isPai={isPai} />
+            </div>
+            <ResponsavelFilter
+              value={responsavelFilter}
+              onChange={(v) => mudarParams({ responsavel: v })}
+              counts={counts}
+              total={totalGeral}
+            />
           </div>
         )}
 
@@ -521,7 +552,7 @@ export function TaskList() {
             <LoadMore query={tarefas} />
             <Contagem
               exibidas={tasks.length}
-              total={statusFilter === 'todas' ? counts.total : counts[statusFilter]}
+              total={totalFiltrado}
               comBusca={Boolean(busca)}
               temMais={tarefas.hasNextPage}
             />

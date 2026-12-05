@@ -21,9 +21,9 @@ const INTERVALO_PAI = 60_000;
  * O refetch automático da Pai só roda enquanto há uma página carregada: depois de "Carregar mais",
  * refazer todas as páginas a cada minuto não vale a pena (o foco na janela e o botão Atualizar continuam).
  */
-export function useTarefas({ status = null, busca = '' } = {}) {
+export function useTarefas({ status = null, busca = '', responsavel = null } = {}) {
   const { uuid, role } = useAuth();
-  const filtros = { status: status || null, busca: busca || '' };
+  const filtros = { status: status || null, busca: busca || '', responsavel: responsavel || null };
   return useInfiniteQuery({
     queryKey: chaves.listaTarefas(uuid, filtros),
     queryFn: ({ pageParam, signal }) =>
@@ -33,6 +33,7 @@ export function useTarefas({ status = null, busca = '' } = {}) {
         {
           ...(filtros.status ? { status: filtros.status } : {}),
           ...(filtros.busca ? { busca: filtros.busca } : {}),
+          ...(filtros.responsavel ? { responsavel: filtros.responsavel } : {}),
           ...(pageParam ? { cursor: pageParam } : {}),
         },
         { fallback: 'app.erros.buscarTarefas', signal }
@@ -43,6 +44,23 @@ export function useTarefas({ status = null, busca = '' } = {}) {
     placeholderData: keepPreviousData,
     refetchInterval: (query) => (role === 'pai' && (query.state.data?.pages.length ?? 0) <= 1 ? INTERVALO_PAI : false),
     refetchIntervalInBackground: false,
+  });
+}
+
+/**
+ * Quem o usuário logado pode escolher como responsável (015): os usuários ativos da Administradora, ou os Admins ativos
+ * do cliente. `enabled` = só quem pode definir (Administradora e Admin do cliente). 5 min.
+ */
+export function useResponsaveis({ enabled = true } = {}) {
+  const { uuid } = useAuth();
+  return useQuery({
+    queryKey: chaves.responsaveis(uuid),
+    queryFn: ({ signal }) =>
+      api('tasks', 'responsaveis', {}, { fallback: 'tarefas.responsavel.erroLista', signal }).then((d) =>
+        Array.isArray(d) ? d : []
+      ),
+    enabled: enabled && Boolean(uuid),
+    staleTime: 5 * 60_000,
   });
 }
 

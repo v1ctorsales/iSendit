@@ -34,6 +34,7 @@ import { useAtualizarStatus } from '../mutations';
 import { getTipo, rotuloTipo, STATUS, STATUS_ORDEM } from '../constants';
 import { formatDate, formatKey, formatValue, isAccept, splitList } from '../format';
 import { Conversa } from './conversa';
+import { ResponsavelCampo } from './responsavel';
 import { ScriptBlock } from './script-block';
 import { StatusBadge, TipoIcon } from './status-badge';
 
@@ -57,6 +58,9 @@ const OCULTOS = new Set([
   'empresa_destino',
   'empresa_origem_uuid',
   'empresa_destino_uuid',
+  // Responsável (015): campo próprio, perto do status.
+  'responsavel',
+  'responsavel_usuario',
   // Número (vai no cabeçalho) e o estado da conversa (lista e aba Conversa), nunca na grade.
   'numero',
   'naoLida',
@@ -497,9 +501,22 @@ export function TaskDetailSheet({ task, role, open, onOpenChange, aba, onAba, on
           </div>
 
           <TabsContent value="detalhes" className="min-h-0 flex-1 space-y-6 overflow-y-auto p-4 sm:p-6">
-            {podeMudarStatus && taskId !== undefined && !semResumo && (
-              <section aria-label={t('tarefas.detalhe.alterarStatus')} className="rounded-lg border bg-muted/40 p-3">
-                <StatusSelect taskId={taskId} status={merged.status} cliente={clienteAdmin} numero={merged.numero} />
+            {taskId !== undefined && !semResumo && (
+              <section
+                aria-label={t(podeMudarStatus ? 'tarefas.detalhe.alterarStatus' : 'tarefas.responsavel.titulo')}
+                className="space-y-4 rounded-lg border bg-muted/40 p-3"
+              >
+                {podeMudarStatus && (
+                  <StatusSelect taskId={taskId} status={merged.status} cliente={clienteAdmin} numero={merged.numero} />
+                )}
+                {/* 015: Administradora (Admin e Analista) e Admin do cliente definem; o Analista do cliente só vê. */}
+                <ResponsavelCampo
+                  taskId={taskId}
+                  responsavel={merged.responsavel ?? null}
+                  podeDefinir={podeMudarStatus}
+                  meuLado={isPai ? 'administradora' : 'cliente'}
+                  empresaOutroLado={isPai ? merged.empresa_origem : merged.empresa_destino}
+                />
               </section>
             )}
 

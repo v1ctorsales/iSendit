@@ -167,6 +167,9 @@ describe('perfis por ação', () => {
   // Exceções por papel (014): o cliente só muda status com o perfil Admin; na Administradora, Admin e Analista.
   const POR_PAPEL = {
     'tasks.updateStatus': { pai: ['admin', 'analista'], filha: ['admin'] },
+    // 015: responsável pelo chamado.
+    'tasks.responsaveis': { pai: ['admin', 'analista'], filha: ['admin'] },
+    'tasks.setResponsavel': { pai: ['admin', 'analista'], filha: ['admin'] },
   };
   // 013: ações que funcionam com a conta da Administradora expirada (todas as outras = 403 conta_inativa).
   const CONTA_INATIVA = {

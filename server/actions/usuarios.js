@@ -79,6 +79,24 @@ async function empresaAlvo(sessao, clienteUuid) {
   return empresa;
 }
 
+/**
+ * 015: no cliente, só Admin é responsável por chamado. Rebaixado para Analista, ele sai dos chamados do cliente dele (sem
+ * evento por chamado; só a contagem no log). Da Administradora, qualquer perfil continua.
+ */
+async function tirarResponsavelDoCliente(clienteUuid, usuarioId) {
+  const { data, error } = await supabase
+    .from('tasks')
+    .update({ responsavel_usuario: null })
+    .eq('empresa_origem_uuid', clienteUuid)
+    .eq('responsavel_usuario', usuarioId)
+    .select('id');
+  if (error) throw falhaNoBanco('Erro ao tirar o responsável dos chamados', error);
+  if (data?.length) {
+    // eslint-disable-next-line no-console
+    console.log(`[usuarios] rebaixado para Analista: saiu de responsável de ${data.length} chamado(s)`);
+  }
+}
+
 /** Usuário da empresa alvo, ou 404. */
 async function usuarioDa(empresa, id, colunas = `${COLUNAS_USUARIO}, senha`) {
   const { data, error } = await supabase
@@ -200,6 +218,9 @@ export const usuariosActions = {
         if (error) throw falhaNoBanco('Erro ao atualizar o usuário', error);
         if (!data?.length) throw new HttpError(404, 'usuarios.naoEncontrado', 'nao_encontrada');
         usuario = decifrarLinha('usuarios', data[0]);
+        if (mudancas.perfil === 'analista' && empresa.destinataria !== true) {
+          await tirarResponsavelDoCliente(empresa.uuid, usuario.id);
+        }
       }
       return { usuario: usuarioDaResposta(usuario, sessao), message: t('usuarios.atualizado') };
     },

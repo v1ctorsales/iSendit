@@ -96,6 +96,32 @@ export default {
   },
 
   tarefas: {
+    responsavel: {
+      titulo: 'Assignee',
+      sem: 'Unassigned',
+      semNome: 'Unnamed user',
+      voce: 'You',
+      assumir: 'Assign to me',
+      assumirAjuda: 'Make yourself the assignee',
+      escolher: 'Choose assignee',
+      buscar: 'Search people',
+      nenhum: 'No one found.',
+      outroLado: 'Current assignee: {nome}. Choosing someone else changes the assignee.',
+      alterado: 'Assignee changed.',
+      desfazer: 'Undo',
+      erroSalvar: "Couldn't change the assignee.",
+      erroLista: "Couldn't load people.",
+      filtro: {
+        rotulo: 'Filter by assignee',
+        todos: 'All',
+        meus: 'Mine',
+        sem: 'Unassigned',
+      },
+      evento: {
+        definiu: '{autor} assigned {nome}',
+        removeu: '{autor} removed the assignee',
+      },
+    },
     status: {
       aberto: 'Open',
       em_andamento: 'In progress',
@@ -148,6 +174,7 @@ export default {
         nome: 'Name',
         localidade: 'Site',
         empresa: 'Company',
+        responsavel: 'Assignee',
         status: 'Status',
         abrir: 'Open',
       },

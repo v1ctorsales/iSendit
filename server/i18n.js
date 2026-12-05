@@ -83,6 +83,8 @@ const MENSAGENS = {
       buscaTexto: 'A busca deve ser um texto.',
       buscaMax: 'A busca deve ter no máximo {max} caracteres.',
       buscaLinha: 'A busca não pode ter quebra de linha.',
+      responsavelFiltro: 'Filtro de responsável inválido.',
+      responsavelId: 'Responsável inválido.',
       cursorInvalido: 'Cursor de paginação inválido.',
       limiteInvalido: 'Limite inválido.',
       limiteMax: 'O limite máximo é {max}.',
@@ -133,6 +135,8 @@ const MENSAGENS = {
     tarefas: {
       naoEncontrada: 'Tarefa não encontrada',
       statusNaoPermitido: 'Este status só pode ser definido pela administradora.',
+      responsavelInvalido: 'Esta pessoa não pode ser responsável por este chamado.',
+      responsavelAlterado: 'Responsável alterado.',
       regraEnviada: 'Regra de firewall enviada.',
       objetoEnviado: 'Objeto enviado.',
       objetoDuplicado: 'Já existe um objeto com esse nome nesta localidade',
@@ -216,6 +220,14 @@ const MENSAGENS = {
         login: 'Seu login é {email}.',
         validade: 'O link vale por {dias} dias e só pode ser usado uma vez.',
         ignore: 'Se você não esperava este convite, ignore este e-mail.',
+      },
+      responsavel: {
+        assunto: 'Você é o responsável pelo chamado {chamado}',
+        intro: '{quem} definiu você como responsável pelo chamado {chamado} ({nome}).',
+        localidade: 'Localidade: {localidade}',
+        botao: 'Abrir o chamado',
+        rodape:
+          'Para não receber estes avisos, desligue "Avisar por e-mail sobre mensagens nos chamados" em Configurações > Preferências.',
       },
       conversa: {
         assuntoMensagem: 'Nova mensagem no chamado {chamado}: {nome}',
@@ -363,6 +375,8 @@ const MENSAGENS = {
       buscaTexto: 'The search must be text.',
       buscaMax: 'The search must be at most {max} characters.',
       buscaLinha: 'The search cannot contain line breaks.',
+      responsavelFiltro: 'Invalid assignee filter.',
+      responsavelId: 'Invalid assignee.',
       cursorInvalido: 'Invalid pagination cursor.',
       limiteInvalido: 'Invalid limit.',
       limiteMax: 'The maximum limit is {max}.',
@@ -412,6 +426,8 @@ const MENSAGENS = {
     tarefas: {
       naoEncontrada: 'Task not found',
       statusNaoPermitido: 'Only the provider can set this status.',
+      responsavelInvalido: 'This person cannot be assigned to this ticket.',
+      responsavelAlterado: 'Assignee changed.',
       regraEnviada: 'Firewall rule submitted.',
       objetoEnviado: 'Address object submitted.',
       objetoDuplicado: 'An object with this name already exists on this site',
@@ -495,6 +511,13 @@ const MENSAGENS = {
         login: 'Your login is {email}.',
         validade: 'The link is valid for {dias} days and can be used only once.',
         ignore: "If you weren't expecting this invitation, ignore this email.",
+      },
+      responsavel: {
+        assunto: 'You were assigned ticket {chamado}',
+        intro: '{quem} assigned you ticket {chamado} ({nome}).',
+        localidade: 'Site: {localidade}',
+        botao: 'Open the task',
+        rodape: 'To stop these notices, turn off "Email me about messages on tasks" in Settings > Preferences.',
       },
       conversa: {
         assuntoMensagem: 'New message on task {chamado}: {nome}',

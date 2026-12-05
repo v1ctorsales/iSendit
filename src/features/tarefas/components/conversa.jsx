@@ -1,5 +1,14 @@
 import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react';
-import { ArrowDown, CirclePlus, Loader2, RefreshCw, RotateCw, SendHorizontal, TriangleAlert } from 'lucide-react';
+import {
+  ArrowDown,
+  CirclePlus,
+  Loader2,
+  RefreshCw,
+  RotateCw,
+  SendHorizontal,
+  TriangleAlert,
+  UserCheck,
+} from 'lucide-react';
 import { Button } from '@/components/ui/button';
 import { Label } from '@/components/ui/label';
 import { Skeleton } from '@/components/ui/skeleton';
@@ -118,6 +127,27 @@ function EventoStatus({ evento, autor, locale }) {
           {evento.texto}
         </blockquote>
       )}
+    </li>
+  );
+}
+
+/** Responsável definido ou removido (015): linha centralizada como a de status. `responsavelNome` null = removeu. */
+function EventoResponsavel({ evento, autor, locale }) {
+  const { t } = useI18n();
+  const removeu = evento.responsavelNome === null || evento.responsavelNome === undefined;
+  return (
+    <li className="flex flex-wrap items-center justify-center gap-x-1.5 gap-y-1 py-1 text-center text-xs text-muted-foreground">
+      <UserCheck className="size-3.5 shrink-0" aria-hidden="true" />
+      <span className="[overflow-wrap:anywhere]">
+        {removeu
+          ? t('tarefas.responsavel.evento.removeu', { autor })
+          : t('tarefas.responsavel.evento.definiu', {
+              autor,
+              nome: evento.responsavelNome || t('tarefas.responsavel.semNome'),
+            })}
+      </span>
+      <span aria-hidden="true">·</span>
+      <Hora iso={evento.created_at} locale={locale} />
     </li>
   );
 }
@@ -379,6 +409,8 @@ export function Conversa({ taskId, createdAt, naoLida, isPai, nomes, ativa }) {
     comDia(e.created_at, e.id);
     if (e.tipo === 'status') {
       itens.push(<EventoStatus key={e.id} evento={e} autor={quemDe(e).autor} locale={locale} />);
+    } else if (e.tipo === 'responsavel') {
+      itens.push(<EventoResponsavel key={e.id} evento={e} autor={quemDe(e).autor} locale={locale} />);
     } else {
       const quem = quemDe(e);
       itens.push(

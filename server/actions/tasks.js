@@ -24,8 +24,12 @@ const LIMITE_MAXIMO = 50;
  * `naoLida` e não vão para o front.
  */
 const COLUNAS_LISTA = {
-  pai: 'id, numero, created_at, type, nome, localidade, status, empresa_origem, ultima_msg_em, ultima_msg_papel, lida_pai_em',
-  filha: 'id, numero, created_at, type, nome, localidade, status, ultima_msg_em, ultima_msg_papel, lida_filha_em',
+  pai:
+    'id, numero, created_at, type, nome, localidade, status, empresa_origem, responsavel_usuario, ' +
+    'ultima_msg_em, ultima_msg_papel, lida_pai_em',
+  filha:
+    'id, numero, created_at, type, nome, localidade, status, responsavel_usuario, ' +
+    'ultima_msg_em, ultima_msg_papel, lida_filha_em',
 };
 
 /** Linha da lista → resposta: `naoLida` = a última mensagem é do OUTRO lado e chegou depois da última leitura minha. */
@@ -47,7 +51,7 @@ function linhaDaLista(papel, linha) {
  */
 const COLUNAS_DETALHE_COMUNS =
   'id, numero, created_at, status, type, nome, descricao, observacao, localidade, empresa_origem, empresa_destino, ' +
-  'autor_nome, ' +
+  'autor_nome, responsavel_usuario, ' +
   'porta, nat, acao, interface_origem, interface_destino, objeto_origem, objeto_destino, user, grupo, ' +
   'ip, mascara, mascara_cifrada, fqdn, membros';
 const COLUNAS_DETALHE_SCRIPT = `${COLUNAS_DETALHE_COMUNS}, script, script_formato`;
@@ -109,15 +113,76 @@ const CONTAGEM_VAZIA = () => ({
   concluido: 0,
   cancelado: 0,
   total: 0,
+  meus: 0,
+  semResponsavel: 0,
 });
+
+/** Filtro de responsável da lista (015): os meus (o usuário da sessão) ou os sem responsável. */
+const FILTROS_RESPONSAVEL = ['meus', 'sem'];
+
+/* ------------------------------------------------------------------ */
+/* Responsável pelo chamado (015)                                      */
+/* ------------------------------------------------------------------ */
+
+const LADO_DO_PAPEL = { pai: 'administradora', filha: 'cliente' };
+
+/**
+ * `responsavel_usuario` das linhas → `responsavel: { id, nome, lado, voce } | null`, com UMA consulta a `usuarios` (por
+ * `in`), sem N+1. O nome é o ATUAL do usuário (se ele mudar o nome, o campo acompanha). `lado`: de qual empresa ele é,
+ * visto do chamado (a empresa da sessão é o lado do papel dela; a outra, o outro lado).
+ */
+async function comResponsaveis(sessao, linhas) {
+  const ids = [
+    ...new Set(
+      linhas
+        .map((l) => l.responsavel_usuario)
+        .filter(Boolean)
+        .map(String)
+    ),
+  ];
+  let porId = new Map();
+  if (ids.length) {
+    const { data, error } = await supabase.from('usuarios').select('id, nome, empresa_uuid').in('id', ids);
+    if (error) throw falhaNoBanco('Erro ao buscar os responsáveis', error);
+    porId = new Map((data ?? []).map((u) => [String(u.id), u]));
+  }
+  const outro = sessao.papel === 'pai' ? 'cliente' : 'administradora';
+  return linhas.map(({ responsavel_usuario: id, ...resto }) => {
+    const u = id ? porId.get(String(id)) : null;
+    const responsavel = u
+      ? {
+          id: u.id,
+          nome: u.nome ?? null,
+          lado: String(u.empresa_uuid) === String(sessao.sub) ? LADO_DO_PAPEL[sessao.papel] : outro,
+          voce: String(u.id) === String(sessao.usuario),
+        }
+      : null;
+    return { ...resto, responsavel };
+  });
+}
+
+/** Contagens "meus" e "sem responsável" (015), em paralelo com as por status. */
+async function contarResponsaveis(sessao) {
+  const base = () =>
+    supabase.from('tasks').select('id', { count: 'exact', head: true }).eq(colunaDona(sessao.papel), sessao.sub);
+  const [meus, sem] = await Promise.all([
+    base().eq('responsavel_usuario', sessao.usuario),
+    base().is('responsavel_usuario', null),
+  ]);
+  if (meus.error || sem.error) throw falhaNoBanco('Erro ao contar os responsáveis', meus.error ?? sem.error);
+  return { meus: meus.count ?? 0, semResponsavel: sem.count ?? 0 };
+}
 
 /** Busca pelo número do chamado: `#123` ou só dígitos (até 9). */
 const NUMERO_NA_BUSCA = /^#?(\d{1,9})$/;
 
 async function contarPorStatus(sessao) {
-  const { data, error } = await supabase.rpc('contar_tarefas', { p_empresa: sessao.sub, p_papel: sessao.papel });
+  const [{ data, error }, responsaveis] = await Promise.all([
+    supabase.rpc('contar_tarefas', { p_empresa: sessao.sub, p_papel: sessao.papel }),
+    contarResponsaveis(sessao),
+  ]);
   if (error) throw falhaNoBanco('Erro ao contar tarefas', error);
-  const counts = CONTAGEM_VAZIA();
+  const counts = { ...CONTAGEM_VAZIA(), ...responsaveis };
   for (const { status, total } of data ?? []) {
     const n = Number(total) || 0;
     if (status in counts && status !== 'total') counts[status] += n;
@@ -128,6 +193,7 @@ async function contarPorStatus(sessao) {
 
 const listaSchema = z.object({
   status: z.enum(STATUS, { error: m('validacao.statusInvalido') }).nullish(),
+  responsavel: z.enum(FILTROS_RESPONSAVEL, { error: m('validacao.responsavelFiltro') }).nullish(),
   busca: z
     .string({ error: m('validacao.buscaTexto') })
     .trim()
@@ -405,6 +471,8 @@ function eventoDaResposta(linha, sessao) {
     meu: e.autor_papel === sessao.papel,
     autorNome: e.autor_nome ?? null,
     meuUsuario: Boolean(e.autor_usuario) && String(e.autor_usuario) === sessao.usuario,
+    // 015: evento 'responsavel' (o nome gravado na hora; null = removeu o responsável; '' = usuário sem nome).
+    responsavelNome: e.responsavel_nome ?? null,
   };
 }
 
@@ -510,6 +578,73 @@ async function avisarCliente({ data, evento, input, sessao }) {
   });
 }
 
+/** E-mail "Você é o responsável pelo chamado #N" (015), no idioma da pessoa. Sem conteúdo da conversa. */
+export function emailDeResponsavel(idioma, { tarefa, quem }) {
+  const b = bloco(idioma, 'email.responsavel');
+  const vars = {
+    chamado: tarefa.numero ? `#${tarefa.numero}` : '',
+    nome: tarefa.nome || '',
+    quem: quem || '',
+    localidade: tarefa.localidade || '',
+  };
+  const f = (modelo) => modelo.replace(/\{(\w+)\}/g, (inteiro, k) => (k in vars ? vars[k] : inteiro));
+  const assunto = f(b.assunto).replace(/\s+$/, '');
+  const link = `${env.BASE_URL}/tarefas?chamado=${encodeURIComponent(tarefa.id)}`;
+  const linhas = [f(b.intro), ...(tarefa.localidade ? [f(b.localidade)] : [])];
+  return {
+    subject: assunto,
+    html: `
+<div style="font-family: Arial, Helvetica, sans-serif; color: #1f1f1f; line-height: 1.5; max-width: 560px;">
+  <h1 style="font-size: 20px; color: #7D33A3;">${escapeHtml(assunto)}</h1>
+  ${linhas.map((l) => `<p>${escapeHtml(l)}</p>`).join('\n  ')}
+  <p style="margin: 24px 0;">
+    <a href="${escapeHtml(link)}" style="background: #AD49E1; color: #ffffff; padding: 12px 20px; border-radius: 6px; text-decoration: none; font-weight: bold; display: inline-block;">${escapeHtml(b.botao)}</a>
+  </p>
+  <p style="color: #555;">${escapeHtml(b.rodape)}</p>
+</div>`,
+    text: `${assunto}\n\n${linhas.join('\n')}\n\n${link}\n\n${b.rodape}\n`,
+  };
+}
+
+/**
+ * Avisa quem foi definido como responsável (menos quem se escolheu), se a pessoa está ativa e com o aviso de mensagens
+ * ligado. Depois da resposta; falha só no log (sem endereço).
+ */
+function avisarResponsavel({ tarefaId, responsavelId, sessao }) {
+  const enviar = async () => {
+    const [{ data: u, error: e1 }, { data: tarefa, error: e2 }] = await Promise.all([
+      supabase
+        .from('usuarios')
+        .select('id, email, idioma, convite_pendente, email_mensagens')
+        .eq('id', responsavelId)
+        .maybeSingle(),
+      supabase.from('tasks').select('id, numero, nome, localidade').eq('id', tarefaId).maybeSingle(),
+    ]);
+    if (e1 || e2) throw falhaNoBanco('Erro ao ler o aviso de responsável', e1 ?? e2);
+    if (!u || !tarefa || u.convite_pendente !== false) return;
+    if (u.email_mensagens === false) {
+      // eslint-disable-next-line no-console
+      console.log('[tasks] setResponsavel: aviso não enviado (preferência desligada)');
+      return;
+    }
+    const destino = decifrarLinha('usuarios', u);
+    if (!destino.email) return;
+    await enviarEmails([
+      {
+        to: destino.email,
+        ...emailDeResponsavel(idiomaValido(destino.idioma), { tarefa, quem: sessao.nomeUsuario }),
+        tipo: 'responsavel',
+      },
+    ]);
+  };
+  return emSegundoPlano(
+    enviar().catch((err) => {
+      const st = err?.status ? `, status ${err.status}` : '';
+      console.error(`[tasks] setResponsavel: o aviso por e-mail falhou (${err?.code || err?.name || 'erro'}${st})`);
+    })
+  );
+}
+
 /* ------------------------------------------------------------------ */
 /* Ações                                                               */
 /* ------------------------------------------------------------------ */
@@ -528,6 +663,8 @@ export const tasksActions = {
         .eq(colunaDona(sessao.papel), sessao.sub);
 
       if (status) consulta = consulta.eq('status', status);
+      if (input.responsavel === 'meus') consulta = consulta.eq('responsavel_usuario', sessao.usuario);
+      if (input.responsavel === 'sem') consulta = consulta.is('responsavel_usuario', null);
       if (busca) {
         const padrao = valorPostgrest(`%${escaparLike(busca)}%`);
         const filtros = COLUNAS_BUSCA[sessao.papel].map((c) => `${c}.ilike.${padrao}`);
@@ -553,7 +690,10 @@ export const tasksActions = {
       const linhas = data ?? [];
       const daPagina = linhas.slice(0, limite);
       const nextCursor = linhas.length > limite ? codificarCursor(daPagina.at(-1)) : null;
-      const tasks = daPagina.map((l) => linhaDaLista(sessao.papel, l));
+      const tasks = await comResponsaveis(
+        sessao,
+        daPagina.map((l) => linhaDaLista(sessao.papel, l))
+      );
       // Sem tarefas = lista vazia, não 404 (B3).
       return { tasks, nextCursor, ...(counts ? { counts } : {}) };
     },
@@ -572,9 +712,10 @@ export const tasksActions = {
         .maybeSingle();
       if (error) throw falhaNoBanco('Erro ao buscar a tarefa', error);
       if (!data) throw new HttpError(404, 'tarefas.naoEncontrada', 'nao_encontrada');
-      // `autorNome` (012): quem abriu o chamado (null nas tarefas antigas).
+      // `autorNome` (012): quem abriu o chamado (null nas tarefas antigas). `responsavel` (015).
       const { autor_nome: autorNome, ...task } = decifrarLinha('tasks', data);
-      return { task: { ...task, autorNome: autorNome ?? null } };
+      const [comResponsavel] = await comResponsaveis(sessao, [task]);
+      return { task: { ...comResponsavel, autorNome: autorNome ?? null } };
     },
   },
 
@@ -827,6 +968,70 @@ export const tasksActions = {
     },
   },
 
+  /**
+   * Quem o usuário da sessão pode escolher como responsável (015): Administradora = os usuários ATIVOS dela (Admin e
+   * Analista); cliente (só Admin) = os Admins ATIVOS do cliente. "Você" primeiro, depois por nome.
+   */
+  responsaveis: {
+    papeis: ['pai', 'filha'],
+    perfis: { pai: ['admin', 'analista'], filha: ['admin'] },
+    run: async ({ sessao }) => {
+      let q = supabase
+        .from('usuarios')
+        .select('id, nome, perfil')
+        .eq('empresa_uuid', sessao.sub)
+        .eq('convite_pendente', false);
+      if (sessao.papel === 'filha') q = q.eq('perfil', 'admin');
+      const { data, error } = await q;
+      if (error) throw falhaNoBanco('Erro ao buscar os responsáveis', error);
+      return (data ?? [])
+        .map((u) => ({ id: u.id, nome: u.nome ?? null, perfil: u.perfil, voce: String(u.id) === sessao.usuario }))
+        .sort((a, b) => Number(b.voce) - Number(a.voce) || (a.nome ?? '').localeCompare(b.nome ?? '', 'pt-BR'));
+    },
+  },
+
+  /**
+   * Define (ou tira, com `responsavelId: null`) o responsável (015). Cada lado escolhe só entre os seus; qualquer lado
+   * troca ou tira o atual, mesmo que seja do outro lado. Toda troca vira evento na linha do tempo.
+   */
+  setResponsavel: {
+    papeis: ['pai', 'filha'],
+    perfis: { pai: ['admin', 'analista'], filha: ['admin'] },
+    schema: z.object({
+      taskId,
+      responsavelId: z
+        .guid({ error: m('validacao.responsavelId') })
+        .transform((v) => v.toLowerCase())
+        .nullable(),
+    }),
+    run: async ({ input, sessao, t }) => {
+      const { data, error } = await supabase.rpc('definir_responsavel_chamado', {
+        p_empresa: sessao.sub,
+        p_papel: sessao.papel,
+        p_tarefa: input.taskId,
+        p_responsavel: input.responsavelId,
+        p_usuario: sessao.usuario,
+        p_autor_nome: sessao.nomeUsuario ?? null,
+      });
+      if (error?.code === 'IS422') throw new HttpError(400, 'tarefas.responsavelInvalido', 'responsavel_invalido');
+      if (error) throw erroDaTarefa('Erro ao definir o responsável', error);
+
+      const r = data?.responsavel ?? null;
+      const responsavel = r
+        ? { id: r.id, nome: r.nome ?? null, lado: LADO_DO_PAPEL[sessao.papel], voce: String(r.id) === sessao.usuario }
+        : null;
+      if (data?.mudou && responsavel && !responsavel.voce) {
+        await avisarResponsavel({ tarefaId: input.taskId, responsavelId: responsavel.id, sessao });
+      }
+      return {
+        mudou: Boolean(data?.mudou),
+        responsavel,
+        evento: data?.evento ? eventoDaResposta(data.evento, sessao) : null,
+        message: t('tarefas.responsavelAlterado'),
+      };
+    },
+  },
+
   /** Linha do tempo do chamado: os 100 eventos mais recentes (antes de `antesDe`), em ordem crescente. */
   mensagens: {
     papeis: ['pai', 'filha'],
@@ -844,7 +1049,8 @@ export const tasksActions = {
       let consulta = supabase
         .from('tarefa_mensagens')
         .select(
-          'id, created_at, tipo, autor_papel, texto, status_anterior, status_novo, automatico, autor_usuario, autor_nome'
+          'id, created_at, tipo, autor_papel, texto, status_anterior, status_novo, automatico, autor_usuario, autor_nome, ' +
+            'responsavel_nome'
         )
         .eq('tarefa_id', input.taskId);
       if (input.antesDe) consulta = consulta.lt('id', input.antesDe);

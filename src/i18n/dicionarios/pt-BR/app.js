@@ -98,6 +98,32 @@ export default {
   },
 
   tarefas: {
+    responsavel: {
+      titulo: 'Responsável',
+      sem: 'Sem responsável',
+      semNome: 'Usuário sem nome',
+      voce: 'Você',
+      assumir: 'Assumir',
+      assumirAjuda: 'Definir você como responsável',
+      escolher: 'Escolher responsável',
+      buscar: 'Buscar pessoa',
+      nenhum: 'Ninguém encontrado.',
+      outroLado: 'Responsável atual: {nome}. Escolher outra pessoa troca o responsável.',
+      alterado: 'Responsável alterado.',
+      desfazer: 'Desfazer',
+      erroSalvar: 'Não foi possível alterar o responsável.',
+      erroLista: 'Não foi possível carregar as pessoas.',
+      filtro: {
+        rotulo: 'Filtrar por responsável',
+        todos: 'Todos',
+        meus: 'Meus',
+        sem: 'Sem responsável',
+      },
+      evento: {
+        definiu: '{autor} definiu {nome} como responsável',
+        removeu: '{autor} removeu o responsável',
+      },
+    },
     status: {
       aberto: 'Aberto',
       em_andamento: 'Em andamento',
@@ -151,6 +177,7 @@ export default {
         nome: 'Nome',
         localidade: 'Localidade',
         empresa: 'Empresa',
+        responsavel: 'Responsável',
         status: 'Status',
         abrir: 'Abrir',
       },

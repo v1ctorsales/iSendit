@@ -379,3 +379,16 @@ Roteiro em `docs/deploy-cliente-status.md`. Só aditiva: uma função nova, nada
 | `mudar_status_chamado(p_empresa uuid, p_papel text, p_tarefa bigint, p_status text, p_texto text, p_usuario uuid, p_autor_nome text) → jsonb` | a `mudar_status_tarefa_usuario` (012) com o papel: `pai` acha o chamado por `empresa_destino_uuid` (text), `filha` por `empresa_origem_uuid` (uuid); o evento, `ultima_msg_papel` e `lida_<papel>_em` seguem `p_papel`; `cancelado` apaga os objetos `origem = 'tarefa'` do chamado com `empresa = tasks.empresa_destino_uuid` (o inventário é da Administradora). Mesmo retorno (`mudou`, `anterior`, `status`, `numero`, `evento` sem `autor_uuid`) | `IS404` (não é da empresa pelo papel), `IS422` (papel ou status inválido, comentário faltando em `aguardando_cliente`, cliente pedindo `aguardando_cliente`) |
 
 A `mudar_status_tarefa_usuario` (012) fica até o `supabase/sql/pos-deploy-cliente-status.sql`.
+
+## Migration 015 `responsavel` (pendente: rodar antes do deploy)
+
+Roteiro em `docs/deploy-responsavel.md`. Só aditiva.
+
+- `tasks.responsavel_usuario uuid null → usuarios(id) on delete set null` (`tasks_responsavel_usuario_fkey`) e o índice parcial
+  `tasks_responsavel_idx (responsavel_usuario) where responsavel_usuario is not null`.
+- `tarefa_mensagens.responsavel_nome text null` (o nome gravado na hora; null = removeu, '' = usuário sem nome) e o CHECK
+  `tarefa_mensagens_tipo_check` passa a aceitar `'mensagem' | 'status' | 'responsavel'`.
+
+| Função | Faz | Erros |
+|---|---|---|
+| `definir_responsavel_chamado(p_empresa uuid, p_papel text, p_tarefa bigint, p_responsavel uuid, p_usuario uuid, p_autor_nome text) → jsonb` | acha o chamado pelo papel (`pai`: `empresa_destino_uuid`; `filha`: `empresa_origem_uuid`, `for update`); confere o alvo (usuário da empresa de quem chama, ativo, e Admin se for o cliente); mesmo responsável = `mudou: false` sem evento; senão grava e insere o evento `'responsavel'` (sem mexer em `ultima_msg_*`). Retorna `{ mudou, responsavel: { id, nome } \| null, evento }` (evento sem `autor_uuid`) | `IS404` (chamado), `IS422` (papel inválido ou pessoa que não pode ser responsável) |

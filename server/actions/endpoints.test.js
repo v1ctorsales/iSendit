@@ -619,10 +619,13 @@ describe('tasks.list: paginação, filtros e contagens (B19)', () => {
       concluido: 7,
       cancelado: 0,
       total: 26,
+      // 015: nenhum chamado com responsável.
+      meus: 0,
+      semResponsavel: 26,
     });
     expect(r.body.tasks[0]).not.toHaveProperty('script');
     expect(Object.keys(r.body.tasks[0]).sort()).toEqual(
-      ['created_at', 'empresa_origem', 'id', 'localidade', 'naoLida', 'nome', 'status', 'type'].sort()
+      ['created_at', 'empresa_origem', 'id', 'localidade', 'naoLida', 'nome', 'responsavel', 'status', 'type'].sort()
     );
   });
 

@@ -18,6 +18,7 @@ api/
                    listClientes | createCliente | updateCliente | resendConvite | deleteCliente | validateConvite | acceptConvite
                    listUsuarios | createUsuario | updateUsuario | resendConviteUsuario | deleteUsuario | updateMeusDados | changePassword
   tasks.js         list | get | createRegra | createObjeto | updateStatus | delete | mensagens | enviarMensagem | marcarLida
+                   responsaveis | setResponsavel (015)
   localidades.js   list | create | update | rename | delete | import
   interfaces.js    list | create | rename | delete
   objetos.js       list
@@ -98,7 +99,7 @@ Um token de um tipo nunca é aceito no lugar do outro (assinaturas e `purpose` d
 
 ### Códigos (`code`) usados
 
-`status_nao_permitido` 422 · `conta_inativa` 403 (com `motivo`) · `limite_cadastros` 429 · `perfil` 403 · `limite_usuarios` 422 · `dono_imutavel` 400 · `proprio_perfil` 400 · `remover_a_si` 400 · `senha_atual_incorreta` 400 ·
+`responsavel_invalido` 400 · `status_nao_permitido` 422 · `conta_inativa` 403 (com `motivo`) · `limite_cadastros` 429 · `perfil` 403 · `limite_usuarios` 422 · `dono_imutavel` 400 · `proprio_perfil` 400 · `remover_a_si` 400 · `senha_atual_incorreta` 400 ·
 `limite_mensagens` 429 · `email_em_uso` 409 · `email_bloqueado` 400 · `ja_ativo` 400 · `aguarde_reenvio` 429 (com `segundos`) · `limite_convites` 429 · `convite_invalido` 400 ·
 `metodo` 405 · `content_type` 415 · `json_invalido` 400 · `acao_desconhecida` 400 · `validacao` 400 · `filha_invalida` 400 · `sem_token` 401 · `sessao_invalida` 401 · `papel` 403 · `sem_pai` 403 · `login_invalido` 401 · `reset_invalido` 400 · `nao_encontrada` 404 · `duplicado` 409 · `arquivo_grande` 413 · `vazio` 400 · `configuracao` 500 · `interno` 500.
 
@@ -234,6 +235,24 @@ usuário ativo → "você já tem uma conta" (tag `ja_tem_conta`, 1 por hora, `u
 | `mensagens` | pai, filha | `{ taskId, antesDe? }` | `{ eventos, maisAntigos }`: os 100 eventos mais recentes (antes do id `antesDe`), em ordem crescente. Evento: `{ id, created_at, tipo: 'mensagem'\|'status', autorPapel, autorNome, texto, statusAnterior, statusNovo, automatico, meu, meuUsuario }` (nunca o uuid do autor nem o id do usuário; `meu` = minha empresa, `meuUsuario` = fui eu; `autorNome` = o nome gravado na hora, 012). 404 se o chamado não for da empresa (Pai: destino; Filha: origem). |
 | `enviarMensagem` | pai, filha | `{ taskId, texto }` (1 a 4000, várias linhas, sem caracteres de controle) | `{ evento, status, statusMudou, message }` via `enviar_mensagem_tarefa`. A Filha respondendo um chamado em `aguardando_cliente` volta o status para `em_andamento` (evento automático). 429 `limite_mensagens` acima de 30 por minuto por empresa; 404 como acima. |
 | `marcarLida` | pai, filha | `{ taskId }` | `{ ok: true }`: grava `lida_<papel>_em` (o ponto de "mensagem nova" some). |
+| `responsaveis` (015) | pai (admin, analista), filha (**só admin**) | (nada) | `[{ id, nome, perfil, voce }]`: quem **eu** posso escolher. Administradora: os usuários **ativos** dela, de qualquer perfil; cliente: os **Admins ativos** dele. "Você" primeiro, depois por nome. Nunca o e-mail. |
+| `setResponsavel` (015) | pai (admin, analista), filha (**só admin**) | `{ taskId, responsavelId: uuid \| null }` | `{ mudou, responsavel: { id, nome, lado, voce } \| null, evento, message }` via `definir_responsavel_chamado` (uma transação: `tasks.responsavel_usuario` + evento `tipo: 'responsavel'` com o nome da hora). Cada lado escolhe **só entre os seus** (Administradora: usuário ativo dela; cliente: Admin ativo dele); outro = **400** `responsavel_invalido`. Qualquer lado troca ou tira o atual, mesmo que seja do outro lado. `null` = sem responsável. O mesmo de antes = `mudou: false`, sem evento. Chamado de outra empresa (ou de outro cliente) = 404; Analista do cliente = 403 `perfil`. E-mail para quem foi definido (abaixo). |
+
+### Responsável pelo chamado (migration 015)
+
+- `tasks.responsavel_usuario` (uuid null, FK `usuarios` `on delete set null`). Todo chamado nasce sem responsável.
+- `list` e `get` devolvem `responsavel: { id, nome, lado: 'administradora' | 'cliente', voce } | null` (para os dois lados e
+  todos os perfis), com o **nome atual** do usuário (`null` = sem nome: o front mostra "Usuário sem nome", nunca o e-mail).
+  Uma consulta só a `usuarios` por página (`in('id', ids)`), sem N+1. `responsavel_usuario` não sai.
+- `list` aceita `responsavel: 'meus' | 'sem'` (combinável com `status` e `busca`; outro valor = 400). `counts` ganha `meus`
+  (os do usuário logado) e `semResponsavel`, sem considerar `status`/`busca` (duas contagens `head` em paralelo).
+- Evento `tipo: 'responsavel'` na linha do tempo: `responsavelNome` = o nome gravado na hora (`null` = removeu; `''` =
+  usuário sem nome), `texto` null. **Não** marca a conversa como nova (não mexe em `ultima_msg_*`).
+- Rebaixar um Admin do **cliente** para Analista tira ele de responsável dos chamados daquele cliente (`updateUsuario`, log
+  com a contagem). Remover o usuário: a FK limpa; os eventos antigos mantêm o nome.
+- **E-mail** para a pessoa definida (não quando ela mesma se definiu, nem ao tirar), em segundo plano, no idioma dela, só com
+  `email_mensagens` ligado e o convite aceito: "Você é o responsável pelo chamado #N" / "You were assigned ticket #N", link
+  `/tarefas?chamado=<id>`, tag `tipo: responsavel`.
 
 ### `list`: paginação, filtros e contagens (B19)
 

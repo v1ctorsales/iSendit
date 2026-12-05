@@ -76,6 +76,8 @@ function cascata(banco) {
     };
     for (const u of t.usuarios) anular(u, 'convidado_por');
     for (const x of t.tasks ?? []) anular(x, 'autor_usuario');
+    // 015: tasks.responsavel_usuario → usuarios(id) on delete set null.
+    for (const x of t.tasks ?? []) anular(x, 'responsavel_usuario');
     for (const m of t.tarefa_mensagens ?? []) anular(m, 'autor_usuario');
   }
 }
@@ -195,7 +197,10 @@ class Consulta {
     this.modo = 'lista';
   }
 
-  select(colunas = '*') {
+  /** `{ count: 'exact', head: true }`: só a contagem (`count`), sem linhas. */
+  select(colunas = '*', { count, head } = {}) {
+    if (count) this.contar = true;
+    if (head) this.semLinhas = true;
     if (this.op === 'select') this.colunas = colunas;
     else {
       this.retornar = true;
@@ -353,6 +358,13 @@ class Consulta {
       if (this.limite != null) resultado = resultado.slice(0, this.limite);
     }
 
+    if (this.op === 'select' && this.contar) {
+      return {
+        data: this.semLinhas ? null : resultado.map((l) => projetar(l, this.colunas)),
+        count: resultado.length,
+        error: null,
+      };
+    }
     const devolve = this.op === 'select' || this.retornar;
     let data = devolve ? resultado.map((l) => projetar(l, this.colunas)) : null;
     if (this.modo !== 'lista') {
@@ -757,6 +769,43 @@ const FUNCOES = {
     if (!forcar && ultimo !== null && ultimo >= Date.now() - 10 * 60 * 1000) return { data: false, error: null };
     tarefa[coluna] = new Date().toISOString();
     return { data: true, error: null };
+  },
+
+  /** 015: responsável pelo chamado (só entre os do lado de quem chama; ativos; no cliente, só Admin). */
+  definir_responsavel_chamado(
+    banco,
+    { p_empresa: e, p_papel: papel, p_tarefa: id, p_responsavel: alvoId, p_usuario, p_autor_nome }
+  ) {
+    if (!['pai', 'filha'].includes(papel)) return erroSql('IS422');
+    const tarefa = tarefaDoPapel(banco, e, papel, id);
+    if (!tarefa) return erroSql('IS404');
+    let responsavel = null;
+    if (alvoId != null) {
+      const alvo = (banco.tabelas.usuarios ?? []).find(
+        (u) =>
+          String(u.id) === String(alvoId) &&
+          String(u.empresa_uuid) === String(e) &&
+          u.convite_pendente === false &&
+          (papel === 'pai' || u.perfil === 'admin')
+      );
+      if (!alvo) return erroSql('IS422');
+      responsavel = { id: alvo.id, nome: alvo.nome ?? null };
+    }
+    if ((tarefa.responsavel_usuario ?? null) === (alvoId ?? null)) {
+      return { data: { mudou: false, responsavel, evento: null }, error: null };
+    }
+    tarefa.responsavel_usuario = alvoId ?? null;
+    const evento = inserirEvento(banco, {
+      tarefa_id: tarefa.id,
+      autor_papel: papel,
+      autor_uuid: e,
+      tipo: 'responsavel',
+      texto: null,
+      autor_usuario: p_usuario ?? null,
+      autor_nome: p_autor_nome ?? null,
+      responsavel_nome: responsavel ? (responsavel.nome ?? '') : null,
+    });
+    return { data: { mudou: true, responsavel, evento }, error: null };
   },
 
   /** 012: cópias da 011 que gravam quem fez (autor_usuario, autor_nome). */

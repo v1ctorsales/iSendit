@@ -29,7 +29,13 @@ export const chaves = {
     cliente === undefined ? [...raiz(uuid), 'usuarios'] : [...raiz(uuid), 'usuarios', cliente ?? 'propria'],
 
   tarefas: (uuid) => [...raiz(uuid), 'tarefas'],
-  listaTarefas: (uuid, { status = null, busca = '' } = {}) => [...raiz(uuid), 'tarefas', { status, busca }],
+  listaTarefas: (uuid, { status = null, busca = '', responsavel = null } = {}) => [
+    ...raiz(uuid),
+    'tarefas',
+    { status, busca, responsavel },
+  ],
+  // Quem o usuário logado pode escolher como responsável de um chamado (tasks/responsaveis, 015).
+  responsaveis: (uuid) => [...raiz(uuid), 'responsaveis'],
   tarefa: (uuid, id) => (id === undefined ? [...raiz(uuid), 'tarefa'] : [...raiz(uuid), 'tarefa', Number(id)]),
   // Linha do tempo do chamado (tasks/mensagens), páginas para trás (antesDe).
   conversa: (uuid, id) => (id === undefined ? [...raiz(uuid), 'conversa'] : [...raiz(uuid), 'conversa', Number(id)]),

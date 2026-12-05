@@ -33,8 +33,8 @@ guarda só a sessão. O único `fetch` é o de `src/lib/api.js`.
 | `src/features/usuarios/mutations.js` | `useCriarUsuario`, `useAtualizarUsuario` (otimista no perfil e no nome), `useReenviarConviteUsuario`, `useRemoverUsuario`, `erroDeCampoUsuario` (todas recebem `clienteUuid`) |
 | `src/features/usuarios/regras.js` | `MAX_NOME_USUARIO`, `PERFIS`, `iniciais`, `tempoRelativo` |
 | `src/features/clientes/regras.js` | limites (nome 100, e-mail 254), `emailValido`, `STATUS_CLIENTE`, `FILTROS_STATUS` |
-| `src/features/tarefas/queries.js` | `useTarefas({ status, busca })` (`useInfiniteQuery`), `useTarefa(id, resumo)`, `useConversa(taskId)` (`useInfiniteQuery` para trás, 15 s), `usePrefetchTarefa` |
-| `src/features/tarefas/mutations.js` | `useAtualizarStatus` (otimista, com `comentario`), `useEnviarMensagem`, `useMarcarLida`, `useCriarRegra`, `useCriarObjeto` |
+| `src/features/tarefas/queries.js` | `useTarefas({ status, busca, responsavel })` (`useInfiniteQuery`), `useTarefa(id, resumo)`, `useConversa(taskId)` (`useInfiniteQuery` para trás, 15 s), `usePrefetchTarefa`, `useResponsaveis()` (015, 5 min) |
+| `src/features/tarefas/mutations.js` | `useAtualizarStatus` (otimista, com `comentario`), `useEnviarMensagem`, `useMarcarLida`, `useCriarRegra`, `useCriarObjeto`, `useDefinirResponsavel` (015, otimista, toast com Desfazer) |
 
 ### Chaves
 
@@ -47,7 +47,8 @@ nenhum dado da conta anterior aparece, nem por um instante.
 | `['empresa', uuid, 'usuarios', 'propria' \| uuidDoCliente]` | `account/listUsuarios` (`[{ id, nome, email, perfil, dono, status, conviteEnviadoEm, ultimoAcessoEm, voce }]`) | 5 min |
 | `['empresa', uuid, 'clientes']` | `account/listClientes` (`[{ uuid, nome, email, status, conviteEnviadoEm, localidades }]`) | 5 min |
 | `['publico', 'convite', token]` | `account/validateConvite` (sem cache entre visitas, `gcTime: 0`) | ∞ |
-| `['empresa', uuid, 'tarefas', { status, busca }]` | páginas de `tasks.list` (`{ tasks, nextCursor, counts? }`) | 30 s |
+| `['empresa', uuid, 'tarefas', { status, busca, responsavel }]` | páginas de `tasks.list` (`{ tasks, nextCursor, counts? }`) | 30 s |
+| `['empresa', uuid, 'responsaveis']` | `tasks.responsaveis` (`[{ id, nome, perfil, voce }]`, só Administradora e Admin do cliente) | 5 min |
 | `['empresa', uuid, 'tarefa', id]` | `tasks.get` | 30 s |
 | `['empresa', uuid, 'conversa', id]` | páginas de `tasks.mensagens` (`{ eventos, maisAntigos }`, a primeira é a mais recente) | 0 (volta a cada 15 s com o painel aberto na aba Conversa e a aba do navegador visível) |
 | `['empresa', uuid, 'localidades']` | Pai: `[{ nome, filha: { uuid, nome } \| null }]`; Filha: `[{ nome }]` (só as dela) | 5 min |
@@ -82,11 +83,20 @@ de rede sejam da Pai (o servidor decide pelo token).
 | avisos por e-mail (Preferências > Notificações) | **otimista**: `me.emailMensagens`; rollback + toast | `me` |
 | mudar status (Pai e, desde a 014, Admin do cliente, pelo diálogo com comentário) | **otimista**: a linha em todas as listas em cache, as contagens dos chips e o detalhe; rollback + toast se falhar (o texto fica no diálogo) | todas as listas (contagens refeitas no servidor), o detalhe e a conversa do chamado; `cancelado` também invalida os objetos (o objeto da tarefa sai do inventário) |
 | enviar mensagem | o evento entra na conversa em cache (a bolha "enviando" e o "Não enviada · Tentar de novo" ficam no componente) | a conversa; se o servidor mudou o status (Cliente respondeu `aguardando_cliente`): listas e detalhe |
+| definir / tirar o responsável (015) | **otimista**: `responsavel` da linha em todas as listas em cache e do detalhe; rollback + toast. Sucesso: toast "Responsável alterado." com **Desfazer** (a mesma mutation com o anterior) | todas as listas (filtro e contagens), o detalhe e a conversa (evento novo) |
 | marcar conversa como lida | `naoLida = false` na linha em todas as listas em cache | |
 | criar regra (Filha) | | listas de tarefas. Em **404** (a localidade deixou de ser da Filha): localidades, interfaces e objetos, e o formulário limpa só a localidade |
 | criar objeto (Filha) | | listas de tarefas; objetos da localidade. Em **404**: como na regra |
 
 ### Comportamentos
+
+- **Responsável (015)** (`components/responsavel.jsx`): na lista, coluna **Responsável** (avatar com iniciais, nome, "Você",
+  "Sem responsável" em cinza; nos cards, uma linha abaixo da empresa) e o filtro **Todos / Meus / Sem responsável** na URL
+  (`?responsavel=meus|sem`) com as contagens (`counts.meus`, `counts.semResponsavel`). No detalhe, aba Detalhes, junto do
+  status: Combobox com as pessoas de `useResponsaveis` (nome + perfil; "Sem responsável") e o atalho **Assumir**; responsável
+  do outro lado aparece como "João · Cliente X" com a ajuda "Escolher outra pessoa troca o responsável.". Analista do cliente:
+  só leitura. Na conversa, o evento é uma linha centralizada com `UserCheck` ("{autor} definiu {nome} como responsável" /
+  "{autor} removeu o responsável").
 
 - **Admin do cliente (014):** no detalhe do chamado (`task-detail-sheet.jsx`), o cliente com `isAdmin` vê a seção Script
   (o mesmo `ScriptBlock`, com "Script gerado para a sua administradora aplicar no firewall.") e o mesmo Select de status da

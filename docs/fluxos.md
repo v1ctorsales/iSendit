@@ -223,3 +223,18 @@ Cliente (perfil Admin) → TaskDetailSheet, aba Detalhes
     → aviso por e-mail aos usuários da Administradora com email_mensagens (10 min por chamado; cancelar força)
 Analista do cliente: status só leitura (badge), sem script.
 ```
+
+## 21. Responsável pelo chamado (migration 015)
+```
+TaskDetailSheet, aba Detalhes (Administradora: Admin e Analista; cliente: só Admin)
+  useResponsaveis → POST /api/tasks {type:'responsaveis'} → os meus: usuários ativos da Administradora | Admins ativos do cliente
+  Combobox (nome + perfil, "Sem responsável") ou "Assumir"
+  → POST {type:'setResponsavel', taskId, responsavelId|null} → definir_responsavel_chamado
+     (pessoa de outro lado/pendente/Analista do cliente = 400 responsavel_invalido; outro chamado = 404)
+     → tasks.responsavel_usuario + evento 'responsavel' (nome da hora; não marca a conversa como nova)
+     → e-mail "Você é o responsável pelo chamado #N" para a pessoa (não para quem se escolheu; respeita email_mensagens)
+  ← otimista na lista e no detalhe; toast "Responsável alterado." com Desfazer
+Lista: coluna Responsável; filtro Todos / Meus / Sem responsável (?responsavel=meus|sem) com as contagens
+Responsável do outro lado: "João · Cliente X"; qualquer lado troca ou tira. Analista do cliente: só lê.
+Rebaixar o Admin do cliente para Analista: sai de responsável dos chamados do cliente. Remover o usuário: FK set null.
+```

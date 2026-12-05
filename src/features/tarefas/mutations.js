@@ -178,3 +178,81 @@ export function useCriarObjeto() {
     onError: (err) => invalidarRedeSe404(queryClient, uuid, err),
   });
 }
+
+/** Troca o responsável de um chamado em todas as páginas de uma lista em cache (as contagens o servidor refaz). */
+function comResponsavel(lista, taskId, responsavel) {
+  if (!lista?.pages) return lista;
+  return {
+    ...lista,
+    pages: lista.pages.map((pagina) => ({
+      ...pagina,
+      tasks: pagina.tasks?.map((t) => (t.id === taskId ? { ...t, responsavel } : t)) ?? pagina.tasks,
+    })),
+  };
+}
+
+/**
+ * Define (ou tira) o responsável (015). Otimista: a linha em todas as listas em cache e o detalhe mudam na hora; se
+ * falhar, tudo volta (toast). No sucesso, o toast "Responsável alterado." tem **Desfazer** (volta ao anterior com a
+ * mesma mutation). Invalida as listas (filtro "Meus"/"Sem" e contagens), o detalhe e a conversa (evento novo).
+ *
+ * mutate({ taskId, responsavel: { id, nome, lado, voce } | null, anterior, desfazendo? }).
+ */
+export function useDefinirResponsavel() {
+  const { uuid } = useAuth();
+  const { t } = useI18n();
+  const queryClient = useQueryClient();
+  const listas = chaves.tarefas(uuid);
+
+  const mutation = useMutation({
+    mutationFn: ({ taskId, responsavel }) =>
+      api(
+        'tasks',
+        'setResponsavel',
+        { taskId, responsavelId: responsavel?.id ?? null },
+        { fallback: 'tarefas.responsavel.erroSalvar' }
+      ),
+    onMutate: async ({ taskId, responsavel }) => {
+      const detalhe = chaves.tarefa(uuid, taskId);
+      await Promise.all([
+        queryClient.cancelQueries({ queryKey: listas }),
+        queryClient.cancelQueries({ queryKey: detalhe }),
+      ]);
+      const snapshot = {
+        listas: queryClient.getQueriesData({ queryKey: listas }),
+        detalhe: queryClient.getQueryData(detalhe),
+      };
+      queryClient.setQueriesData({ queryKey: listas }, (lista) => comResponsavel(lista, taskId, responsavel));
+      queryClient.setQueryData(detalhe, (d) => (d ? { ...d, responsavel } : d));
+      return snapshot;
+    },
+    onError: (error, { taskId }, snapshot) => {
+      if (snapshot) {
+        for (const [chave, dados] of snapshot.listas) queryClient.setQueryData(chave, dados);
+        queryClient.setQueryData(chaves.tarefa(uuid, taskId), snapshot.detalhe);
+      }
+      toast.error(error.message || t('tarefas.responsavel.erroSalvar'));
+    },
+    onSuccess: (data, vars) => {
+      if (!data?.mudou || vars.desfazendo) return;
+      toast.success(t('tarefas.responsavel.alterado'), {
+        action: {
+          label: t('tarefas.responsavel.desfazer'),
+          onClick: () =>
+            mutation.mutate({
+              taskId: vars.taskId,
+              responsavel: vars.anterior ?? null,
+              anterior: vars.responsavel,
+              desfazendo: true,
+            }),
+        },
+      });
+    },
+    onSettled: (_data, _error, { taskId }) => {
+      queryClient.invalidateQueries({ queryKey: listas });
+      queryClient.invalidateQueries({ queryKey: chaves.tarefa(uuid, taskId) });
+      queryClient.invalidateQueries({ queryKey: chaves.conversa(uuid, taskId) });
+    },
+  });
+  return mutation;
+}
