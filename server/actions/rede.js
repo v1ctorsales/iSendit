@@ -61,6 +61,8 @@ export const localidadesActions = {
    */
   list: {
     papeis: ['pai', 'filha'],
+    // Leitura de apoio aos formulários e filtros: o Analista também (as escritas ficam no perfil padrão, só admin).
+    perfis: ['admin', 'analista'],
     run: async ({ sessao }) => {
       if (sessao.papel !== 'pai') {
         const { data, error } = await supabase
@@ -215,6 +217,8 @@ export const localidadesActions = {
 export const interfacesActions = {
   list: {
     papeis: ['pai', 'filha'],
+    // Leitura de apoio aos formulários e filtros: o Analista também (as escritas ficam no perfil padrão, só admin).
+    perfis: ['admin', 'analista'],
     schema: z.object({ localidade: nomeLocalidade() }),
     run: async ({ input, sessao }) => {
       await exigirLocalidade(sessao, input.localidade);
@@ -286,6 +290,8 @@ export const interfacesActions = {
 export const objetosActions = {
   list: {
     papeis: ['pai', 'filha'],
+    // Leitura de apoio aos formulários e filtros: o Analista também (as escritas ficam no perfil padrão, só admin).
+    perfis: ['admin', 'analista'],
     schema: z.object({ localidade: nomeLocalidade() }),
     run: async ({ input, sessao }) => {
       await exigirLocalidade(sessao, input.localidade);

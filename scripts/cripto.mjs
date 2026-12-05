@@ -6,8 +6,12 @@
  *   npm run cripto -- backfill [--aplicar] [--lote 200]
  *   npm run cripto -- rotacionar [--aplicar]
  *   npm run cripto -- reindexar [--aplicar]
- *   npm run cripto -- criar-administradora --nome "MSP X" --email noc@x.com [--aplicar]
+ *   npm run cripto -- criar-administradora --nome "MSP X" --email noc@x.com --nome-usuario "Ana Souza" [--aplicar]
+ *   npm run cripto -- migrar-usuarios [--aplicar] [--lote 200]
  *   npm run cripto -- decifrar-tudo --aplicar
+ *   npm run cripto -- liberar-conta --email x@y.com --plano pro (--ate AAAA-MM-DD | --sem-limite) [--aplicar]
+ *   npm run cripto -- listar-contas [--testes] [--expiradas] [--nao-confirmadas]
+ *   npm run cripto -- limpar-cadastros [--dias 30] [--aplicar]
  *
  * Sem --aplicar, todo comando que escreve só mostra o que faria. Com --aplicar, mostra o kid ativo e o host do Supabase e
  * pede "SIM". Nunca imprime valores, chaves nem hashes: só tabelas, colunas, ids e contagens.
@@ -21,6 +25,7 @@ import { createClient } from '@supabase/supabase-js';
 import { CAMPOS, INDICES, pendenciasDaLinha } from '../server/campos-cifrados.js';
 import { lerChavesCripto } from '../server/cripto-chaves.js';
 import { conferirImpressoes, criarCripto, ehCifrado, impressao, kidDe, normalizarEmail } from '../server/cripto.js';
+import { usuarioProprietarioDe } from '../server/usuario-proprietario.js';
 
 const vazio = (v) => v === null || v === undefined || v === '';
 
@@ -30,18 +35,24 @@ const COLUNAS_LIDAS = {
   objetos: ['id', 'empresa', ...CAMPOS.objetos, 'nome_hash'],
   empresas: ['id', 'uuid', ...CAMPOS.empresas, 'email_hash'],
   tarefa_mensagens: ['id', ...CAMPOS.tarefa_mensagens],
+  usuarios: ['id', ...CAMPOS.usuarios, 'email_hash'],
 };
 
-/** Percorre a tabela inteira por id crescente, em lotes. */
-async function* linhasDe(supabase, tabela, lote) {
-  let ultimo = 0;
+/** Tabelas com e-mail (índice cego de e-mail, que não depende da tabela). */
+const COM_EMAIL = new Set(['empresas', 'usuarios']);
+const indiceDe = (cripto, tabela, linha, claro) =>
+  COM_EMAIL.has(tabela) ? cripto.indiceEmail(claro) : cripto.indiceObjeto(linha.empresa, claro);
+
+/**
+ * Percorre a tabela inteira por id crescente, em lotes. `id` numérico (bigint) ou uuid (usuarios): a primeira página não
+ * filtra, as seguintes continuam depois do último id lido.
+ */
+async function* linhasDe(supabase, tabela, lote, colunas = COLUNAS_LIDAS[tabela].join(', ')) {
+  let ultimo = null;
   for (;;) {
-    const { data, error } = await supabase
-      .from(tabela)
-      .select(COLUNAS_LIDAS[tabela].join(', '))
-      .gt('id', ultimo)
-      .order('id', { ascending: true })
-      .limit(lote);
+    let q = supabase.from(tabela).select(colunas);
+    if (ultimo !== null) q = q.gt('id', ultimo);
+    const { data, error } = await q.order('id', { ascending: true }).limit(lote);
     if (error) throw new Error(`erro ao ler ${tabela} (${error.code || 'sem código'})`);
     if (!data?.length) return;
     for (const linha of data) yield linha;
@@ -176,8 +187,7 @@ export async function verificar({ supabase, cripto, lote = 500 }) {
       if (indice && !vazio(linha[indice.origem])) {
         if (vazio(linha[indice.hash])) t.hashFaltando++;
         else if (claros[indice.origem] !== undefined) {
-          const esperado =
-            tabela === 'empresas' ? cripto.indiceEmail(claros.email) : cripto.indiceObjeto(linha.empresa, claros.nome);
+          const esperado = indiceDe(cripto, tabela, linha, claros[indice.origem]);
           if (esperado !== linha[indice.hash]) t.hashDiferente++;
         }
       }
@@ -244,7 +254,7 @@ export async function reindexar({ supabase, cripto, aplicar = false, lote = 200 
       r.linhas++;
       const claro = cripto.decifrar(linha[origem], { tabela, coluna: origem, id: linha.id });
       if (vazio(claro)) continue;
-      const novo = tabela === 'empresas' ? cripto.indiceEmail(claro) : cripto.indiceObjeto(linha.empresa, claro);
+      const novo = indiceDe(cripto, tabela, linha, claro);
       if (novo === linha[hash]) continue;
       const patch = { [hash]: novo };
       somar(r, patch);
@@ -259,11 +269,12 @@ export async function reindexar({ supabase, cripto, aplicar = false, lote = 200 
 /**
  * Inverso do backfill (reversão): decifra tudo de volta para texto puro e devolve a máscara para tasks.mascara. Os
  * índices cegos ficam (não atrapalham o código antigo). Só com o código novo fora do ar e os CHECKs do pós-backfill
- * removidos (docs/cripto.md).
+ * removidos (docs/cripto.md). `usuarios` (012) fica de fora: nasce cifrada (CHECK) e o código antigo não a conhece (a
+ * reversão da 012 apaga a tabela).
  */
 export async function decifrarTudo({ supabase, cripto, aplicar = false, lote = 200 }) {
   const resumo = {};
-  for (const tabela of Object.keys(CAMPOS)) {
+  for (const tabela of Object.keys(CAMPOS).filter((t) => t !== 'usuarios')) {
     const r = (resumo[tabela] = novoResumo());
     for await (const linha of linhasDe(supabase, tabela, lote)) {
       r.linhas++;
@@ -292,13 +303,18 @@ export async function decifrarTudo({ supabase, cripto, aplicar = false, lote = 2
 const EMAIL = /^[^\s@]+@[^\s@]+\.[^\s@]+$/;
 
 /**
- * Cria uma Administradora (empresa Pai) com o e-mail cifrado + hash e a senha em bcrypt. Recusa e-mail em uso (pelo hash
- * ou, no legado, sem diferenciar maiúsculas). Substitui o INSERT manual no SQL Editor.
+ * Cria uma Administradora (empresa Pai) com o e-mail cifrado + hash e a senha em bcrypt, e o usuário PROPRIETÁRIO dela
+ * (012: admin, dono, com `--nome-usuario`, id = uuid da empresa, a mesma senha). Recusa e-mail em uso (em usuarios pelo
+ * hash; em empresas pelo hash ou, no legado, sem diferenciar maiúsculas). Substitui o INSERT manual no SQL Editor.
  */
-export async function criarAdministradora({ supabase, cripto, nome, email, senha, aplicar = false }) {
+export async function criarAdministradora({ supabase, cripto, nome, email, nomeUsuario, senha, aplicar = false }) {
   const nomeLimpo = String(nome ?? '').trim();
   const emailLimpo = normalizarEmail(email ?? '');
+  const nomeUsuarioLimpo = String(nomeUsuario ?? '').trim();
   if (!nomeLimpo || nomeLimpo.length > 100) throw new Error('informe --nome (1 a 100 caracteres)');
+  if (!nomeUsuarioLimpo || nomeUsuarioLimpo.length > 100) {
+    throw new Error('informe --nome-usuario (o nome da pessoa, 1 a 100 caracteres)');
+  }
   if (!EMAIL.test(emailLimpo) || emailLimpo.length > 254) throw new Error('informe um --email válido');
   if (aplicar && (typeof senha !== 'string' || senha.length < 6 || senha.length > 200)) {
     throw new Error('a senha precisa ter de 6 a 200 caracteres');
@@ -306,15 +322,20 @@ export async function criarAdministradora({ supabase, cripto, nome, email, senha
   await conferirImpressoes(supabase, cripto);
 
   const literal = emailLimpo.replace(/[\\%_]/g, (c) => `\\${c}`);
-  const [porHash, legado] = await Promise.all([
-    supabase.from('empresas').select('id').in('email_hash', cripto.indicesEmailParaBusca(emailLimpo)).limit(1),
+  const hashes = cripto.indicesEmailParaBusca(emailLimpo);
+  const [porHash, legado, usuario] = await Promise.all([
+    supabase.from('empresas').select('id').in('email_hash', hashes).limit(1),
     supabase.from('empresas').select('id').ilike('email', literal).is('email_hash', null).limit(1),
+    supabase.from('usuarios').select('id').in('email_hash', hashes).limit(1),
   ]);
-  const erro = porHash.error || legado.error;
+  const erro = porHash.error || legado.error || usuario.error;
   if (erro) throw new Error(`erro ao conferir o e-mail (${erro.code || 'sem código'})`);
-  if (porHash.data?.length || legado.data?.length) throw new Error('esse e-mail já é usado por outra empresa');
+  if (porHash.data?.length || legado.data?.length || usuario.data?.length) {
+    throw new Error('esse e-mail já é usado por outra empresa ou usuário');
+  }
 
   if (!aplicar) return { criada: false };
+  const senhaHash = await bcrypt.hash(senha, 10);
   const { data, error } = await supabase
     .from('empresas')
     .insert([
@@ -324,14 +345,293 @@ export async function criarAdministradora({ supabase, cripto, nome, email, senha
         email_hash: cripto.indiceEmail(emailLimpo),
         destinataria: true,
         empresaPai_uuid: null,
-        senha: await bcrypt.hash(senha, 10),
+        senha: senhaHash,
         convite_pendente: false,
       },
     ])
     .select('uuid')
     .single();
   if (error) throw new Error(`erro ao criar a administradora (${error.code || 'sem código'})`);
+  const { error: e2 } = await supabase.from('usuarios').insert([
+    {
+      id: data.uuid,
+      empresa_uuid: data.uuid,
+      nome: nomeUsuarioLimpo,
+      email: cripto.cifrar(emailLimpo, { tabela: 'usuarios', coluna: 'email' }),
+      email_hash: cripto.indiceEmail(emailLimpo),
+      senha: senhaHash,
+      perfil: 'admin',
+      dono: true,
+      convite_pendente: false,
+    },
+  ]);
+  if (e2) {
+    throw new Error(
+      `a empresa ${data.uuid} foi criada, mas o usuário proprietário não (${e2.code || 'sem código'}): ` +
+        'rode migrar-usuarios --aplicar para criá-lo'
+    );
+  }
   return { criada: true, uuid: data.uuid };
+}
+
+/* ------------------------------------------------------------------ */
+/* migrar-usuarios (012)                                               */
+/* ------------------------------------------------------------------ */
+
+const COLUNAS_EMPRESA_MIGRACAO =
+  'id, uuid, nome, email, email_hash, senha, destinataria, convite_pendente, convite_enviado_em, idioma, email_mensagens';
+
+/**
+ * Cria o usuário proprietário de cada empresa que ainda não tem um usuário com `id = empresas.uuid`
+ * (server/usuario-proprietario.js: e-mail decifrado do AAD de empresas e cifrado com o de usuarios, mesmo hash, mesma
+ * senha). Idempotente: insere com `on conflict (id) do nothing` e nunca mexe num usuário existente. Empresa sem e-mail,
+ * sem hash (rode o backfill antes) ou sem senha é pulada e listada (uuid e motivo; nunca o e-mail).
+ *
+ * Devolve `{ empresas, existentes, aMigrar, migradas, puladas: [{ uuid, nome, motivo }], semProprietario }`
+ * (`semProprietario`: empresas sem usuário dono depois do que foi feito; na prévia, as que ficariam).
+ */
+export async function migrarUsuarios({ supabase, cripto, aplicar = false, lote = 200 }) {
+  await conferirImpressoes(supabase, cripto);
+  const ids = new Set();
+  const donos = new Set();
+  for await (const u of linhasDe(supabase, 'usuarios', lote, 'id, empresa_uuid, dono')) {
+    ids.add(String(u.id));
+    if (u.dono) donos.add(String(u.empresa_uuid));
+  }
+
+  const resumo = { empresas: 0, existentes: 0, aMigrar: 0, migradas: 0, puladas: [], semProprietario: 0 };
+  const novas = [];
+  const todas = [];
+  for await (const empresa of linhasDe(supabase, 'empresas', lote, COLUNAS_EMPRESA_MIGRACAO)) {
+    resumo.empresas++;
+    todas.push(String(empresa.uuid));
+    if (ids.has(String(empresa.uuid))) {
+      resumo.existentes++;
+      continue;
+    }
+    const r = usuarioProprietarioDe(empresa, cripto);
+    if (r.motivo) {
+      resumo.puladas.push({ uuid: empresa.uuid, nome: empresa.nome ?? '', motivo: r.motivo });
+      continue;
+    }
+    novas.push(r.linha);
+  }
+  resumo.aMigrar = novas.length;
+
+  if (aplicar) {
+    for (let i = 0; i < novas.length; i += lote) {
+      const { data, error } = await supabase
+        .from('usuarios')
+        .upsert(novas.slice(i, i + lote), { onConflict: 'id', ignoreDuplicates: true })
+        .select('id, empresa_uuid');
+      if (error) throw new Error(`erro ao inserir usuários (${error.code || 'sem código'})`);
+      resumo.migradas += data?.length ?? 0;
+      for (const u of data ?? []) donos.add(String(u.empresa_uuid));
+    }
+  } else {
+    for (const u of novas) donos.add(String(u.empresa_uuid));
+  }
+  resumo.semProprietario = todas.filter((uuid) => !donos.has(uuid)).length;
+  return resumo;
+}
+
+/* ------------------------------------------------------------------ */
+/* Contas e período de teste (013)                                     */
+/* ------------------------------------------------------------------ */
+
+export const PLANOS = ['teste', 'gratis', 'starter', 'pro', 'enterprise'];
+/** Mínimo de dias para limpar cadastros não confirmados: o link de confirmação vale 7 dias. */
+export const DIAS_MINIMOS_LIMPEZA = 8;
+const DIA_MS = 24 * 60 * 60 * 1000;
+
+/** `ana@x.com` → `an***@x.com` (os scripts nunca imprimem um e-mail inteiro). */
+const mascarar = (email) => {
+  const v = String(email ?? '');
+  const i = v.lastIndexOf('@');
+  return i < 0 ? '***' : `${v.slice(0, Math.min(2, i))}***${v.slice(i)}`;
+};
+
+/** Estado como o da sessao_usuario (013): ativa | teste | expirada. */
+export function estadoDe(empresa, agora = new Date()) {
+  const ate = empresa.acesso_ate ? new Date(empresa.acesso_ate).getTime() : null;
+  if (ate !== null && ate <= agora.getTime()) return 'expirada';
+  if (empresa.plano === 'teste' && ate !== null) return 'teste';
+  return 'ativa';
+}
+
+/** Empresa do usuário com esse e-mail (pelo email_hash, como o login). */
+async function empresaPorEmailDeUsuario(supabase, cripto, email) {
+  const { data: us, error } = await supabase
+    .from('usuarios')
+    .select('id, empresa_uuid')
+    .in('email_hash', cripto.indicesEmailParaBusca(normalizarEmail(email ?? '')))
+    .limit(2);
+  if (error) throw new Error(`erro ao buscar o usuário (${error.code || 'sem código'})`);
+  if (us?.length !== 1) throw new Error('nenhum usuário com esse e-mail');
+  const { data: e, error: e2 } = await supabase
+    .from('empresas')
+    .select('uuid, nome, destinataria, plano, acesso_ate, origem')
+    .eq('uuid', us[0].empresa_uuid)
+    .maybeSingle();
+  if (e2) throw new Error(`erro ao buscar a empresa (${e2.code || 'sem código'})`);
+  if (!e) throw new Error('a empresa desse usuário não existe');
+  return e;
+}
+
+/**
+ * Reativa ou estende uma Administradora (liberar_conta): `--email` de qualquer usuário dela, `--plano`, e `--ate
+ * AAAA-MM-DD` (até o fim desse dia no horário de Brasília) ou `--sem-limite`. Cliente = erro (libere a Administradora
+ * dele). Vale na hora: a sessão relê o estado a cada requisição.
+ */
+export async function liberarConta({
+  supabase,
+  cripto,
+  email,
+  plano,
+  ate,
+  semLimite = false,
+  aplicar = false,
+  agora = new Date(),
+}) {
+  if (!PLANOS.includes(plano)) throw new Error(`informe --plano (${PLANOS.join(' | ')})`);
+  if (Boolean(ate) === Boolean(semLimite)) throw new Error('informe --ate AAAA-MM-DD ou --sem-limite (um dos dois)');
+  let acessoAte = null;
+  if (ate) {
+    if (!/^\d{4}-\d{2}-\d{2}$/.test(ate)) throw new Error('--ate no formato AAAA-MM-DD');
+    const data = new Date(`${ate}T23:59:59.999-03:00`);
+    if (Number.isNaN(data.getTime())) throw new Error('--ate inválido');
+    if (data.getTime() <= agora.getTime()) throw new Error('--ate no passado: a conta continuaria expirada');
+    acessoAte = data.toISOString();
+  }
+  const empresa = await empresaPorEmailDeUsuario(supabase, cripto, email);
+  if (empresa.destinataria !== true) {
+    throw new Error('esse e-mail é de um usuário de cliente: libere a Administradora dele');
+  }
+  const resultado = {
+    uuid: empresa.uuid,
+    nome: empresa.nome ?? '',
+    antes: { plano: empresa.plano ?? null, acessoAte: empresa.acesso_ate ?? null, estado: estadoDe(empresa, agora) },
+    depois: { plano, acessoAte },
+    aplicado: false,
+  };
+  if (!aplicar) return resultado;
+  const { error } = await supabase.rpc('liberar_conta', { p_empresa: empresa.uuid, p_plano: plano, p_ate: acessoAte });
+  if (error) throw new Error(`erro ao liberar a conta (${error.code || 'sem código'})`);
+  return { ...resultado, aplicado: true };
+}
+
+/**
+ * Administradoras com origem, plano, prazo, estado, usuários, clientes e criada em; o e-mail do proprietário mascarado.
+ * Filtros: `testes` (em teste), `expiradas`, `naoConfirmadas` (cadastros pelo site com o proprietário ainda pendente).
+ */
+export async function listarContas({
+  supabase,
+  cripto,
+  testes,
+  expiradas,
+  naoConfirmadas,
+  lote = 200,
+  agora = new Date(),
+}) {
+  const empresas = [];
+  const clientes = new Map();
+  const cols = 'id, uuid, nome, destinataria, empresaPai_uuid, origem, plano, acesso_ate, created_at';
+  for await (const e of linhasDe(supabase, 'empresas', lote, cols)) {
+    if (e.destinataria === true) empresas.push(e);
+    else if (e.empresaPai_uuid) clientes.set(e.empresaPai_uuid, (clientes.get(e.empresaPai_uuid) ?? 0) + 1);
+  }
+  const usuarios = new Map();
+  for await (const u of linhasDe(supabase, 'usuarios', lote, 'id, empresa_uuid, email, dono, convite_pendente')) {
+    const item = usuarios.get(u.empresa_uuid) ?? { total: 0, dono: null };
+    item.total++;
+    if (u.dono) item.dono = u;
+    usuarios.set(u.empresa_uuid, item);
+  }
+  return empresas
+    .map((e) => {
+      const u = usuarios.get(e.uuid);
+      const email = u?.dono
+        ? cripto.decifrar(u.dono.email, { tabela: 'usuarios', coluna: 'email', id: u.dono.id })
+        : null;
+      return {
+        uuid: e.uuid,
+        nome: e.nome ?? '',
+        email: email ? mascarar(email) : '-',
+        origem: e.origem ?? 'manual',
+        plano: e.plano ?? null,
+        acessoAte: e.acesso_ate ?? null,
+        estado: estadoDe(e, agora),
+        confirmada: !(u?.dono?.convite_pendente === true),
+        usuarios: u?.total ?? 0,
+        clientes: clientes.get(e.uuid) ?? 0,
+        criadaEm: e.created_at ?? null,
+      };
+    })
+    .filter((c) => !testes || c.estado === 'teste')
+    .filter((c) => !expiradas || c.estado === 'expirada')
+    .filter((c) => !naoConfirmadas || (c.origem === 'cadastro' && !c.confirmada))
+    .sort((a, b) => String(a.criadaEm).localeCompare(String(b.criadaEm)));
+}
+
+/**
+ * Apaga cadastros pelo site NUNCA confirmados: Administradora com origem 'cadastro', em teste sem prazo começado, sem
+ * clientes, com todos os usuários pendentes e o último link (ou a criação) há mais de `dias` dias (mínimo 8: o link vale
+ * 7). Os usuários saem junto (on delete cascade). Sem --aplicar só lista.
+ */
+export async function limparCadastros({ supabase, dias = 30, aplicar = false, lote = 200, agora = new Date() }) {
+  if (!Number.isInteger(dias) || dias < DIAS_MINIMOS_LIMPEZA) {
+    throw new Error(`--dias precisa ser um inteiro de pelo menos ${DIAS_MINIMOS_LIMPEZA} (o link vale 7 dias)`);
+  }
+  const limite = agora.getTime() - dias * DIA_MS;
+  const candidatas = new Map();
+  const comClientes = new Set();
+  const cols = 'id, uuid, nome, destinataria, empresaPai_uuid, origem, plano, acesso_ate, created_at';
+  for await (const e of linhasDe(supabase, 'empresas', lote, cols)) {
+    if (e.empresaPai_uuid) comClientes.add(String(e.empresaPai_uuid));
+    if (
+      e.destinataria === true &&
+      e.origem === 'cadastro' &&
+      e.plano === 'teste' &&
+      !e.acesso_ate &&
+      new Date(e.created_at).getTime() < limite
+    ) {
+      candidatas.set(String(e.uuid), {
+        uuid: e.uuid,
+        nome: e.nome ?? '',
+        criadaEm: e.created_at,
+        ok: true,
+        temDono: false,
+      });
+    }
+  }
+  for await (const u of linhasDe(
+    supabase,
+    'usuarios',
+    lote,
+    'id, empresa_uuid, dono, convite_pendente, convite_enviado_em'
+  )) {
+    const c = candidatas.get(String(u.empresa_uuid));
+    if (!c) continue;
+    if (u.dono) c.temDono = true;
+    const envio = u.convite_enviado_em ? new Date(u.convite_enviado_em).getTime() : 0;
+    if (u.convite_pendente !== true || envio >= limite) c.ok = false;
+  }
+  const apagar = [...candidatas.values()].filter((c) => c.ok && c.temDono && !comClientes.has(String(c.uuid)));
+  const resultado = { candidatas: apagar.map(({ uuid, nome, criadaEm }) => ({ uuid, nome, criadaEm })), apagadas: 0 };
+  if (!aplicar || !apagar.length) return resultado;
+  for (const c of apagar) {
+    const { data, error } = await supabase
+      .from('empresas')
+      .delete()
+      .eq('uuid', c.uuid)
+      .eq('origem', 'cadastro')
+      .eq('destinataria', true)
+      .is('acesso_ate', null)
+      .select('uuid');
+    if (error) throw new Error(`erro ao apagar ${c.uuid} (${error.code || 'sem código'})`);
+    resultado.apagadas += data?.length ?? 0;
+  }
+  return resultado;
 }
 
 /* ------------------------------------------------------------------ */
@@ -348,6 +648,14 @@ function lerArgs(argv) {
     else if (a === '--lote') opcoes.lote = Number(resto[++i]);
     else if (a === '--nome') opcoes.nome = resto[++i];
     else if (a === '--email') opcoes.email = resto[++i];
+    else if (a === '--nome-usuario') opcoes.nomeUsuario = resto[++i];
+    else if (a === '--plano') opcoes.plano = resto[++i];
+    else if (a === '--ate') opcoes.ate = resto[++i];
+    else if (a === '--sem-limite') opcoes.semLimite = true;
+    else if (a === '--testes') opcoes.testes = true;
+    else if (a === '--expiradas') opcoes.expiradas = true;
+    else if (a === '--nao-confirmadas') opcoes.naoConfirmadas = true;
+    else if (a === '--dias') opcoes.dias = Number(resto[++i]);
     else throw new Error(`opção desconhecida: ${a}`);
   }
   if (!Number.isInteger(opcoes.lote) || opcoes.lote < 1 || opcoes.lote > 1000) throw new Error('--lote de 1 a 1000');
@@ -398,6 +706,10 @@ async function main() {
     'reindexar',
     'criar-administradora',
     'decifrar-tudo',
+    'migrar-usuarios',
+    'liberar-conta',
+    'listar-contas',
+    'limpar-cadastros',
   ];
   if (!COMANDOS.includes(comando)) {
     console.error(`Uso: npm run cripto -- <${COMANDOS.join('|')}> [--aplicar] (ver docs/cripto.md)`);
@@ -483,6 +795,62 @@ async function main() {
     case 'decifrar-tudo':
       imprimirResumo(await decifrarTudo(ctx), opcoes.aplicar);
       break;
+    case 'migrar-usuarios': {
+      const r = await migrarUsuarios(ctx);
+      console.log(
+        `empresas: ${r.empresas}; já com proprietário (id = uuid): ${r.existentes}; ` +
+          (opcoes.aplicar ? `migradas: ${r.migradas} de ${r.aMigrar}` : `a migrar: ${r.aMigrar} (prévia)`)
+      );
+      if (r.puladas.length) {
+        console.log(`\nPuladas (${r.puladas.length}):`);
+        for (const p of r.puladas) {
+          const motivo = {
+            sem_email: 'sem e-mail',
+            sem_hash: 'sem email_hash: rode o backfill antes',
+            sem_senha: 'sem senha',
+          }[p.motivo];
+          console.log(`  ${p.uuid} ${p.nome}: ${motivo ?? p.motivo}`);
+        }
+      }
+      console.log(`\nEmpresas sem proprietário${opcoes.aplicar ? '' : ' (depois de aplicar)'}: ${r.semProprietario}`);
+      if (!opcoes.aplicar) console.log('\nPrévia: nada foi gravado. Rode de novo com --aplicar.');
+      if (opcoes.aplicar && r.semProprietario > 0) process.exit(1);
+      break;
+    }
+    case 'liberar-conta': {
+      const r = await liberarConta(ctx);
+      const prazo = (p) => `${p.plano ?? 'sem plano'}, ${p.acessoAte ?? 'sem limite'}`;
+      console.log(`${r.nome} (${r.uuid})`);
+      console.log(`  antes:  ${prazo(r.antes)} (${r.antes.estado})`);
+      console.log(`  depois: ${prazo(r.depois)}`);
+      console.log(
+        r.aplicado
+          ? '\nConta liberada: vale na próxima requisição.'
+          : '\nPrévia: nada foi gravado. Rode de novo com --aplicar.'
+      );
+      break;
+    }
+    case 'listar-contas': {
+      const lista = await listarContas(ctx);
+      for (const c of lista) {
+        console.log(
+          `${c.uuid}  ${c.nome}  ${c.email}  origem=${c.origem}  plano=${c.plano ?? '-'}  ate=${c.acessoAte ?? 'sem limite'}  ` +
+            `estado=${c.estado}${c.confirmada ? '' : ' (não confirmada)'}  usuarios=${c.usuarios}  clientes=${c.clientes}  criada=${c.criadaEm}`
+        );
+      }
+      console.log(`\n${lista.length} administradora(s).`);
+      break;
+    }
+    case 'limpar-cadastros': {
+      const r = await limparCadastros({ ...ctx, dias: opcoes.dias ?? 30 });
+      for (const c of r.candidatas) console.log(`${c.uuid}  ${c.nome}  criada=${c.criadaEm}`);
+      console.log(
+        opcoes.aplicar
+          ? `\n${r.apagadas} cadastro(s) apagado(s).`
+          : `\n${r.candidatas.length} cadastro(s) seriam apagados. Prévia: rode com --aplicar.`
+      );
+      break;
+    }
     case 'criar-administradora': {
       const r = await criarAdministradora({ ...ctx, senha });
       console.log(

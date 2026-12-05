@@ -8,6 +8,7 @@ import {
   MessagesSquare,
   RotateCw,
   TriangleAlert,
+  UserRound,
 } from 'lucide-react';
 import { Button } from '@/components/ui/button';
 import {
@@ -43,6 +44,8 @@ const MAX_COMENTARIO = 4000;
 const OCULTOS = new Set([
   'id',
   'autor',
+  // Quem abriu (012): vai no cabeçalho ("Aberto por").
+  'autorNome',
   'status',
   'script',
   'script_formato',
@@ -429,6 +432,12 @@ export function TaskDetailSheet({ task, role, open, onOpenChange, aba, onAba, on
                       {merged.empresa_origem}
                     </span>
                   )}
+                  {merged.autorNome && (
+                    <span className="inline-flex items-center gap-1.5">
+                      <UserRound className="size-4" aria-hidden="true" />
+                      {t('tarefas.detalhe.abertoPor', { nome: merged.autorNome })}
+                    </span>
+                  )}
                 </div>
               </SheetDescription>
             </>
@@ -514,7 +523,11 @@ export function TaskDetailSheet({ task, role, open, onOpenChange, aba, onAba, on
                 createdAt={merged.created_at}
                 naoLida={Boolean(merged.naoLida)}
                 isPai={isPai}
-                nomes={{ cliente: merged.empresa_origem, administradora: merged.empresa_destino }}
+                nomes={{
+                  cliente: merged.empresa_origem,
+                  administradora: merged.empresa_destino,
+                  abertoPor: merged.autorNome || null,
+                }}
                 ativa={open && ativa === 'conversa'}
               />
             )}

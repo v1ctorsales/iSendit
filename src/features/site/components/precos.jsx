@@ -150,7 +150,7 @@ export function PlanoCard({ plano, periodo, compacto = false }) {
 
       <div className="mt-auto pt-5">
         <CtaLink
-          to={contatoCom(plano.cta.interesse)}
+          to={plano.cta.to ?? contatoCom(plano.cta.interesse)}
           variant={plano.recomendado ? 'primary' : 'secondary'}
           size="default"
           className="h-10 w-full px-4 text-sm"

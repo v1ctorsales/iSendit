@@ -14,16 +14,23 @@ vi.mock('../supabase.js', async (original) => {
 });
 vi.mock('../mailer.js', async (original) => ({
   ...(await original()),
+  // Lote (012): um e-mail por destinatário, cada um passa pelo enviarEmail falso (mesma lista `emails`).
+  enviarEmails: vi.fn(async (lista) => {
+    const { enviarEmail } = await import('../mailer.js');
+    const ids = [];
+    for (const msg of lista) ids.push((await enviarEmail(msg)).id);
+    return { ids };
+  }),
   enviarEmail: vi.fn(async (msg) => {
     emails.push(msg);
     return { id: 'falso-id' };
   }),
 }));
 
-import { assinarSessao } from '../auth.js';
 import { cifrarLinha } from '../campos-cifrados.js';
 import { esquecerConferencia } from '../cripto.js';
 import { chamar } from '../test/chamar.js';
+import { proprietariosDe, tokenDe } from '../test/usuarios.js';
 import { claro, linhasCriptoChaves, textoPuroNoBanco } from '../test/cripto-banco.js';
 import account from '../../api/account.js';
 import localidades from '../../api/localidades.js';
@@ -43,7 +50,7 @@ const EMPRESAS = {
   filhaA: { id: 3, uuid: FILHA_A, nome: 'Cliente A', email: 'a@filha', destinataria: false, empresaPai_uuid: PAI_A },
   filhaB: { id: 4, uuid: FILHA_B, nome: 'Cliente B', email: 'b@filha', destinataria: false, empresaPai_uuid: PAI_B },
 };
-const token = Object.fromEntries(Object.entries(EMPRESAS).map(([k, e]) => [k, assinarSessao(e)]));
+const token = Object.fromEntries(Object.entries(EMPRESAS).map(([k, e]) => [k, tokenDe(e)]));
 
 const tarefa = (id, extra) => ({
   id,
@@ -63,6 +70,9 @@ beforeEach(() => {
   db().reset({
     cripto_chaves: linhasCriptoChaves(),
     empresas: Object.values(EMPRESAS).map((e) => cifrarLinha('empresas', { ...e, senha: 'x', isDemo: false })),
+    usuarios: proprietariosDe(
+      Object.values(EMPRESAS).map((e) => cifrarLinha('empresas', { ...e, senha: 'x', isDemo: false }))
+    ),
     localidades: [
       { id: 10, nome: 'MATRIZ', empresa: PAI_A, filha_uuid: FILHA_A },
       { id: 11, nome: 'MATRIZ', empresa: PAI_B, filha_uuid: FILHA_B },
@@ -94,6 +104,11 @@ const linhaEmpresa = (uuid) =>
   db()
     .linhas('empresas')
     .find((e) => e.uuid === uuid);
+// 012: preferências (idioma, avisos) são do usuário; o proprietário tem id = uuid da empresa.
+const linhaUsuario = (id) =>
+  db()
+    .linhas('usuarios')
+    .find((u) => u.id === id);
 const eventos = (id) =>
   db()
     .linhas('tarefa_mensagens')
@@ -449,17 +464,17 @@ describe('avisos por e-mail de conversa (D.3)', () => {
   });
 
   it('preferência desligada não manda', async () => {
-    linhaEmpresa(PAI_A).email_mensagens = false;
+    linhaUsuario(PAI_A).email_mensagens = false;
     await enviar(1, 'oi', token.filhaA);
     expect(emails).toEqual([]);
     // A reserva não foi gasta: religar volta a avisar na hora.
-    linhaEmpresa(PAI_A).email_mensagens = true;
+    linhaUsuario(PAI_A).email_mensagens = true;
     await enviar(1, 'oi de novo', token.filhaA);
     expect(emails).toHaveLength(1);
   });
 
   it('no idioma do destinatário', async () => {
-    linhaEmpresa(FILHA_A).idioma = 'en';
+    linhaUsuario(FILHA_A).idioma = 'en';
     await t({ type: 'updateStatus', taskId: 1, status: 'aguardando_cliente', comentario: 'Check' }, token.paiA);
     expect(emails[0].subject).toBe('Task #1 needs your action: T-1');
     expect(emails[0].html).toContain('Settings &gt; Preferences');
@@ -486,10 +501,10 @@ describe('preferência emailMensagens', () => {
   });
 
   it('só emailMensagens, só idioma, os dois e nenhum (400)', async () => {
-    linhaEmpresa(FILHA_A).idioma = 'en';
+    linhaUsuario(FILHA_A).idioma = 'en';
     const so = await prefs({ emailMensagens: false });
     expect(so.body).toMatchObject({ emailMensagens: false, idioma: 'en' });
-    expect(linhaEmpresa(FILHA_A)).toMatchObject({ email_mensagens: false, idioma: 'en' });
+    expect(linhaUsuario(FILHA_A)).toMatchObject({ email_mensagens: false, idioma: 'en' });
 
     const idioma = await prefs({ idioma: 'pt-BR' });
     expect(idioma.body).toMatchObject({ idioma: 'pt-BR', emailMensagens: false });
@@ -506,9 +521,10 @@ describe('preferência emailMensagens', () => {
     expect(me.body.emailMensagens).toBe(true);
   });
 
-  it('grava só na empresa da sessão', async () => {
-    await prefs({ emailMensagens: false, uuid: PAI_A, empresa: PAI_A });
-    expect(linhaEmpresa(PAI_A).email_mensagens).toBeUndefined();
-    expect(linhaEmpresa(FILHA_A).email_mensagens).toBe(false);
+  it('grava só no usuário da sessão (preferência pessoal, 012)', async () => {
+    await prefs({ emailMensagens: false, uuid: PAI_A, empresa: PAI_A, id: PAI_A });
+    expect(linhaUsuario(PAI_A).email_mensagens).toBe(true);
+    expect(linhaUsuario(FILHA_A).email_mensagens).toBe(false);
+    expect(linhaEmpresa(FILHA_A).email_mensagens).toBeUndefined();
   });
 });

@@ -27,5 +27,6 @@ export default {
     generico: 'Something went wrong.',
     sessaoTerminou: 'Your session has ended. Please log in again.',
     sessaoExpirada: 'Your session has expired. Please log in again.',
+    semPermissao: "Your role doesn't allow this action. Ask an Admin of your account.",
   },
 };

@@ -44,11 +44,12 @@ Gerar uma chave (PowerShell ou bash): `node -e "console.log(require('crypto').ra
 | `objetos` | `nome`, `info` | índice cego `nome_hash` |
 | `empresas` | `email` | índice cego `email_hash` |
 | `tarefa_mensagens` (011) | `texto` | mensagens e comentários de status da conversa. Nasce cifrada: CHECK `tarefa_mensagens_texto_cifrado_check` (`texto like 'enc:v%'`) já na 011 |
+| `usuarios` (012) | `email` | o login de cada pessoa. Nasce cifrada (CHECK `email like 'enc:v%'`), AAD `isendit:usuarios.email`; índice cego `email_hash` (o mesmo HMAC do e-mail de `empresas`: não depende da tabela), **único** no sistema todo |
 
 ### Fica legível (de propósito)
 
 Nomes de localidade e toda coluna `localidade`, `interfaces.nome`, `tasks.nome` (a busca da lista usa), `empresa_origem`/`empresa_destino`,
-`empresas.nome`, `status`, `type`, `nat`, `acao`, `script_formato`, `objetos.tipo`/`origem`/`tarefa_id`, datas, ids e uuids.
+`empresas.nome`, `usuarios.nome` e `autor_nome` (012: aparecem na conversa e nos e-mails), `usuarios.perfil`, `status`, `type`, `nat`, `acao`, `script_formato`, `objetos.tipo`/`origem`/`tarefa_id`, datas, ids e uuids.
 A busca de tarefas (`nome`, `localidade`, `empresa_origem`) continua no banco porque não toca campo cifrado.
 
 O mapa é **um só**: `CAMPOS` em `server/campos-cifrados.js`. Servidor, script e testes usam esse mapa. **Nenhuma escrita numa coluna de
@@ -133,8 +134,9 @@ ids e contagens.
 | `backfill [--aplicar] [--lote 200]` | confere as impressões e cifra o legado: texto puro → `enc`, hashes faltando, `mascara` → `mascara_cifrada`. Guarda otimista em cada update (se a linha mudou no meio, pula e conta: rode de novo). **Idempotente** |
 | `rotacionar [--aplicar]` | re-cifra com a chave ativa todo valor de outro `kid` |
 | `reindexar [--aplicar]` | recalcula `email_hash` e `nome_hash` com a `CRIPTO_INDICE_CHAVE` atual |
-| `criar-administradora --nome "X" --email y [--aplicar]` | cria uma Administradora (Pai) com o e-mail cifrado + hash; pede a senha no terminal (oculta, duas vezes, 6 a 200). **Depois do pós-backfill, é o único jeito**: um INSERT manual com e-mail em texto é recusado pelo CHECK |
-| `decifrar-tudo --aplicar` | reversão: decifra tudo de volta para texto puro (e a máscara para `tasks.mascara`). **Só** com o código novo fora do ar e os CHECKs do pós-backfill removidos (bloco "Reversão" de `supabase/sql/pos-backfill-cripto.sql`) e também `tarefa_mensagens_texto_cifrado_check` (`alter table public.tarefa_mensagens drop constraint tarefa_mensagens_texto_cifrado_check;`) |
+| `criar-administradora --nome "X" --email y --nome-usuario "Ana" [--aplicar]` | cria uma Administradora (Pai) com o e-mail cifrado + hash **e o usuário proprietário** dela (012: admin, `dono`, `id = uuid` da empresa, a mesma senha); pede a senha no terminal (oculta, duas vezes, 6 a 200). Recusa e-mail usado por empresa ou usuário. **Depois do pós-backfill, é o único jeito**: um INSERT manual com e-mail em texto é recusado pelo CHECK |
+| `migrar-usuarios [--aplicar] [--lote 200]` | (012) cria o usuário **proprietário** de cada empresa sem usuário com `id = empresas.uuid`: decifra `empresas.email` (AAD de empresas), cifra para `usuarios.email` (AAD de usuarios), o mesmo `email_hash` e a mesma senha. Em lotes, `on conflict (id) do nothing` (**idempotente**, nunca altera um usuário existente). Empresa sem e-mail, sem hash (rode o `backfill` antes) ou sem senha é pulada e listada (uuid, nome e motivo). Sai com código 1 se, aplicado, sobrar empresa sem proprietário. Roteiro: `docs/deploy-usuarios.md` |
+| `decifrar-tudo --aplicar` | reversão (não mexe em `usuarios`, que nasce cifrada; a reversão da 012 apaga a tabela): decifra tudo de volta para texto puro (e a máscara para `tasks.mascara`). **Só** com o código novo fora do ar e os CHECKs do pós-backfill removidos (bloco "Reversão" de `supabase/sql/pos-backfill-cripto.sql`) e também `tarefa_mensagens_texto_cifrado_check` (`alter table public.tarefa_mensagens drop constraint tarefa_mensagens_texto_cifrado_check;`) |
 
 ## Para quem mexe no código
 

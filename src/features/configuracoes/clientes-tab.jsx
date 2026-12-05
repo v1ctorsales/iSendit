@@ -1,6 +1,17 @@
 import { useCallback, useEffect, useId, useMemo, useRef, useState } from 'react';
 import { useLocation, useNavigate, useSearchParams } from 'react-router-dom';
-import { Building2, ChevronDown, ChevronRight, MapPin, Plus, Search, Settings2, Users, X } from 'lucide-react';
+import {
+  Building2,
+  ChevronDown,
+  ChevronRight,
+  MapPin,
+  Plus,
+  Search,
+  Settings2,
+  UserRound,
+  Users,
+  X,
+} from 'lucide-react';
 import { toast } from 'sonner';
 import { Badge } from '@/components/ui/badge';
 import { Button } from '@/components/ui/button';
@@ -47,6 +58,11 @@ function Linha({ cliente, onAbrir }) {
           <Badge variant={cliente.localidades.length ? 'secondary' : 'outline'} className="font-normal">
             <MapPin aria-hidden="true" />
             {t('configuracoes.informacoes.nLocalidades', { n: cliente.localidades.length })}
+          </Badge>
+          {/* Usuários que entram na conta do cliente (012). */}
+          <Badge variant="outline" className="font-normal">
+            <UserRound aria-hidden="true" />
+            {t('configuracoes.usuarios.nUsuarios', { n: Number(cliente.usuarios) || 0 })}
           </Badge>
         </div>
       </div>

@@ -9,13 +9,12 @@ import { Button } from '@/components/ui/button';
 import { Sheet, SheetContent, SheetDescription, SheetTitle } from '@/components/ui/sheet';
 import { SeletorIdioma } from '@/components/seletor-idioma';
 import { DIAS_TESTE_PRO } from '@/config/planos';
-import { EMAIL_COMERCIAL, NAV_PUBLICA, REDES, SITE, WHATSAPP_NUMERO, whatsappUrl } from '@/config/site';
+import { EMAIL_COMERCIAL, NAV_PUBLICA, REDES, ROTA_CADASTRO, SITE, WHATSAPP_NUMERO, whatsappUrl } from '@/config/site';
 import { useI18n } from '@/i18n';
 import { useRegiaoDoServidor } from '@/i18n/use-regiao-do-servidor';
 import { cn } from '@/lib/utils';
 import { Container } from './components/section';
 import { CtaLink } from './components/cta';
-import { contatoCom } from './components/cta-classes';
 
 const navLinkClass = ({ isActive }) =>
   cn(
@@ -87,7 +86,7 @@ function Header() {
           <Link to={entrar.to} className={cn(navLinkClass({ isActive: false }), 'text-foreground')}>
             {entrar.label}
           </Link>
-          <CtaLink to={contatoCom('teste-pro')} size="default" className="h-10 px-4 text-sm">
+          <CtaLink to={ROTA_CADASTRO} size="default" className="h-10 px-4 text-sm">
             {t('site.cabecalho.testarPro')}
           </CtaLink>
         </div>
@@ -134,7 +133,7 @@ function Header() {
           </nav>
           <div className="mt-auto grid gap-3 border-t p-4">
             <SeletorIdioma className="justify-center" />
-            <CtaLink to={contatoCom('teste-pro')} className="w-full">
+            <CtaLink to={ROTA_CADASTRO} className="w-full">
               {t('comum.cta.testarPro', { dias: DIAS_TESTE_PRO })}
             </CtaLink>
           </div>

@@ -9,6 +9,7 @@
  *   interfaces(uuid)         interfaces de todas as localidades
  *   objetos(uuid)            objetos de todas as localidades
  *   conversa(uuid)           as conversas (linha do tempo) de todos os chamados
+ *   usuarios(uuid)           os usuários da própria empresa e dos clientes (migration 012)
  */
 const raiz = (uuid) => ['empresa', uuid ?? null];
 
@@ -23,6 +24,9 @@ export const chaves = {
   me: (uuid) => [...raiz(uuid), 'me'],
   // Clientes da Administradora (account/listClientes).
   clientes: (uuid) => [...raiz(uuid), 'clientes'],
+  // Usuários (account/listUsuarios): 'propria' = os da empresa logada; senão o uuid do cliente (Administradora).
+  usuarios: (uuid, cliente) =>
+    cliente === undefined ? [...raiz(uuid), 'usuarios'] : [...raiz(uuid), 'usuarios', cliente ?? 'propria'],
 
   tarefas: (uuid) => [...raiz(uuid), 'tarefas'],
   listaTarefas: (uuid, { status = null, busca = '' } = {}) => [...raiz(uuid), 'tarefas', { status, busca }],

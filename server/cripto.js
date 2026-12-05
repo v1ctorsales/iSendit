@@ -111,6 +111,12 @@ export function criarCripto(config) {
     return hmacHex(chave, `objeto:${empresa}:${nome}`);
   };
 
+  /**
+   * IP do cadastro (013, `empresas.cadastro_ip_hash`): HMAC com a chave de índice e o prefixo `ip:`. Só serve para contar
+   * cadastros por IP; o IP nunca é gravado nem logado.
+   */
+  const indiceIp = (ip, chave = chaveIndice()) => hmacHex(chave, `ip:${String(ip).trim().toLowerCase()}`);
+
   return {
     config,
     cifrar,
@@ -118,13 +124,14 @@ export function criarCripto(config) {
     indiceEmail,
     indicesEmailParaBusca,
     indiceObjeto,
+    indiceIp,
     impressaoAtiva: () => impressao(chaveAtiva()),
     impressaoIndice: () => impressao(chaveIndice()),
   };
 }
 
 const padrao = criarCripto(chavesCripto);
-export const { cifrar, decifrar, indiceEmail, indicesEmailParaBusca, indiceObjeto } = padrao;
+export const { cifrar, decifrar, indiceEmail, indicesEmailParaBusca, indiceObjeto, indiceIp } = padrao;
 export const criptoPadrao = padrao;
 
 /* ------------------------------------------------------------------ */

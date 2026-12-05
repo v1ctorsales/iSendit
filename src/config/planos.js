@@ -10,7 +10,10 @@ export const MOEDAS = ['BRL', 'USD'];
 /** Anual = 10 mensalidades ("2 meses grátis"). */
 export const MESES_PAGOS_NO_ANUAL = 10;
 
-/** Dias do teste do Pro, sem cartão. Enquanto não há cadastro self-service, o CTA leva ao contato. */
+/**
+ * Dias do teste do Pro, sem cartão. O CTA do teste leva ao cadastro (/cadastro, migration 013); o servidor tem a
+ * própria constante (`DIAS_TESTE` em server/conta.js) e um teste confere que as duas são iguais.
+ */
 export const DIAS_TESTE_PRO = 14;
 
 /**
@@ -72,7 +75,8 @@ export const PLANOS = [
     historico: 'ilimitado',
     seloFeitoComIsendit: false,
     recomendado: true,
-    cta: { chave: 'testarPro', interesse: 'teste-pro' },
+    // `to`: o teste começa pelo cadastro (o interesse do contato continua para links antigos).
+    cta: { chave: 'testarPro', interesse: 'teste-pro', to: '/cadastro' },
   },
   {
     id: 'enterprise',
@@ -164,14 +168,16 @@ export const RECURSOS = [
   { id: 'historico', status: 'disponivel' },
   { id: 'filhas', status: 'disponivel' },
   { id: 'responsivo', status: 'disponivel' },
-  { id: 'usuarios', status: 'em_breve' },
+  // Desde a migration 012. Os limites `usuariosPai` dos planos ainda não são aplicados.
+  { id: 'usuarios', status: 'disponivel' },
   { id: 'aprovacao', status: 'em_breve' },
   { id: 'auditoria', status: 'em_breve' },
   { id: 'marcaPai', status: 'em_breve' },
   { id: 'dominio', status: 'em_breve' },
   { id: 'sso', status: 'em_breve' },
   { id: 'api', status: 'em_breve' },
-  { id: 'selfService', status: 'em_breve' },
+  // Desde a migration 013 (/cadastro).
+  { id: 'selfService', status: 'disponivel' },
 ];
 
 export const RECURSOS_DISPONIVEIS = RECURSOS.filter((r) => r.status === 'disponivel');

@@ -2,6 +2,11 @@ import { randomUUID } from 'node:crypto';
 import { verificarSessao } from './auth.js';
 import { variaveisFaltando } from './env.js';
 import { ehChave, idiomaDaRequisicao, msg, traduzir } from './i18n.js';
+import { exigirContaAtiva } from './conta.js';
+import { carregarSessao } from './sessao.js';
+
+/** Perfis que podem uma ação quando ela não diz (seguro por omissão: só admin). */
+export const PERFIS_PADRAO = Object.freeze(['admin']);
 
 /**
  * Erro esperado: vira `{ message, code }` com o status, sem log de erro.
@@ -62,9 +67,13 @@ function lerToken(req) {
 /**
  * Cria o handler de uma função da Vercel com várias ações escolhidas por `type` no body.
  *
- * Ação: `{ auth = true, papeis, schema, run }`
- * - `auth`: exige `Authorization: Bearer <token de sessão>` (401 se faltar, expirar ou for inválido).
- * - `papeis`: `['pai']`, `['filha']` ou os dois (403 se o papel da sessão não estiver na lista).
+ * Ação: `{ auth = true, papeis, perfis = ['admin'], contaInativa = false, schema, run }`
+ * - `auth`: exige `Authorization: Bearer <token de sessão>` (401 se faltar, expirar ou for inválido). O usuário é
+ *   carregado do banco a cada requisição (server/sessao.js): removido, senha trocada ou convite pendente = 401.
+ * - `papeis`: `['pai']`, `['filha']` ou os dois (403 `papel` se o papel da sessão não estiver na lista).
+ * - `perfis`: `['admin']` (padrão) ou `['admin', 'analista']` (403 `perfil` se o perfil do usuário não estiver).
+ * - `contaInativa`: `true` = funciona com a conta da Administradora expirada (013: `me`, preferências, os próprios
+ *   dados e a senha). Sem ela, conta expirada = 403 `conta_inativa` com `motivo` (server/conta.js).
  * - `schema`: zod; só os campos validados chegam em `input` (o resto, como uuid/empresa, é descartado).
  * - `run({ input, sessao, req, res, idioma, t })`: o retorno vira JSON 200. `idioma` vem do header
  *   `X-Idioma` (`pt-BR` | `en`, qualquer outro = pt-BR); `t(chave, vars)` = `msg(idioma, chave, vars)`.
@@ -102,11 +111,16 @@ export function defineEndpoint({ actions }) {
       if (acao.auth !== false) {
         const token = lerToken(req);
         if (!token) throw new HttpError(401, 'http.semToken', 'sem_token');
-        sessao = verificarSessao(token);
-        if (!sessao) throw new HttpError(401, 'http.sessaoInvalida', 'sessao_invalida');
+        const doToken = verificarSessao(token);
+        if (!doToken) throw new HttpError(401, 'http.sessaoInvalida', 'sessao_invalida');
+        sessao = await carregarSessao(doToken);
         if (acao.papeis && !acao.papeis.includes(sessao.papel)) {
           throw new HttpError(403, 'http.papel', 'papel');
         }
+        if (!(acao.perfis ?? PERFIS_PADRAO).includes(sessao.perfil)) {
+          throw new HttpError(403, 'http.perfil', 'perfil');
+        }
+        exigirContaAtiva(sessao, acao);
       }
 
       let input = {};

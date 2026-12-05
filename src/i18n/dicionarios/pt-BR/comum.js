@@ -28,5 +28,6 @@ export default {
     generico: 'Houve um erro.',
     sessaoTerminou: 'Sua sessão terminou. Entre novamente.',
     sessaoExpirada: 'Sua sessão expirou. Entre novamente.',
+    semPermissao: 'Seu perfil não permite esta ação. Fale com um Admin da sua conta.',
   },
 };

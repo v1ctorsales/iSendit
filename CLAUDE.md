@@ -26,7 +26,7 @@ O iSendIt é um sistema de **chamados de segurança da informação** que **gera
 | Faz | Recebe as tarefas, copia o script, muda o status. **Cadastra os clientes (convite por e-mail, migration 009)**, cadastra localidades e interfaces, **importa o config do FortiGate** e **associa cada localidade a uma Filha**. | Abre tarefas de **regra** ou **objeto** (IP, FQDN, Address Group) para uma localidade **dela** (associada pela Pai) |
 | Dono dos dados de rede | Sim (localidades, interfaces e objetos têm `empresa = uuid da pai`) | Lê via `empresaPai`, só das localidades dela: **cada localidade pertence a uma Filha** (`localidades.filha_uuid`, migration 008; sem Filha = ninguém vê) |
 
-Login = empresa: não existem usuários individuais. Não há cadastro self-service (`/signup` é só uma página de preços): as Pais são
+Login = **usuário** desde a migration 012 (`usuarios`: perfis Admin/Analista, um proprietário por empresa; a empresa continua sendo o tenant, `sessao.sub`). Antes da 012, login = empresa. Desde a 013 uma Pai pode se cadastrar em `/cadastro` (teste do Pro de 14 dias; no fim a conta fica desativada, 403 `conta_inativa`, `server/conta.js`; as antigas não têm limite). As outras Pais são
 criadas à mão e as Filhas pela Pai (Configurações > Clientes), que recebem um convite e criam a senha em `/convite`.
 No código, no banco e no token os nomes continuam Pai/Filha (`papel`, `destinataria`, `filha_uuid`); só o texto visível mudou (glossário em `docs/i18n.md`).
 
@@ -40,8 +40,9 @@ React 18 (Vite, JS) + React Router 6 + Tailwind 4 + shadcn/ui (Radix) + sonner +
 
 ```
 api/                            5 funções (backend fase 1), uma por recurso, POST { type, ... }
-  account.js                    login | forgotPassword | validateResetToken | setNewPassword | me | regiao | updatePreferencias (idioma, emailMensagens)
+  account.js                    login | forgotPassword | validateResetToken | setNewPassword | me | regiao | updatePreferencias (idioma, emailMensagens) | signup (013)
                                 listClientes | createCliente | updateCliente | resendConvite | deleteCliente | validateConvite | acceptConvite
+                                listUsuarios | createUsuario | updateUsuario | resendConviteUsuario | deleteUsuario | updateMeusDados | changePassword
   tasks.js                      list | get | createRegra | createObjeto | updateStatus (+ comentario) | delete | mensagens | enviarMensagem | marcarLida
   localidades.js                list | create | update (nome + Filha) | rename | delete | import (config FortiGate em JSON)
   interfaces.js                 list | create | rename | delete
@@ -52,8 +53,8 @@ server/                         código compartilhado (fora de /api: não vira f
   fortios/{script,parser}.js (script em texto puro e escapado), actions/*.js
   cripto.js (AES-256-GCM, índices cegos, impressões), cripto-chaves.js (env CRIPTO_*), campos-cifrados.js (CAMPOS,
   cifrarLinha/decifrarLinha/paraGravar), empresas-por-email.js (busca por email_hash + legado)
-scripts/cripto.mjs              npm run cripto -- registrar-chaves | verificar | backfill | rotacionar | reindexar | criar-administradora | decifrar-tudo
-supabase/migrations/            001 índices, 002 integridade, 003 colunas, 004 funções (aplicadas em 02/12/2026), 005 idioma, 007 localidades_filhas (aplicada), 008 uma Filha por localidade, 009 clientes e convite (as duas aplicadas), 010 criptografia de campos (antes do deploy dela: `docs/deploy-cripto.md`), 011 chamados: número, conversa, aguardando_cliente (depois da 010, antes do deploy: `docs/deploy-chamados.md`)
+scripts/cripto.mjs              npm run cripto -- registrar-chaves | verificar | backfill | rotacionar | reindexar | criar-administradora | decifrar-tudo | migrar-usuarios | liberar-conta | listar-contas | limpar-cadastros
+supabase/migrations/            001 índices, 002 integridade, 003 colunas, 004 funções (aplicadas em 02/12/2026), 005 idioma, 007 localidades_filhas (aplicada), 008 uma Filha por localidade, 009 clientes e convite (as duas aplicadas), 010 criptografia de campos (antes do deploy dela: `docs/deploy-cripto.md`), 011 chamados: número, conversa, aguardando_cliente (depois da 010, antes do deploy: `docs/deploy-chamados.md`), 012 usuários por empresa (depois da 011, antes do script `migrar-usuarios` e do deploy: `docs/deploy-usuarios.md`), 013 cadastro pelo site e teste do Pro (depois da 012 e do `migrar-usuarios`, antes do deploy: mesmo roteiro)
 supabase/sql/pos-deploy-rls.sql liga o RLS: só depois do deploy; pos-deploy-localidades-filhas.sql apaga a tabela N:N da 007;
                                 pos-backfill-cripto.sql (CHECKs de valor cifrado): só depois do backfill conferido
 src/

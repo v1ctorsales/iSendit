@@ -15,8 +15,9 @@ const ICONES_DESTAQUES = [Workflow, Terminal, ShieldCheck];
  * Layout das telas públicas de acesso (login, redefinição de senha).
  * Desktop: painel da marca à esquerda + conteúdo à direita. Celular: uma coluna com o logo no topo.
  * O seletor de idioma fica discreto no canto superior direito.
+ * `painel`: conteúdo do painel da marca no lugar da frase e dos destaques (o /cadastro mostra o que vem no teste).
  */
-export function AuthLayout({ children }) {
+export function AuthLayout({ children, painel }) {
   const { t } = useI18n();
   const paginaInicial = t('comum.site.paginaInicial', { nome: SITE.nome });
   return (
@@ -27,24 +28,26 @@ export function AuthLayout({ children }) {
         <Link to="/" className="self-start rounded-md outline-none focus-visible:ring-[3px] focus-visible:ring-ring/50">
           <Logo title={paginaInicial} className="h-10 text-[#2a1236] dark:text-[#f2eef6]" />
         </Link>
-        <div className="max-w-md space-y-6">
-          <p className="text-3xl leading-tight font-semibold text-[#4a1d63] dark:text-[#ecdcf7]">
-            {t('auth.layout.frase')}
-          </p>
-          <ul className="space-y-4">
-            {t('auth.layout.destaques').map((text, i) => {
-              const Icon = ICONES_DESTAQUES[i];
-              return (
-                <li key={text} className="flex items-start gap-3 text-sm text-[#4a1d63]/90 dark:text-[#ecdcf7]/85">
-                  <span className="mt-0.5 flex size-8 shrink-0 items-center justify-center rounded-md bg-white/70 text-primary-hover dark:bg-white/10 dark:text-primary">
-                    <Icon className="size-4" aria-hidden="true" />
-                  </span>
-                  <span className="pt-1.5">{text}</span>
-                </li>
-              );
-            })}
-          </ul>
-        </div>
+        {painel ?? (
+          <div className="max-w-md space-y-6">
+            <p className="text-3xl leading-tight font-semibold text-[#4a1d63] dark:text-[#ecdcf7]">
+              {t('auth.layout.frase')}
+            </p>
+            <ul className="space-y-4">
+              {t('auth.layout.destaques').map((text, i) => {
+                const Icon = ICONES_DESTAQUES[i];
+                return (
+                  <li key={text} className="flex items-start gap-3 text-sm text-[#4a1d63]/90 dark:text-[#ecdcf7]/85">
+                    <span className="mt-0.5 flex size-8 shrink-0 items-center justify-center rounded-md bg-white/70 text-primary-hover dark:bg-white/10 dark:text-primary">
+                      <Icon className="size-4" aria-hidden="true" />
+                    </span>
+                    <span className="pt-1.5">{text}</span>
+                  </li>
+                );
+              })}
+            </ul>
+          </div>
+        )}
         <p className="text-xs text-[#4a1d63]/70 dark:text-[#ecdcf7]/60">{t('auth.layout.rodape')}</p>
       </aside>
 

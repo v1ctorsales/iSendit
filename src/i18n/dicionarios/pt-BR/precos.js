@@ -49,14 +49,20 @@ export default {
       titulo: 'Funciona no celular, com tema escuro',
       texto: 'Interface responsiva, com tema claro e escuro.',
     },
-    usuarios: { titulo: 'Vários usuários por empresa' },
+    usuarios: {
+      titulo: 'Vários usuários por empresa',
+      texto: 'Cada pessoa entra com o próprio e-mail, como Admin ou Analista, e assina as mensagens dos chamados.',
+    },
     aprovacao: { titulo: 'Aprovação antes de aplicar' },
     auditoria: { titulo: 'Exportação de auditoria (CSV/PDF)' },
     marcaPai: { titulo: 'Logo e cores da administradora na tela do cliente' },
     dominio: { titulo: 'Domínio próprio' },
     sso: { titulo: 'SSO' },
     api: { titulo: 'API' },
-    selfService: { titulo: 'Cadastro e teste self-service' },
+    selfService: {
+      titulo: 'Cadastro e teste self-service',
+      texto: 'Crie a conta da administradora pelo site e teste o Pro sem falar com ninguém.',
+    },
   },
   promo: {
     titulo: 'Oferta de fundadores',

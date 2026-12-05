@@ -1,6 +1,6 @@
-import { useEffect, useState } from 'react';
+import { Suspense, lazy, useEffect, useState } from 'react';
 import { Link, Outlet, useLocation, useMatch } from 'react-router-dom';
-import { LogOut, Menu, PanelLeftClose, PanelLeftOpen } from 'lucide-react';
+import { LogOut, Menu, PanelLeftClose, PanelLeftOpen, SlidersHorizontal } from 'lucide-react';
 import { useAuth } from '@/contexts/AuthContext';
 import { useMe } from '@/features/conta/queries';
 import { useI18n } from '@/i18n';
@@ -10,7 +10,30 @@ import { Tooltip, TooltipContent, TooltipTrigger } from '@/components/ui/tooltip
 import { cn } from '@/lib/utils';
 import { Logo } from '@/components/brand/logo';
 import '@/i18n/textos-app';
+import { PageContainer, PageHeader } from './page-header';
 import { navItemsFor } from './nav-items';
+import { ContaInativa, FaixaTeste, PrimeirosPassos } from './conta-avisos';
+import { PrimeiroAcessoNome } from './primeiro-acesso-nome';
+
+// Conta inativa (013): só as Preferências continuam; carregadas só quando abertas nesse estado.
+const PreferenciasTab = lazy(() =>
+  import('@/features/configuracoes/preferencias-tab').then((m) => ({ default: m.PreferenciasTab }))
+);
+
+/** Menu com a conta inativa: só Preferências (e Sair, no rodapé). */
+const ITENS_CONTA_INATIVA = [{ to: '/configuracoes', chave: 'preferencias', icon: SlidersHorizontal }];
+
+function PreferenciasContaInativa() {
+  const { t } = useI18n();
+  return (
+    <PageContainer size="md">
+      <PageHeader title={t('app.nav.itens.preferencias')} />
+      <Suspense fallback={null}>
+        <PreferenciasTab />
+      </Suspense>
+    </PageContainer>
+  );
+}
 
 const COLLAPSED_KEY = 'isendit-sidebar-collapsed';
 
@@ -78,11 +101,11 @@ function NavItem({ item, classes, onNavigate }) {
   );
 }
 
-function SidebarNav({ mode, collapsed = false, onToggleCollapsed, onNavigate }) {
+function SidebarNav({ mode, collapsed = false, inativa = false, onToggleCollapsed, onNavigate }) {
   const { role, logout } = useAuth();
   const { t } = useI18n();
   const classes = railClasses(mode, collapsed);
-  const items = navItemsFor(role);
+  const items = inativa ? ITENS_CONTA_INATIVA : navItemsFor(role);
 
   return (
     <div className="flex h-full flex-col gap-2 bg-sidebar text-sidebar-foreground">
@@ -198,7 +221,7 @@ export function AppShell() {
   // Valida a sessão do localStorage em segundo plano (o app já abriu): um 401 aqui dispara
   // `auth:expired` e o AuthContext faz logout. Os dados ficam em cache para a aba Informações.
   const me = useMe();
-  const { idioma, setIdiomaDaEmpresa } = useAuth();
+  const { idioma, setIdiomaDaEmpresa, atualizarUsuario, conta: contaDaSessao, atualizarConta, role } = useAuth();
   const { t } = useI18n();
   const [collapsed, setCollapsed] = useState(readCollapsed);
 
@@ -208,6 +231,30 @@ export function AppShell() {
   useEffect(() => {
     if (idiomaDoServidor !== undefined && idiomaDoServidor !== idioma) setIdiomaDaEmpresa(idiomaDoServidor);
   }, [idiomaDoServidor, idioma, setIdiomaDaEmpresa]);
+
+  // Usuário logado (012): o perfil ou o nome podem ter mudado desde o login (outro Admin trocou, ou a pessoa salvou o
+  // nome em outra aba). O `me` é a verdade; a sessão acompanha (menus e abas por perfil).
+  const usuarioDoServidor = me.data?.usuario;
+  useEffect(() => {
+    if (usuarioDoServidor) {
+      atualizarUsuario({
+        nome: usuarioDoServidor.nome,
+        perfil: usuarioDoServidor.perfil,
+        dono: usuarioDoServidor.dono,
+      });
+    }
+  }, [usuarioDoServidor, atualizarUsuario]);
+  // Estado da conta (013): o do `me` é a verdade; antes dele chegar, o do login (sessão).
+  const contaDoServidor = me.data?.conta;
+  useEffect(() => {
+    if (contaDoServidor !== undefined) atualizarConta(contaDoServidor);
+  }, [contaDoServidor, atualizarConta]);
+  const conta = me.data ? (contaDoServidor ?? null) : contaDaSessao;
+  const inativa = conta?.estado === 'expirada';
+
+  // Primeiro acesso sem nome (usuários migrados): pede o nome antes de seguir.
+  const semNome = Boolean(usuarioDoServidor) && !usuarioDoServidor.nome;
+
   const [mobileOpen, setMobileOpen] = useState(false);
   const location = useLocation();
 
@@ -252,7 +299,7 @@ export function AppShell() {
         <SheetContent side="left" className="w-72 max-w-[85vw] gap-0 p-0 md:hidden">
           <SheetTitle className="sr-only">{t('app.nav.menu')}</SheetTitle>
           <SheetDescription className="sr-only">{t('app.nav.menuDescricao')}</SheetDescription>
-          <SidebarNav mode="sheet" onNavigate={() => setMobileOpen(false)} />
+          <SidebarNav mode="sheet" inativa={inativa} onNavigate={() => setMobileOpen(false)} />
         </SheetContent>
       </Sheet>
 
@@ -264,7 +311,12 @@ export function AppShell() {
           collapsed ? 'lg:w-16' : 'lg:w-60'
         )}
       >
-        <SidebarNav mode="rail" collapsed={collapsed} onToggleCollapsed={() => setCollapsed((c) => !c)} />
+        <SidebarNav
+          mode="rail"
+          collapsed={collapsed}
+          inativa={inativa}
+          onToggleCollapsed={() => setCollapsed((c) => !c)}
+        />
       </aside>
 
       {/* Conteúdo: começa depois da sidebar */}
@@ -275,8 +327,22 @@ export function AppShell() {
           collapsed ? 'lg:pl-16' : 'lg:pl-60'
         )}
       >
-        <Outlet />
+        {inativa ? (
+          location.pathname === '/configuracoes' ? (
+            <PreferenciasContaInativa />
+          ) : (
+            <ContaInativa conta={conta} />
+          )
+        ) : (
+          <>
+            {/* Faixa do teste: só os usuários da Administradora (os clientes não veem). */}
+            {role === 'pai' && <FaixaTeste conta={conta} />}
+            {role === 'pai' && location.pathname === '/tarefas' && <PrimeirosPassos />}
+            <Outlet />
+          </>
+        )}
       </main>
+      <PrimeiroAcessoNome open={semNome} />
     </div>
   );
 }

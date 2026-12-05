@@ -30,8 +30,10 @@ function Conteudo({ onClose, onCriado }) {
   const c = (chave, vars) => t(`configuracoes.clientes.${chave}`, vars);
   const base = useId();
   const nomeRef = useRef(null);
+  const responsavelRef = useRef(null);
   const emailRef = useRef(null);
   const [nome, setNome] = useState('');
+  const [responsavel, setResponsavel] = useState('');
   const [email, setEmail] = useState('');
   const [idiomaConvite, setIdiomaConvite] = useState(idioma === 'en' ? 'en' : 'pt-BR');
   const [erros, setErros] = useState({});
@@ -44,12 +46,19 @@ function Conteudo({ onClose, onCriado }) {
     if (isPending) return;
     const e = {};
     if (!nome.trim()) e.nome = c('informeNome');
+    if (!responsavel.trim()) e.responsavel = c('informeResponsavel');
     if (!emailValido(email)) e.email = c('informeEmail');
     setErros(e);
     if (e.nome) return nomeRef.current?.focus();
+    if (e.responsavel) return responsavelRef.current?.focus();
     if (e.email) return emailRef.current?.focus();
     try {
-      const data = await criar({ nome: nome.trim(), email: email.trim(), idioma: idiomaConvite });
+      const data = await criar({
+        nome: nome.trim(),
+        nomeResponsavel: responsavel.trim(),
+        email: email.trim(),
+        idioma: idiomaConvite,
+      });
       onCriado(data);
     } catch (err) {
       // 409 (e-mail em uso) e validação do e-mail vão para o campo E-mail; o resto, para o rodapé do formulário.
@@ -94,8 +103,40 @@ function Conteudo({ onClose, onCriado }) {
       </div>
 
       <div className="grid gap-2">
+        <Label htmlFor={`${base}-responsavel`}>
+          {c('responsavel')}
+          <span className="text-destructive" aria-hidden="true">
+            *
+          </span>
+        </Label>
+        <Input
+          ref={responsavelRef}
+          id={`${base}-responsavel`}
+          value={responsavel}
+          maxLength={MAX_NOME_CLIENTE}
+          onChange={(e) => {
+            setResponsavel(e.target.value);
+            limpar('responsavel');
+          }}
+          placeholder={c('responsavelPlaceholder')}
+          autoComplete="off"
+          required
+          aria-invalid={Boolean(erros.responsavel) || undefined}
+          aria-describedby={erros.responsavel ? `${base}-responsavel-erro` : `${base}-responsavel-ajuda`}
+          className="h-11 sm:h-10"
+        />
+        {erros.responsavel ? (
+          <Erro id={`${base}-responsavel-erro`}>{erros.responsavel}</Erro>
+        ) : (
+          <p id={`${base}-responsavel-ajuda`} className="text-xs text-muted-foreground">
+            {c('responsavelAjuda')}
+          </p>
+        )}
+      </div>
+
+      <div className="grid gap-2">
         <Label htmlFor={`${base}-email`}>
-          {c('email')}
+          {c('emailResponsavel')}
           <span className="text-destructive" aria-hidden="true">
             *
           </span>
@@ -171,7 +212,8 @@ function Conteudo({ onClose, onCriado }) {
 }
 
 /**
- * "Adicionar cliente": nome, e-mail (o login) e idioma do convite. Criado, fecha e chama `onCriado(resposta)`
+ * "Adicionar cliente": nome, responsável (o proprietário da conta do cliente, 012), e-mail dele (o login) e idioma do
+ * convite. Criado, fecha e chama `onCriado(resposta)`
  * (a aba mostra o toast do convite e abre o painel do cliente em Localidades).
  */
 export function AdicionarClienteDialog({ open, onOpenChange, onCriado }) {

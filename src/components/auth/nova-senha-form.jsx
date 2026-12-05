@@ -22,11 +22,21 @@ function Regra({ ok, children }) {
 }
 
 /**
- * Nova senha + confirmação, com as regras à vista (redefinir senha e aceitar convite).
+ * Nova senha + confirmação, com as regras à vista (redefinir senha, aceitar convite e trocar a senha logado).
  * `onSubmit(senha)`: async; se lançar, o formulário volta a aceitar envio (a tela mostra o erro).
- * `antes`: campos extras no topo (ex.: o e-mail só leitura do convite).
+ * `antes`: campos extras no topo (ex.: o e-mail só leitura do convite, o nome, a senha atual). Com campos que a pessoa
+ * preenche antes, `focarSenha={false}` (o foco fica no primeiro deles) e `extrasValidos` diz se eles estão prontos.
  */
-export function NovaSenhaForm({ idPrefix, onSubmit, rotuloEnviar, rotuloEnviando, antes, depois }) {
+export function NovaSenhaForm({
+  idPrefix,
+  onSubmit,
+  rotuloEnviar,
+  rotuloEnviando,
+  antes,
+  depois,
+  focarSenha = true,
+  extrasValidos = true,
+}) {
   const { t } = useI18n();
   const r = (chave, vars) => t(`auth.reset.${chave}`, vars);
   const [password, setPassword] = useState('');
@@ -35,7 +45,7 @@ export function NovaSenhaForm({ idPrefix, onSubmit, rotuloEnviar, rotuloEnviando
 
   const temTamanho = password.length >= SENHA_MIN;
   const saoIguais = password.length > 0 && password === confirmPassword;
-  const podeEnviar = temTamanho && saoIguais && !isSubmitting;
+  const podeEnviar = temTamanho && saoIguais && extrasValidos && !isSubmitting;
 
   const handleSubmit = async (e) => {
     e.preventDefault();
@@ -63,7 +73,7 @@ export function NovaSenhaForm({ idPrefix, onSubmit, rotuloEnviar, rotuloEnviando
           onChange={(e) => setPassword(e.target.value)}
           aria-describedby={`${idPrefix}-regras`}
           disabled={isSubmitting}
-          autoFocus
+          autoFocus={focarSenha}
           required
         />
       </div>

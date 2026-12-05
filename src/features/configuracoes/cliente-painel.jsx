@@ -1,5 +1,5 @@
-import { useEffect, useId, useRef, useState } from 'react';
-import { ChevronRight, Loader2, MapPin, Plus, RotateCw, Save, Settings2, Trash2 } from 'lucide-react';
+import { useId, useRef, useState } from 'react';
+import { ChevronRight, KeyRound, Loader2, MapPin, Plus, RotateCw, Save, Settings2, Trash2 } from 'lucide-react';
 import { toast } from 'sonner';
 import {
   AlertDialog,
@@ -27,34 +27,15 @@ import { useI18n } from '@/i18n';
 import { cn } from '@/lib/utils';
 import { MAX_EMAIL, MAX_NOME_CLIENTE, emailValido } from '@/features/clientes/regras';
 import { StatusCliente } from './clientes-status';
+import { INTERVALO_REENVIO_S, useEspera } from './espera-reenvio';
+import { UsuariosLista } from './usuarios-lista';
 
 /** Seções do painel (?secao=). Desconhecida = geral. */
 const SECOES = [
   { value: 'geral', icon: Settings2 },
+  { value: 'acesso', icon: KeyRound },
   { value: 'localidades', icon: MapPin },
 ];
-
-/** Mesmo intervalo do servidor entre dois convites (INTERVALO_REENVIO_S). */
-const INTERVALO_REENVIO_S = 60;
-
-const segundosRestantes = (enviadoEm, agora) => {
-  if (!enviadoEm) return 0;
-  const passou = (agora - new Date(enviadoEm).getTime()) / 1000;
-  return Math.max(0, Math.ceil(INTERVALO_REENVIO_S - passou));
-};
-
-/** Contagem regressiva do "Reenviar convite": pelo último envio e pelo 429 do servidor (`segundos`). */
-function useEspera(enviadoEm) {
-  const [agora, setAgora] = useState(() => Date.now());
-  const [ate, setAte] = useState(0);
-  const restante = Math.max(segundosRestantes(enviadoEm, agora), Math.ceil((ate - agora) / 1000), 0);
-  useEffect(() => {
-    if (restante <= 0) return undefined;
-    const id = setInterval(() => setAgora(Date.now()), 1000);
-    return () => clearInterval(id);
-  }, [restante]);
-  return { restante, esperar: (s) => setAte(Date.now() + s * 1000) };
-}
 
 function Convite({ cliente }) {
   const { t, formatarData } = useI18n();
@@ -406,7 +387,7 @@ function Localidades({ cliente, onConfigurarLocalidade, onNovaLocalidade }) {
 }
 
 /**
- * Painel "Gerenciar cliente" (Sheet, ?cliente=<uuid>&secao=geral|localidades). À direita no desktop, tela cheia no
+ * Painel "Gerenciar cliente" (Sheet, ?cliente=<uuid>&secao=geral|acesso|localidades; Acesso = usuários do cliente, 012). À direita no desktop, tela cheia no
  * celular. Fechar com nome ou e-mail alterados e não salvos pede confirmação. Foco no título ao abrir (ou onde
  * `onAbrirFoco` mandar: ele devolve true se focou algo, como o "Configurar" da localidade de onde se voltou) e de volta
  * no "Gerenciar" da linha ao fechar (`onFecharFoco`).
@@ -476,7 +457,7 @@ export function ClientePainel({
 
               <Tabs value={ativa} onValueChange={onSecao} className="flex min-h-0 flex-1 flex-col gap-0">
                 <div className="border-b px-4 py-2 sm:px-6">
-                  <TabsList className="grid h-11 w-full grid-cols-2 sm:h-9">
+                  <TabsList className="grid h-11 w-full grid-cols-3 sm:h-9">
                     {SECOES.map(({ value, icon: Icon }) => (
                       <TabsTrigger key={value} value={value} className="min-w-0 px-2">
                         <Icon aria-hidden="true" className="hidden sm:block" />
@@ -488,6 +469,12 @@ export function ClientePainel({
 
                 <TabsContent value="geral" className="flex min-h-0 flex-1 flex-col">
                   <Geral cliente={cliente} edicao={edicao} setEdicao={setEdicao} onExcluido={fechar} />
+                </TabsContent>
+                <TabsContent value="acesso" className="min-h-0 flex-1 overflow-y-auto p-4 sm:p-6">
+                  <UsuariosLista
+                    clienteUuid={cliente.uuid}
+                    descricao={c('acessoDescricao', { cliente: cliente.nome || cliente.email })}
+                  />
                 </TabsContent>
                 <TabsContent value="localidades" className="min-h-0 flex-1 overflow-y-auto p-4 sm:p-6">
                   <Localidades

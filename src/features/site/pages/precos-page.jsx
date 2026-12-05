@@ -1,4 +1,5 @@
 import { useState } from 'react';
+import { ROTA_CADASTRO } from '@/config/site';
 import { DIAS_TESTE_PRO, MESES_PAGOS_NO_ANUAL, PLANOS, precosDe } from '@/config/planos';
 import { adicionarTextos, useI18n } from '@/i18n';
 import { TEXTOS_PRECOS } from '@/i18n/dicionarios/pt-BR/paginas';
@@ -57,7 +58,7 @@ export function PrecosPage() {
       <Section id="perguntas" tone="muted" title={p('perguntasTitulo')}>
         <Faq itens={faq} className="max-w-3xl" />
         <div className="mt-10 flex flex-col gap-3 sm:flex-row">
-          <CtaLink to={contatoCom('teste-pro')}>{t('comum.cta.testarPro', { dias: DIAS_TESTE_PRO })}</CtaLink>
+          <CtaLink to={ROTA_CADASTRO}>{t('comum.cta.testarPro', { dias: DIAS_TESTE_PRO })}</CtaLink>
           <CtaLink to={contatoCom('enterprise')} variant="secondary">
             {p('falarEnterprise')}
           </CtaLink>

@@ -3,7 +3,7 @@ import { exigirLocalidade } from '../acesso.js';
 import { decifrarLinha, decifrarLinhas, paraGravar } from '../campos-cifrados.js';
 import { indiceObjeto } from '../cripto.js';
 import { HttpError } from '../http.js';
-import { enviarEmail, escapeHtml } from '../mailer.js';
+import { enviarEmails, escapeHtml } from '../mailer.js';
 import { cidrToMask } from '../net.js';
 import { buildObjetoScript, buildPolicyScript, cleanAlias, escapeFortiValue, separarLista } from '../fortios/script.js';
 import { emSegundoPlano } from '../segundo-plano.js';
@@ -46,6 +46,7 @@ function linhaDaLista(papel, linha) {
  */
 const COLUNAS_DETALHE_COMUNS =
   'id, numero, created_at, status, type, nome, descricao, observacao, localidade, empresa_origem, empresa_destino, ' +
+  'autor_nome, ' +
   'porta, nat, acao, interface_origem, interface_destino, objeto_origem, objeto_destino, user, grupo, ' +
   'ip, mascara, mascara_cifrada, fqdn, membros';
 const COLUNAS_DETALHE = {
@@ -176,6 +177,21 @@ async function filhaEPai(sessao) {
 }
 
 /**
+ * E-mail (decifrado) do usuário logado: vai para `tasks.autor` (012: o e-mail de quem abriu, não o da empresa).
+ */
+async function emailDoUsuario(sessao) {
+  const { data, error } = await supabase
+    .from('usuarios')
+    .select('id, email')
+    .eq('id', sessao.usuario)
+    .eq('empresa_uuid', sessao.sub)
+    .maybeSingle();
+  if (error) throw falhaNoBanco('Erro ao obter o usuário da tarefa', error);
+  if (!data) throw new HttpError(401, 'http.sessaoInvalida', 'sessao_invalida');
+  return decifrarLinha('usuarios', data).email;
+}
+
+/**
  * Roda as consultas em paralelo e, se alguma falhar, lança o erro na ORDEM da lista (não na ordem em que
  * chegaram): a resposta não depende de qual consulta terminou primeiro.
  */
@@ -191,15 +207,41 @@ async function todasEmOrdem(promessas) {
  * localidade (404 se ela não é desta Filha, a mesma resposta de "não existe").
  */
 const filhaEPaiComAcesso = (sessao, localidade, ...extras) =>
-  todasEmOrdem([filhaEPai(sessao), exigirLocalidade(sessao, localidade), ...extras]);
+  todasEmOrdem([filhaEPai(sessao), exigirLocalidade(sessao, localidade), emailDoUsuario(sessao), ...extras]);
 
 /**
- * E-mail para a Pai, depois da resposta (B11). Nunca rejeita: a tarefa já existe, então a falha
- * só vai para o log e o usuário não vê erro.
+ * Usuários ATIVOS (convite aceito) de uma empresa com um aviso ligado (`email_tarefas` ou `email_mensagens`), menos
+ * `exceto` (quem escreveu). Já decifrados (`email`), com o `idioma` de cada um.
  */
-function avisarPai({ to, subject, html, type }) {
+async function destinatarios(empresaUuid, aviso, exceto) {
+  const { data, error } = await supabase
+    .from('usuarios')
+    .select('id, email, idioma')
+    .eq('empresa_uuid', empresaUuid)
+    .eq('convite_pendente', false)
+    .eq(aviso, true);
+  if (error) throw falhaNoBanco('Erro ao ler os destinatários do aviso', error);
+  return decifrarLinhas('usuarios', data).filter((u) => u.id !== exceto && u.email);
+}
+
+/**
+ * E-mail de chamado novo, depois da resposta (B11), para CADA usuário ativo da Administradora com o aviso de chamado
+ * novo ligado (`usuarios.email_tarefas`, 012), no idioma de cada um, numa chamada de lote do Resend. `montar(idioma)`
+ * devolve `{ subject, html }`. Nunca rejeita: a tarefa já existe, então a falha só vai para o log e o usuário não vê
+ * erro.
+ */
+function avisarPai({ paiUuid, montar, type }) {
+  const enviar = async () => {
+    const lista = await destinatarios(paiUuid, 'email_tarefas');
+    if (!lista.length) {
+      // eslint-disable-next-line no-console
+      console.log(`[tasks] ${type}: aviso de chamado novo não enviado (ninguém com o aviso ligado)`);
+      return;
+    }
+    await enviarEmails(lista.map((u) => ({ to: u.email, ...montar(idiomaValido(u.idioma)), tipo: 'nova_tarefa' })));
+  };
   return emSegundoPlano(
-    enviarEmail({ to, subject, html, tipo: 'nova_tarefa' }).catch((err) => {
+    enviar().catch((err) => {
       const status = err?.status ? `, status ${err.status}` : '';
       console.error(
         `[tasks] ${type}: tarefa gravada, mas o e-mail falhou (${err?.code || err?.name || 'erro'}${status})`
@@ -223,8 +265,8 @@ const observacaoHtml = (obs, rotulo) =>
 
 const campo = (rotulo, valor) => `<p><strong>${escapeHtml(rotulo)}:</strong> "${escapeHtml(valor)}"</p>`;
 
-/** Textos do e-mail para a Pai, no idioma salvo DA PAI (`empresas.idioma`; null = pt-BR), nunca no da Filha. */
-const textosDoEmail = (pai) => bloco(idiomaValido(pai.idioma), 'email.tarefa');
+/** Textos do e-mail de chamado novo, no idioma de cada destinatário (usuário da Administradora; null = pt-BR). */
+const textosDoEmail = (idioma) => bloco(idiomaValido(idioma), 'email.tarefa');
 const comTipo = (modelo, tipo) => modelo.replace('{tipo}', tipo);
 /** Assunto do e-mail de chamado novo com o número no começo (`#12 [ISENDIT] …`). */
 const comNumero = (assunto, numero) => (numero ? `#${numero} ${assunto}` : assunto);
@@ -342,7 +384,10 @@ async function exigirLimiteMensagens(sessao, agora = Date.now()) {
   }
 }
 
-/** Evento do banco (texto cifrado) → resposta. Nunca devolve `autor_uuid`. */
+/**
+ * Evento do banco (texto cifrado) → resposta. Nunca devolve `autor_uuid` nem `autor_usuario`: `meu` (lado da bolha) é
+ * por empresa e `meuUsuario` (fui eu) por usuário; `autorNome` é o nome gravado na hora (null = mostre a empresa).
+ */
 function eventoDaResposta(linha, sessao) {
   const e = decifrarLinha('tarefa_mensagens', linha);
   return {
@@ -355,6 +400,8 @@ function eventoDaResposta(linha, sessao) {
     statusNovo: e.status_novo ?? null,
     automatico: Boolean(e.automatico),
     meu: e.autor_papel === sessao.papel,
+    autorNome: e.autor_nome ?? null,
+    meuUsuario: Boolean(e.autor_usuario) && String(e.autor_usuario) === sessao.usuario,
   };
 }
 
@@ -390,11 +437,13 @@ export function emailDeConversa(idioma, { motivo, tarefa, autor, status }) {
 }
 
 /**
- * Aviso por e-mail de conversa, depois da resposta e sem nunca falhar a requisição. Destinatário lido do banco (nunca do
- * body); `email_mensagens = false` = não manda; `reservar_aviso_tarefa` garante no máximo um aviso a cada 10 minutos por
- * chamado e lado (`forcar` na mudança para aguardando_cliente). Logs sem e-mail, sem texto e sem dados de rede.
+ * Aviso por e-mail de conversa, depois da resposta e sem nunca falhar a requisição. Destinatários lidos do banco (nunca
+ * do body): os usuários ATIVOS da empresa do outro lado com `email_mensagens` ligado, menos quem escreveu (012), um
+ * e-mail por pessoa, no idioma de cada uma, numa chamada de lote do Resend. `reservar_aviso_tarefa` garante no máximo um
+ * aviso a cada 10 minutos por chamado e lado (`forcar` na mudança para aguardando_cliente). Logs sem e-mail, sem texto e
+ * sem dados de rede.
  */
-function avisarConversa({ tarefaId, destino, motivo, status, forcar, acao }) {
+function avisarConversa({ tarefaId, destino, motivo, status, forcar, acao, autorUsuario }) {
   const enviar = async () => {
     const { data: tarefa, error } = await supabase
       .from('tasks')
@@ -407,15 +456,8 @@ function avisarConversa({ tarefaId, destino, motivo, status, forcar, acao }) {
     const uuid = destino === 'pai' ? tarefa?.empresa_destino_uuid : tarefa?.empresa_origem_uuid;
     if (!uuid) return;
 
-    const { data: linha, error: e } = await supabase
-      .from('empresas')
-      .select('uuid, email, idioma, email_mensagens')
-      .eq('uuid', uuid)
-      .maybeSingle();
-    if (e) throw falhaNoBanco('Erro ao ler o destinatário do aviso', e);
-    const empresa = decifrarLinha('empresas', linha);
-    if (!empresa?.email) return;
-    if (empresa.email_mensagens === false) {
+    const lista = await destinatarios(uuid, 'email_mensagens', autorUsuario);
+    if (!lista.length) {
       // eslint-disable-next-line no-console
       console.log(`[tasks] ${acao}: aviso não enviado (preferência desligada)`);
       return;
@@ -431,11 +473,13 @@ function avisarConversa({ tarefaId, destino, motivo, status, forcar, acao }) {
     if (!pode) return;
 
     const autor = destino === 'pai' ? tarefa.empresa_origem : tarefa.empresa_destino;
-    await enviarEmail({
-      to: empresa.email,
-      ...emailDeConversa(idiomaValido(empresa.idioma), { motivo, tarefa, autor, status }),
-      tipo: 'conversa',
-    });
+    await enviarEmails(
+      lista.map((u) => ({
+        to: u.email,
+        ...emailDeConversa(idiomaValido(u.idioma), { motivo, tarefa, autor, status }),
+        tipo: 'conversa',
+      }))
+    );
   };
   return emSegundoPlano(
     enviar().catch((err) => {
@@ -452,6 +496,7 @@ function avisarConversa({ tarefaId, destino, motivo, status, forcar, acao }) {
 export const tasksActions = {
   list: {
     papeis: ['pai', 'filha'],
+    perfis: ['admin', 'analista'],
     schema: listaSchema,
     run: async ({ input, sessao }) => {
       const { status, busca, cursor, limite } = input;
@@ -495,6 +540,7 @@ export const tasksActions = {
 
   get: {
     papeis: ['pai', 'filha'],
+    perfis: ['admin', 'analista'],
     schema: z.object({ taskId }),
     run: async ({ input, sessao }) => {
       const { data, error } = await supabase
@@ -505,15 +551,18 @@ export const tasksActions = {
         .maybeSingle();
       if (error) throw falhaNoBanco('Erro ao buscar a tarefa', error);
       if (!data) throw new HttpError(404, 'tarefas.naoEncontrada', 'nao_encontrada');
-      return { task: decifrarLinha('tasks', data) };
+      // `autorNome` (012): quem abriu o chamado (null nas tarefas antigas).
+      const { autor_nome: autorNome, ...task } = decifrarLinha('tasks', data);
+      return { task: { ...task, autorNome: autorNome ?? null } };
     },
   },
 
   createRegra: {
     papeis: ['filha'],
+    perfis: ['admin', 'analista'],
     schema: regraSchema,
     run: async ({ input, sessao, t }) => {
-      const [{ filha, pai }] = await filhaEPaiComAcesso(sessao, input.localidade);
+      const [{ filha, pai }, , autorEmail] = await filhaEPaiComAcesso(sessao, input.localidade);
       const interfaceOrigem = cleanAlias(input.interfaceOrigem);
       const interfaceDestino = cleanAlias(input.interfaceDestino);
       const natBinary = input.nat === 'enable' ? 1 : 0;
@@ -523,7 +572,10 @@ export const tasksActions = {
       // O script é gerado do texto puro (server/fortios não muda); a linha é cifrada só para gravar.
       const linhaRegra = await paraGravar(supabase, 'tasks', {
         status: 'aberto',
-        autor: filha.email,
+        // Quem abriu (012): e-mail do usuário (cifrado), o id e o nome gravado na hora.
+        autor: autorEmail,
+        autor_usuario: sessao.usuario,
+        autor_nome: sessao.nomeUsuario ?? null,
         nome: input.nomeRegra,
         descricao: input.desc,
         observacao: input.obs,
@@ -548,13 +600,15 @@ export const tasksActions = {
       const { data: tarefa, error } = await supabase.from('tasks').insert([linhaRegra]).select('id, numero').single();
       if (error) throw falhaNoBanco('Erro ao salvar a tarefa de regra', error);
 
-      const e = textosDoEmail(pai);
-      const c = e.campos;
       await avisarPai({
         type: 'createRegra',
-        to: pai.email,
-        subject: comNumero(e.assuntoRegra, tarefa.numero),
-        html: `
+        paiUuid: pai.uuid,
+        montar: (idioma) => {
+          const e = textosDoEmail(idioma);
+          const c = e.campos;
+          return {
+            subject: comNumero(e.assuntoRegra, tarefa.numero),
+            html: `
         <h2>${escapeHtml(e.scriptRegra)}</h2>
         ${preScript(script)}
         ${escapeHtml(e.maisInfo)} <a href="https://www.isendit.com.br" target="_blank" rel="noopener">https://www.isendit.com.br</a><hr />
@@ -574,6 +628,8 @@ export const tasksActions = {
         ${observacaoHtml(input.obs, e.observacao)}
         <hr />
         <p>${escapeHtml(e.rodape)}</p>`,
+          };
+        },
       });
 
       return { message: t('tarefas.regraEnviada'), taskId: tarefa.id, numero: tarefa.numero ?? null };
@@ -582,6 +638,7 @@ export const tasksActions = {
 
   createObjeto: {
     papeis: ['filha'],
+    perfis: ['admin', 'analista'],
     schema: objetoSchema,
     run: async ({ input, sessao, t }) => {
       const { formType, nomeObj, localidade } = input;
@@ -604,14 +661,16 @@ export const tasksActions = {
         if (error) throw falhaNoBanco('Erro ao verificar objeto duplicado', error);
         return Boolean(porHash.data?.length || legado.data?.length);
       };
-      const [{ filha, pai }, , jaExiste] = await filhaEPaiComAcesso(sessao, localidade, duplicado());
+      const [{ filha, pai }, , autorEmail, jaExiste] = await filhaEPaiComAcesso(sessao, localidade, duplicado());
       if (jaExiste) throw new HttpError(409, 'tarefas.objetoDuplicado', 'duplicado');
 
       const script = buildObjetoScript(input);
 
       const linhaObjeto = await paraGravar(supabase, 'tasks', {
         status: 'aberto',
-        autor: filha.email,
+        autor: autorEmail,
+        autor_usuario: sessao.usuario,
+        autor_nome: sessao.nomeUsuario ?? null,
         nome: nomeObj,
         descricao: input.desc,
         ip: ehIp ? input.ip : '',
@@ -653,13 +712,15 @@ export const tasksActions = {
       }
 
       const label = TIPO_OBJETO_LABEL[formType];
-      const e = textosDoEmail(pai);
-      const c = e.campos;
       await avisarPai({
         type: 'createObjeto',
-        to: pai.email,
-        subject: comNumero(comTipo(e.assuntoObjeto, label), tarefa.numero),
-        html: `
+        paiUuid: pai.uuid,
+        montar: (idioma) => {
+          const e = textosDoEmail(idioma);
+          const c = e.campos;
+          return {
+            subject: comNumero(comTipo(e.assuntoObjeto, label), tarefa.numero),
+            html: `
                     <h2>${escapeHtml(comTipo(e.scriptObjeto, label))}</h2>
                     ${preScript(script)}
                     <hr />
@@ -673,6 +734,8 @@ export const tasksActions = {
                     ${campo(c.descricao, input.desc)}
                     <hr />
                     <p>${escapeHtml(e.rodape)}</p>`,
+          };
+        },
       });
 
       return { message: t('tarefas.objetoEnviado'), taskId: tarefa.id, numero: tarefa.numero ?? null };
@@ -681,6 +744,7 @@ export const tasksActions = {
 
   updateStatus: {
     papeis: ['pai'],
+    perfis: ['admin', 'analista'],
     schema: z
       .object({
         taskId,
@@ -697,11 +761,13 @@ export const tasksActions = {
       const textoCifrado = await cifrarTexto(input.comentario);
       // Uma transação: status, evento na linha do tempo e (cancelado) a remoção dos objetos criados pela tarefa (B14).
       // Voltar de "cancelado" para outro status NÃO recria o objeto (ele só volta com um novo import ou uma nova tarefa).
-      const { data, error } = await supabase.rpc('mudar_status_tarefa', {
+      const { data, error } = await supabase.rpc('mudar_status_tarefa_usuario', {
         p_empresa: sessao.sub,
         p_tarefa: input.taskId,
         p_status: input.status,
         p_texto: textoCifrado,
+        p_usuario: sessao.usuario,
+        p_autor_nome: sessao.nomeUsuario ?? null,
       });
       // De outra empresa ou inexistente: mesma resposta (S2).
       if (error) throw erroDaTarefa('Erro ao atualizar a tarefa', error);
@@ -716,6 +782,7 @@ export const tasksActions = {
           status: input.status,
           forcar: paraAguardando,
           acao: 'updateStatus',
+          autorUsuario: sessao.usuario,
         });
       }
 
@@ -731,6 +798,7 @@ export const tasksActions = {
   /** Linha do tempo do chamado: os 100 eventos mais recentes (antes de `antesDe`), em ordem crescente. */
   mensagens: {
     papeis: ['pai', 'filha'],
+    perfis: ['admin', 'analista'],
     schema: z.object({
       taskId,
       antesDe: z.coerce
@@ -743,7 +811,9 @@ export const tasksActions = {
       await exigirTarefa(sessao, input.taskId);
       let consulta = supabase
         .from('tarefa_mensagens')
-        .select('id, created_at, tipo, autor_papel, texto, status_anterior, status_novo, automatico')
+        .select(
+          'id, created_at, tipo, autor_papel, texto, status_anterior, status_novo, automatico, autor_usuario, autor_nome'
+        )
         .eq('tarefa_id', input.taskId);
       if (input.antesDe) consulta = consulta.lt('id', input.antesDe);
       const { data, error } = await consulta.order('id', { ascending: false }).limit(EVENTOS_POR_PAGINA + 1);
@@ -759,15 +829,18 @@ export const tasksActions = {
 
   enviarMensagem: {
     papeis: ['pai', 'filha'],
+    perfis: ['admin', 'analista'],
     schema: z.object({ taskId, texto: textoLivre('mensagem', { max: MAX_MENSAGEM }) }),
     run: async ({ input, sessao, t }) => {
       await exigirLimiteMensagens(sessao);
       const textoCifrado = await cifrarTexto(input.texto);
-      const { data, error } = await supabase.rpc('enviar_mensagem_tarefa', {
+      const { data, error } = await supabase.rpc('enviar_mensagem_tarefa_usuario', {
         p_empresa: sessao.sub,
         p_papel: sessao.papel,
         p_tarefa: input.taskId,
         p_texto: textoCifrado,
+        p_usuario: sessao.usuario,
+        p_autor_nome: sessao.nomeUsuario ?? null,
       });
       if (error) throw erroDaTarefa('Erro ao enviar a mensagem', error);
 
@@ -777,6 +850,7 @@ export const tasksActions = {
         motivo: 'mensagem',
         forcar: false,
         acao: 'enviarMensagem',
+        autorUsuario: sessao.usuario,
       });
 
       return {
@@ -790,6 +864,7 @@ export const tasksActions = {
 
   marcarLida: {
     papeis: ['pai', 'filha'],
+    perfis: ['admin', 'analista'],
     schema: z.object({ taskId }),
     run: async ({ input, sessao }) => {
       const { error } = await supabase.rpc('marcar_conversa_lida', {
@@ -802,6 +877,7 @@ export const tasksActions = {
     },
   },
 
+  /** Só admin (perfis padrão): o Analista trabalha nos chamados, mas não os apaga. */
   delete: {
     papeis: ['pai'],
     schema: z.object({ taskId }),

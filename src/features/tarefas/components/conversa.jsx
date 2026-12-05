@@ -61,8 +61,11 @@ function SeparadorDia({ rotulo }) {
   );
 }
 
-/** Bolha de mensagem: as minhas à direita (primária suave), as do outro lado à esquerda (muted). Texto puro, sempre. */
-function Bolha({ minha, autor, iso, texto, locale, rodape }) {
+/**
+ * Bolha de mensagem: as minhas à direita (primária suave), as do outro lado à esquerda (muted). Texto puro, sempre.
+ * `autor` = a pessoa ("Você", o nome dela ou, sem nome, a empresa); `empresa` = a empresa, menor, ao lado do nome.
+ */
+function Bolha({ minha, autor, empresa, iso, texto, locale, rodape }) {
   return (
     <li className={cn('flex', minha ? 'justify-end' : 'justify-start')}>
       <div
@@ -72,7 +75,10 @@ function Bolha({ minha, autor, iso, texto, locale, rodape }) {
         )}
       >
         <div className={cn('flex items-baseline gap-2', minha && 'justify-end')}>
-          <span className="text-xs font-semibold [overflow-wrap:anywhere]">{autor}</span>
+          <span className="text-xs [overflow-wrap:anywhere]">
+            <span className="font-semibold">{autor}</span>
+            {empresa && <span className="text-muted-foreground"> · {empresa}</span>}
+          </span>
           {iso && <Hora iso={iso} locale={locale} />}
         </div>
         <p className="m-0 break-words whitespace-pre-wrap">{texto}</p>
@@ -203,9 +209,10 @@ function Compositor({ chaveRascunho, onEnviar }) {
 }
 
 /**
- * Aba Conversa do chamado: linha do tempo (mensagens e mudanças de status) e o compositor. O autor aparece como o
- * nome da empresa (um login por empresa). `ativa` = painel aberto e aba Conversa visível (polling de 15 s, marcar como
- * lida). `nomes` = { cliente, administradora }.
+ * Aba Conversa do chamado: linha do tempo (mensagens e mudanças de status) e o compositor. O autor aparece como a
+ * pessoa (012: o nome gravado na hora, com a empresa ao lado; "Você" nas minhas) ou, nos eventos sem nome (antigos ou de
+ * quem não tinha nome), a empresa. `ativa` = painel aberto e aba Conversa visível (polling de 15 s, marcar como lida).
+ * `nomes` = { cliente, administradora, abertoPor? } (`abertoPor` = quem abriu o chamado, se o servidor souber).
  */
 export function Conversa({ taskId, createdAt, naoLida, isPai, nomes, ativa }) {
   const { t, locale } = useI18n();
@@ -230,7 +237,16 @@ export function Conversa({ taskId, createdAt, naoLida, isPai, nomes, ativa }) {
         : nomes.cliente || t('app.papel.empresa.filha'),
     [nomes, t]
   );
-  const meuPapel = isPai ? 'pai' : 'filha';
+  /** `{ autor, empresa }` de um evento: "Você" (fui eu), o nome com a empresa, ou só a empresa. */
+  const quemDe = useCallback(
+    (e) => {
+      const empresa = nomeDe(e.autorPapel);
+      if (e.meuUsuario) return { autor: t('tarefas.conversa.voce'), empresa: null };
+      if (e.autorNome) return { autor: e.autorNome, empresa };
+      return { autor: empresa, empresa: null };
+    },
+    [nomeDe, t]
+  );
 
   // Pendentes, rolagem e "visto até" são por chamado: quem renderiza usa key={taskId}.
   const irParaOFim = useCallback((suave = false) => {
@@ -269,7 +285,9 @@ export function Conversa({ taskId, createdAt, naoLida, isPai, nomes, ativa }) {
     if (noFim.current || ultimo.meu) irParaOFim(true);
     else setNovasAbaixo(true);
     if (!ultimo.meu && ultimo.tipo === 'mensagem') {
-      setAnuncio(`${t('tarefas.conversa.anuncio', { empresa: nomeDe(ultimo.autorPapel) })}: ${ultimo.texto ?? ''}`);
+      setAnuncio(
+        `${t('tarefas.conversa.anuncio', { empresa: ultimo.autorNome || nomeDe(ultimo.autorPapel) })}: ${ultimo.texto ?? ''}`
+      );
     }
   }, [ultimo, conversa.data, irParaOFim, nomeDe, t]);
 
@@ -347,7 +365,11 @@ export function Conversa({ taskId, createdAt, naoLida, isPai, nomes, ativa }) {
         className="flex flex-wrap items-center justify-center gap-1.5 py-1 text-xs text-muted-foreground"
       >
         <CirclePlus className="size-3.5" aria-hidden="true" />
-        <span>{t('tarefas.conversa.aberto', { empresa: nomeDe('filha') })}</span>
+        <span>
+          {t('tarefas.conversa.aberto', {
+            empresa: nomes.abertoPor ? `${nomes.abertoPor} · ${nomeDe('filha')}` : nomeDe('filha'),
+          })}
+        </span>
         <span aria-hidden="true">·</span>
         <Hora iso={createdAt} locale={locale} />
       </li>
@@ -356,13 +378,15 @@ export function Conversa({ taskId, createdAt, naoLida, isPai, nomes, ativa }) {
   for (const e of eventos) {
     comDia(e.created_at, e.id);
     if (e.tipo === 'status') {
-      itens.push(<EventoStatus key={e.id} evento={e} autor={nomeDe(e.autorPapel)} locale={locale} />);
+      itens.push(<EventoStatus key={e.id} evento={e} autor={quemDe(e).autor} locale={locale} />);
     } else {
+      const quem = quemDe(e);
       itens.push(
         <Bolha
           key={e.id}
           minha={e.meu}
-          autor={nomeDe(e.autorPapel)}
+          autor={quem.autor}
+          empresa={quem.empresa}
           iso={e.created_at}
           texto={e.texto}
           locale={locale}
@@ -376,7 +400,7 @@ export function Conversa({ taskId, createdAt, naoLida, isPai, nomes, ativa }) {
       <Bolha
         key={p.chave}
         minha
-        autor={nomeDe(meuPapel)}
+        autor={t('tarefas.conversa.voce')}
         texto={p.texto}
         locale={locale}
         rodape={

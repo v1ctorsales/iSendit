@@ -100,7 +100,7 @@ export default {
     {
       pergunta: 'Como funciona o teste de {dias} dias do Pro?',
       resposta:
-        'É sem cartão. Como ainda não há cadastro automático, fale com a gente pelo contato e liberamos o teste. Sem cartão, nada é cobrado automaticamente no fim.',
+        'É sem cartão: crie a conta em "Testar o Pro", confirme o e-mail e o teste começa na hora. No fim, a conta é desativada (os dados ficam guardados) até você falar com a gente para assinar. Nada é cobrado automaticamente.',
     },
     {
       pergunta: 'O Enterprise tem preço fechado?',

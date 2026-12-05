@@ -14,7 +14,9 @@ Reescrito na **backend fase 1** e atualizado na **fase 2** (dados, integridade e
 ```
 api/
   account.js       login | forgotPassword | validateResetToken (alias validateToken) | setNewPassword | me | regiao | updatePreferencias
+                   signup (013)
                    listClientes | createCliente | updateCliente | resendConvite | deleteCliente | validateConvite | acceptConvite
+                   listUsuarios | createUsuario | updateUsuario | resendConviteUsuario | deleteUsuario | updateMeusDados | changePassword
   tasks.js         list | get | createRegra | createObjeto | updateStatus | delete | mensagens | enviarMensagem | marcarLida
   localidades.js   list | create | update | rename | delete | import
   interfaces.js    list | create | rename | delete
@@ -28,7 +30,11 @@ server/
   supabase.js      cliente único com a service role + falhaNoBanco()
   http.js          HttpError + defineEndpoint({ actions }) (lê X-Idioma)
   i18n.js          mensagens e e-mails em pt-BR e en: msg, bloco, m (marcador zod), traduzir
-  auth.js          tokens de sessão (8h) e de reset (30 min, uso único)
+  auth.js          tokens de sessão (8h, por usuário desde a 012) e de reset (30 min, uso único)
+  sessao.js        carregarSessao(token): o usuário da sessão do banco a cada requisição (RPC sessao_usuario, 012)
+  convites.js      convite por usuário (012): senha aleatória, 60 s / 30 por hora, e-mails de convite de cliente e de usuário
+  usuario-proprietario.js  linha do usuário proprietário de uma empresa (migrar-usuarios e testes)
+  conta.js         estado da conta (013): DIAS_TESTE, estadoDaConta, exigirContaAtiva (403 conta_inativa)
   empresa.js       empresaDona(sessao)
   acesso.js        exigirLocalidade(sessao, nome): Filha só usa localidade dela (`filha_uuid = sub`; 404 se não)
   mailer.js        enviarEmail() pela API do Resend (fetch, devolve { id }), escapeHtml()
@@ -40,9 +46,11 @@ server/
   fortios/__fixtures__/script-html-legado.js   gerador HTML antigo, congelado, só para o teste de equivalência
   actions/account.js, actions/tasks.js, actions/rede.js   as ações de cada endpoint
   actions/clientes.js   clientes da Administradora e convite (espalhadas em accountActions)
-  actions/conta-comum.js   regra da senha, colunas e resposta do login (compartilhadas por login e convite)
+  actions/conta-comum.js   regra da senha, nome da pessoa, colunas e resposta do login, gravarSenha (login, convite, reset, troca)
+  actions/cadastro.js   signup (013): cadastro de Administradora pelo site, honeypot, limites por IP e total
+  actions/usuarios.js   usuários da empresa e dos clientes, os próprios dados e a troca de senha (012; espalhadas em accountActions)
   test/            Supabase falso em memória (com as funções SQL em JS), helper para chamar handlers e cripto-banco.js
-scripts/cripto.mjs registrar-chaves | verificar | backfill | rotacionar | reindexar | criar-administradora | decifrar-tudo
+scripts/cripto.mjs registrar-chaves | verificar | backfill | rotacionar | reindexar | criar-administradora | decifrar-tudo | migrar-usuarios
 ```
 
 ## Contrato comum (`defineEndpoint`)
@@ -50,10 +58,21 @@ scripts/cripto.mjs registrar-chaves | verificar | backfill | rotacionar | reinde
 - Só `POST` (405 nos outros) com `Content-Type: application/json` (415). Toda resposta tem `Cache-Control: no-store`.
 - Corpo: `{ "type": "<ação>", ...campos }`. `type` desconhecido: 400 `Ação desconhecida`.
 - Ações autenticadas exigem `Authorization: Bearer <token de sessão>`. Sem token, token expirado, inválido ou de formato antigo (sem `purpose`): **401**.
-- `papeis` da ação: papel da sessão fora da lista = **403**.
+- `papeis` da ação: papel da sessão fora da lista = **403** `papel`.
+- `perfis` da ação (012): perfil do usuário fora da lista = **403** `perfil`. **Padrão `['admin']`**: toda ação autenticada é só
+  de Admin, menos as que declaram `perfis: ['admin', 'analista']` (tabela em "Usuários e perfis"; um teste percorre todas as
+  ações dos 5 endpoints contra ela).
+- **Conta da Administradora (013):** a sessão traz `conta` (`server/conta.js`), lida do banco junto com o usuário. Conta
+  **expirada** (`empresas.acesso_ate` vencido, da Administradora ou da Administradora do cliente) = **403** `conta_inativa`
+  com `motivo` (`teste_encerrado` | `expirada` | `administradora_inativa`; nesse último, também `administradora`, o nome),
+  menos nas ações com `contaInativa: true`: `me`, `updatePreferencias`, `updateMeusDados` e `changePassword`. O login
+  funciona. Um teste confere a lista.
+- A cada requisição autenticada, o usuário é **lido do banco** (`server/sessao.js`, RPC `sessao_usuario`) e `papel`, `pai` e
+  `perfil` do banco valem sobre os do token. **401** `sessao_invalida` se o usuário não existe (removido, cliente excluído),
+  está com o convite pendente, a `sessao_versao` mudou (senha trocada) ou é de outra empresa.
 - **Idioma:** header `X-Idioma: pt-BR | en` (o front sempre manda o idioma ativo). Ausente ou inválido: pt-BR. Todas as
-  mensagens (`message`) saem nele; o `code` nunca muda. Os e-mails não seguem o header: o de tarefa nova vai no idioma salvo
-  da Pai, o de reset no idioma salvo da empresa (senão o do header). Ver `docs/i18n.md`.
+  mensagens (`message`) saem nele; o `code` nunca muda. Os e-mails não seguem o header: vão no idioma salvo de cada
+  **usuário** destinatário (012; antes, o da empresa); o de reset, no do usuário (senão o do header). Ver `docs/i18n.md`.
 - Entrada validada com **zod**. Erro = 400 com a primeira mensagem (no idioma do `X-Idioma`). Só os campos do schema chegam à ação: `uuid`, `empresa`, `empresaPai`, `destinataria`, `empresa_destino_uuid`, `status` etc. **são descartados**. O tenant sempre vem do token.
 - Erros esperados: `{ message, code }` com o status. Erro inesperado: 500 `{ message: 'Erro interno', code: 'interno', requestId }`, logado como `[api] <type> falhou (req <id>): <nome>: <mensagem interna>`. A mensagem do Supabase nunca vai para o cliente.
 - Variável de ambiente faltando: 500 `Servidor sem configuração` (e o log `[env]` lista os nomes).
@@ -62,9 +81,12 @@ scripts/cripto.mjs registrar-chaves | verificar | backfill | rotacionar | reinde
 
 | | Token de sessão | Token de reset |
 |---|---|---|
-| Payload | `{ sub: uuid, papel: 'pai'\|'filha', pai: uuid\|null, purpose: 'session' }` | `{ sub: uuid, purpose: 'reset' }` |
-| Segredo | `JWT_SECRET` | `JWT_SECRET + hash atual da senha` |
+| Payload | `{ sub: uuid da empresa, usr: id do usuário, perfil: 'admin'\|'analista', v: sessao_versao, papel: 'pai'\|'filha', pai: uuid\|null, purpose: 'session' }` (012) | `{ sub: id do usuário, purpose: 'reset' }` |
+| Segredo | `JWT_SECRET` | `JWT_SECRET + hash atual da senha do usuário` |
 | Validade | 8h | 30 min, e morre quando a senha muda (uso único) |
+
+Token sem `usr` (de antes da 012), com `v` não inteiro ou `perfil` desconhecido: 401. Os usuários migrados têm `id = empresas.uuid`
+e a mesma senha, então os links de reset e de convite enviados antes do deploy continuam valendo.
 
 **Token de convite** (009): `{ sub: uuid, purpose: 'convite' }`, segredo `JWT_SECRET + hash atual da senha`, **7 dias**. A conta
 pendente tem uma senha aleatória que ninguém conhece; reenviar o convite troca essa senha (o link anterior morre) e aceitar grava
@@ -76,6 +98,7 @@ Um token de um tipo nunca é aceito no lugar do outro (assinaturas e `purpose` d
 
 ### Códigos (`code`) usados
 
+`conta_inativa` 403 (com `motivo`) · `limite_cadastros` 429 · `perfil` 403 · `limite_usuarios` 422 · `dono_imutavel` 400 · `proprio_perfil` 400 · `remover_a_si` 400 · `senha_atual_incorreta` 400 ·
 `limite_mensagens` 429 · `email_em_uso` 409 · `email_bloqueado` 400 · `ja_ativo` 400 · `aguarde_reenvio` 429 (com `segundos`) · `limite_convites` 429 · `convite_invalido` 400 ·
 `metodo` 405 · `content_type` 415 · `json_invalido` 400 · `acao_desconhecida` 400 · `validacao` 400 · `filha_invalida` 400 · `sem_token` 401 · `sessao_invalida` 401 · `papel` 403 · `sem_pai` 403 · `login_invalido` 401 · `reset_invalido` 400 · `nao_encontrada` 404 · `duplicado` 409 · `arquivo_grande` 413 · `vazio` 400 · `configuracao` 500 · `interno` 500.
 
@@ -101,13 +124,13 @@ vale no próximo pedido da Filha anterior. As tarefas antigas continuam na lista
 
 | `type` | Papéis | Entrada | Saída | Erros |
 |---|---|---|---|---|
-| `login` | público | `{ username, password }` (username = e-mail) | `{ success: true, token, uuid, destinataria, empresaPai_uuid, nome, idioma }` (`idioma`: `'pt-BR' \| 'en' \| null`) | 401 `Usuário ou senha incorretos` (mesma mensagem para e-mail e senha; compara com um hash falso quando o e-mail não existe). Desde a 010, o e-mail **não diferencia maiúsculas** nem espaços nas pontas (busca pelo `email_hash`); conta legada ainda sem hash: comparação exata, como antes |
+| `login` | público | `{ username, password }` (username = e-mail **do usuário**, 012) | `{ success: true, token, uuid, destinataria, empresaPai_uuid, nome, idioma, usuario: { id, nome, perfil, dono } }` (`uuid`/`nome` = a empresa; `idioma`: o do usuário, `'pt-BR' \| 'en' \| null`). Grava `ultimo_acesso_em` em segundo plano | 401 `Usuário ou senha incorretos` (mesma mensagem para e-mail e senha; compara com um hash falso quando o e-mail não existe). Desde a 010, o e-mail **não diferencia maiúsculas** nem espaços nas pontas (busca pelo `email_hash`); conta legada ainda sem hash: comparação exata, como antes |
 | `forgotPassword` | público | `{ email }` | sempre 200 `{ message }` genérica, **mesmo se o e-mail falhar** (a falha só vai para o log) | 400 validação |
 | `validateResetToken` / `validateToken` | público | `{ token }` | `{ valid: boolean }` | |
 | `setNewPassword` | público | `{ token, newPassword }` (6 a 200 caracteres, a mesma regra do front) | `{ message }` | 400 `reset_invalido` (inválido, expirado, já usado ou token de login) |
 | `regiao` | público | (nada) | `{ pais }`: o header `x-vercel-ip-country` da Vercel (ISO 3166-1, duas letras maiúsculas) ou `null` se ausente ou fora do formato (no `vercel dev` e nos testes o header não existe). Só serve para o site escolher a moeda (BR = BRL, resto = USD) e o idioma padrão; ver `docs/i18n.md`. | |
-| `me` | pai, filha | (nada) | `{ uuid, nome, email, papel, idioma, emailMensagens, pai: { nome, email } \| null, filhas }` (`emailMensagens`: avisos de conversa por e-mail, padrão `true`, migration 011). Pai: `filhas: [{ uuid, nome, email, localidades, status }]` (`status` como em `listClientes`) (`localidades` = quantas são de cada Filha, contadas pela coluna `filha_uuid` numa consulta só, sem N+1). Filha: `filhas: []` e `localidades: [nome]` (as dela). | **401 `sessao_invalida`** se a empresa não existe mais (cliente excluído): o front faz logout |
-| `updatePreferencias` | pai, filha | `{ idioma?: 'pt-BR' \| 'en' \| null, emailMensagens?: boolean }` (`null` = automático; ao menos um dos dois) | `{ idioma, emailMensagens, message }` (message no idioma novo; com `null`, no da requisição). Só as chaves enviadas mudam | 400 `validacao` com outro valor ou sem nenhuma das duas. Grava **só** em `empresas.uuid = sessao.sub`: um `uuid`/`empresa` no body é descartado |
+| `me` | pai, filha (admin, analista) | (nada) | `{ uuid, nome, email, papel, idioma, emailMensagens, usuario: { id, nome, email, perfil, dono, idioma, emailMensagens, emailTarefas }, pai: { nome, email } \| null, filhas }` (012: `idioma` e `emailMensagens` do topo são os do usuário; `filhas[]` ganha `usuarios`, a contagem; `status` e `email` = os do proprietário) (`emailMensagens`: avisos de conversa por e-mail, padrão `true`, migration 011). Pai: `filhas: [{ uuid, nome, email, localidades, status }]` (`status` como em `listClientes`) (`localidades` = quantas são de cada Filha, contadas pela coluna `filha_uuid` numa consulta só, sem N+1). Filha: `filhas: []` e `localidades: [nome]` (as dela). | **401 `sessao_invalida`** se a empresa não existe mais (cliente excluído): o front faz logout |
+| `updatePreferencias` | pai, filha (admin, analista) | `{ idioma?: 'pt-BR' \| 'en' \| null, emailMensagens?: boolean, emailTarefas?: boolean }` (`null` = automático; ao menos um) | `{ idioma, emailMensagens, emailTarefas, message }` (message no idioma novo; com `null`, no da requisição). Só as chaves enviadas mudam | 400 `validacao` com outro valor ou sem nenhuma. Grava **só** no usuário da sessão (`usuarios.id = sessao.usuario`, 012): preferências pessoais |
 
 O e-mail de recuperação leva `${NEXT_PUBLIC_BASE_URL}/reset-password?token=…`.
 
@@ -124,29 +147,87 @@ ou inexistente: 404 `nao_encontrada`. Status do cliente: `ativo` (criou a senha)
 | `type` | Papéis | Entrada | Saída / erros |
 |---|---|---|---|
 | `listClientes` | pai | (nada) | `[{ uuid, nome, email, status, conviteEnviadoEm, localidades: [nome] }]` por nome. Duas consultas em paralelo (empresas e localidades), sem N+1. |
-| `createCliente` | pai | `{ nome (1..100), email, idioma: 'pt-BR'\|'en' }` | `{ cliente, convite: { enviado }, message }`. E-mail em minúsculas; 409 `email_em_uso` se qualquer empresa já usa (sem diferenciar maiúsculas); 429 `limite_convites` (30 convites/hora por Administradora). Se o Resend falhar, o cliente **fica criado** com `convite.enviado = false` e `status: 'nao_enviado'`. |
+| `createCliente` | pai | `{ nome (1..100), nomeResponsavel (1..100, 012), email, idioma: 'pt-BR'\|'en' }` (via `criar_cliente_com_usuario`: a empresa e o **proprietário** pendente, com `id = uuid` da empresa; o e-mail é o login dele) | `{ cliente, convite: { enviado }, message }`. E-mail em minúsculas; 409 `email_em_uso` se qualquer empresa já usa (sem diferenciar maiúsculas); 429 `limite_convites` (30 convites/hora por Administradora). Se o Resend falhar, o cliente **fica criado** com `convite.enviado = false` e `status: 'nao_enviado'`. |
 | `updateCliente` | pai | `{ uuid, nome?, email? }` | `{ cliente, convite?, message }`. Nome sempre. E-mail só com o convite pendente (senão 400 `email_bloqueado`); e-mail novo reenvia o convite para ele (mesmas regras de 60 s e 30/hora; 409 `email_em_uso`). |
 | `resendConvite` | pai | `{ uuid }` | `{ convite: { enviado }, message }`. 400 `ja_ativo`; 429 `aguarde_reenvio` com `segundos` (60 s desde o último envio); 429 `limite_convites`. |
 | `deleteCliente` | pai | `{ uuid, excluirLocalidades?: boolean }` (padrão false) | `{ message, localidadesExcluidas, localidadesSemCliente, interfaces, objetos }` via `excluir_cliente`. Sem a caixa, as localidades ficam com a Administradora, sem cliente; com, saem com interfaces e objetos. As tarefas ficam. O token do cliente excluído passa a dar 401 no `me` e 404 nas localidades. |
-| `validateConvite` | público | `{ token }` | `{ valid: true, nome, email, administradora, idioma }` ou `{ valid: false }` (inválido, expirado, já usado, conta ativa, token de reset/sessão). |
-| `acceptConvite` | público | `{ token, newPassword }` (mesma regra do reset: 6 a 200) | resposta igual à do `login` (já entra). Update atômico (`convite_pendente = true` e o hash do token ainda vale); 400 `convite_invalido` em qualquer outro caso. |
+| `validateConvite` | público | `{ token }` | `{ valid: true, nome, email, administradora, idioma, empresa, convidadoPor, perfil, precisaNome }` (012: o convite é de um **usuário**; `nome` = a empresa, `convidadoPor` = quem convidou, `precisaNome` = o usuário ainda não tem nome) ou `{ valid: false }` (inválido, expirado, já usado, conta ativa, token de reset/sessão). |
+| `acceptConvite` | público | `{ token, newPassword, nome? }` (senha: 6 a 200; `nome` obrigatório quando `precisaNome`, senão 400 `validacao`) | resposta igual à do `login` (já entra). Update atômico no usuário (`convite_pendente = true` e o hash do token ainda vale); o proprietário também tira o pendente da empresa. 400 `convite_invalido` em qualquer outro caso. |
+
+**Status do cliente (012):** o do usuário proprietário. Reenviar, trocar o e-mail pendente (muda o da empresa e o do proprietário)
+e o "Esqueci a senha" de conta pendente agem no proprietário.
 
 **E-mail do convite:** no idioma escolhido pela Administradora (gravado em `empresas.idioma` do cliente); assunto
 "{Administradora} convidou você para o iSendIt" / "{Administradora} invited you to iSendIt"; `replyTo` = e-mail da Administradora;
 HTML com `escapeHtml` e versão texto; tag `tipo: convite`; link `${NEXT_PUBLIC_BASE_URL}/convite?token=…`. É **esperado**
 (não vai para o `waitUntil`): a resposta precisa dizer se o convite saiu. Logs com o e-mail mascarado e nunca o link.
 
+### Usuários e perfis (migration 012)
+
+Login = **usuário** (`usuarios`, com o e-mail cifrado e o índice cego `email_hash`, único no sistema todo). A empresa continua
+sendo o tenant (`sessao.sub`). Cada empresa tem um **proprietário** (`dono`, sempre admin, não muda de perfil nem sai) e até
+**50** usuários. Perfis:
+
+| Perfil | Pode (ações com `perfis: ['admin', 'analista']`) |
+|---|---|
+| **Admin** | tudo (o padrão de toda ação) |
+| **Analista** | `tasks`: list, get, mensagens, enviarMensagem, marcarLida, updateStatus, createRegra, createObjeto; `localidades`/`interfaces`/`objetos`: list; `account`: me, updatePreferencias, updateMeusDados, changePassword |
+
+Gestão de acessos (admin): sem `clienteUuid`, os usuários da própria empresa; com `clienteUuid` (só a Administradora), os de um
+cliente dela, conferido no banco (de outra Administradora, uma Administradora, ou um cliente mandando `clienteUuid`: 404). Um `id`
+de usuário só vale se for da empresa alvo (senão 404).
+
+| `type` | Perfis | Entrada | Saída / erros |
+|---|---|---|---|
+| `listUsuarios` | admin | `{ clienteUuid? }` | `[{ id, nome, email, perfil, dono, status, conviteEnviadoEm, ultimoAcessoEm, voce }]`, proprietário primeiro, depois por nome. `status` como o do cliente |
+| `createUsuario` | admin | `{ clienteUuid?, nome (1..100, uma linha), email, perfil: admin\|analista, idioma }` | `{ usuario, convite: { enviado }, message }` via `criar_usuario` (pendente, senha aleatória, `convidado_por`). 409 `email_em_uso` (usuário ou empresa ainda sem usuário, sem diferenciar maiúsculas); 422 `limite_usuarios` (50); 429 `limite_convites` (**30 por hora somando a Administradora e os clientes dela**, `contar_convites_hora`). Resend falhando: criado com `enviado: false` |
+| `updateUsuario` | admin | `{ clienteUuid?, id, perfil?, nome? }` (ao menos um) | `{ usuario, message }`. 400 `dono_imutavel` (perfil do proprietário), 400 `proprio_perfil` |
+| `resendConviteUsuario` | admin | `{ clienteUuid?, id }` | `{ convite: { enviado }, message }`. 400 `ja_ativo`; 429 `aguarde_reenvio` (60 s, com `segundos`); 429 `limite_convites`. Senha aleatória nova: o link anterior morre |
+| `deleteUsuario` | admin | `{ clienteUuid?, id }` | `{ message }`. 400 `dono_imutavel`, 400 `remover_a_si`. A sessão dele cai na próxima requisição; mensagens e chamados ficam com o nome gravado (`autor_usuario` vira null) |
+| `updateMeusDados` | admin, analista | `{ nome }` | `{ usuario: { id, nome }, message }` (só o próprio usuário) |
+| `changePassword` | admin, analista | `{ senhaAtual, novaSenha }` (6 a 200) | `{ token, message }`: grava a senha, incrementa `sessao_versao` (as **outras** sessões da pessoa caem) e devolve um token novo. Senha atual errada = **400** `senha_atual_incorreta` (não 401: um 401 desloga o front) |
+
+**Convite de usuário:** e-mail no idioma escolhido, bloco `email.conviteUsuario` ("{quem} convidou você para acessar {empresa} no
+iSendIt"), tag `convite_usuario`, `replyTo` = e-mail de quem convidou; o do proprietário de cliente continua o `email.convite`
+(tag `convite`, `replyTo` = a Administradora). Mesmo link `/convite?token=…` (o token é do usuário).
+
+**Esqueci a senha / reset (012):** por usuário. Pendente = reenvia o convite **dele**; ativo = o reset dele (a senha dos outros
+usuários da empresa não muda). Trocar a senha (reset, convite, `changePassword`) incrementa `sessao_versao`.
+
+### Cadastro e período de teste (migration 013)
+
+Uma Administradora pode se cadastrar pelo site e testar o Pro por **14 dias** (`DIAS_TESTE` em `server/conta.js`, igual a
+`DIAS_TESTE_PRO` de `src/config/planos.js`; um teste confere). No fim, a conta é **desativada, não apagada**.
+
+| `type` | Papéis | Entrada | Saída / erros |
+|---|---|---|---|
+| `signup` | público | `{ empresa (2..100, uma linha), nome (1..100), email, idioma, site?, abertoHa? }` | **sempre** 200 `{ message }` ("Enviamos um link para {email}…"), exista o e-mail ou não. 429 `limite_cadastros`: 3 por hora por IP (HMAC do IP, `cadastro_ip_hash`; o IP nunca é gravado nem logado) ou 30 por hora no total. `site` preenchido (honeypot) ou `abertoHa` < 3000 ms: descartado com o mesmo 200 |
+
+Casos do `signup` (só no log, com o e-mail mascarado): e-mail novo → `cadastrar_administradora` (Administradora `origem =
+'cadastro'`, `plano = 'teste'`, `acesso_ate` null + proprietário pendente) e o e-mail "Confirme seu e-mail para começar no
+iSendIt" (tag `cadastro`, sem `replyTo`, link `/convite?token=…`, o token de convite da 012); proprietário de cadastro ainda
+não confirmado → reenvia (60 s; o link anterior morre; nomes não mudam); outro usuário pendente → reenvia o convite dele;
+usuário ativo → "você já tem uma conta" (tag `ja_tem_conta`, 1 por hora, `usuarios.aviso_conta_em`). E-mails com `waitUntil`.
+
+- `validateConvite` devolve também `tipo: 'cadastro' | 'convite'`.
+- `acceptConvite` usa `aceitar_convite` (uma transação): no proprietário de um cadastro, **começa o teste** (`acesso_ate =
+  now() + 14 dias`) e a resposta traz `iniciouTeste: true`.
+- `login`, `acceptConvite` e `me` trazem `conta: { estado: 'ativa' | 'teste' | 'expirada', plano, acessoAte, diasRestantes,
+  administradora, motivo }` (sempre da Administradora; `diasRestantes` só em teste).
+- Contas antigas: `acesso_ate` null = sem limite (`estado: 'ativa'`). Liberar depois de assinar: `npm run cripto --
+  liberar-conta` (`liberar_conta`); vale na próxima requisição.
+
 ## `POST /api/tasks`
 
 | `type` | Papéis | Entrada | Saída |
 |---|---|---|---|
 | `list` | pai, filha | `{ status?, busca?, cursor?, limite? }` | `{ tasks, nextCursor, counts? }` (detalhes abaixo). Sem tarefas: `tasks: []` (B3). |
-| `get` | pai, filha | `{ taskId }` | `{ task }` com as colunas do detalhe. A Pai recebe também `script` e `script_formato`; a Filha não recebe nenhum dos dois, nem `autor` ou os uuids. De outra empresa: 404. |
+| `get` | pai, filha | `{ taskId }` | `{ task }` com as colunas do detalhe e `autorNome` (012: quem abriu, `null` nas antigas). A Pai recebe também `script` e `script_formato`; a Filha não recebe nenhum dos dois, nem `autor` ou os uuids. De outra empresa: 404. |
 | `createRegra` | filha | (404 se a localidade não for da Filha; nada é gravado nem enviado) `{ nomeRegra, porta, interfaceOrigem, interfaceDestino, objetoorigem, objetodestino, objetouser?, objetogrupo?, desc?, obs?, action: accept\|deny, localidade, nat?: enable\|disable }` (listas como `"a,b"`) | `{ message, taskId }` |
 | `createObjeto` | filha | (404 se a localidade não for da Filha, antes do 409) `{ formType: ip\|fqdn\|addressGroup, nomeObj, localidade, ip?, masc?, fqdn?, membros?, desc?, obs? }`. `ip` + `masc` (`/0`-`/32`) obrigatórios só para `ip`; `fqdn` para `fqdn`; `membros` (`"a, b"`) para `addressGroup`. | `{ message, taskId }`; 409 se já existe objeto com o nome na localidade |
 | `updateStatus` | pai | `{ taskId, status: aberto\|em_andamento\|aguardando_cliente\|concluido\|cancelado, comentario? }` (`comentario` até 4000, várias linhas; **obrigatório** para `aguardando_cliente`) | `{ message, task: { id, status }, mudou, evento }` via `mudar_status_tarefa` (uma transação: status, evento na linha do tempo com o comentário cifrado e, em `cancelado`, a remoção do objeto da tarefa). Mesmo status + comentário = só o comentário entra (`mudou: false`). 404 se não for da Pai (S2). |
 | `delete` | pai | `{ taskId }` | `{ message }`; 404 se não for da Pai. O front não usa. As mensagens saem junto (`on delete cascade`). |
-| `mensagens` | pai, filha | `{ taskId, antesDe? }` | `{ eventos, maisAntigos }`: os 100 eventos mais recentes (antes do id `antesDe`), em ordem crescente. Evento: `{ id, created_at, tipo: 'mensagem'\|'status', autorPapel, texto, statusAnterior, statusNovo, automatico, meu }` (nunca o uuid do autor). 404 se o chamado não for da empresa (Pai: destino; Filha: origem). |
+| `mensagens` | pai, filha | `{ taskId, antesDe? }` | `{ eventos, maisAntigos }`: os 100 eventos mais recentes (antes do id `antesDe`), em ordem crescente. Evento: `{ id, created_at, tipo: 'mensagem'\|'status', autorPapel, autorNome, texto, statusAnterior, statusNovo, automatico, meu, meuUsuario }` (nunca o uuid do autor nem o id do usuário; `meu` = minha empresa, `meuUsuario` = fui eu; `autorNome` = o nome gravado na hora, 012). 404 se o chamado não for da empresa (Pai: destino; Filha: origem). |
 | `enviarMensagem` | pai, filha | `{ taskId, texto }` (1 a 4000, várias linhas, sem caracteres de controle) | `{ evento, status, statusMudou, message }` via `enviar_mensagem_tarefa`. A Filha respondendo um chamado em `aguardando_cliente` volta o status para `em_andamento` (evento automático). 429 `limite_mensagens` acima de 30 por minuto por empresa; 404 como acima. |
 | `marcarLida` | pai, filha | `{ taskId }` | `{ ok: true }`: grava `lida_<papel>_em` (o ponto de "mensagem nova" some). |
 
@@ -175,10 +256,15 @@ HTML com `escapeHtml` e versão texto; tag `tipo: convite`; link `${NEXT_PUBLIC_
   do e-mail de chamado novo começa com `#N`. O número nunca muda (trigger `tasks_manter_numero`).
 - **Linha do tempo** (`tarefa_mensagens`): mensagens e mudanças de status, `texto` cifrado (`CAMPOS`, AAD
   `isendit:tarefa_mensagens.texto`). Chamados antigos não têm eventos; o front mostra "Chamado aberto por …" com o `created_at`.
+- **Quem fez (012):** `mudar_status_tarefa_usuario` e `enviar_mensagem_tarefa_usuario` gravam `autor_usuario` e `autor_nome`; as
+  tarefas novas, `tasks.autor_usuario`/`autor_nome` e `autor` = o e-mail do usuário.
+- **Avisos por e-mail por usuário (012):** cada usuário **ativo** da empresa destinatária com o aviso ligado
+  (`usuarios.email_mensagens`; no chamado novo, `usuarios.email_tarefas`), menos quem escreveu, no idioma de cada um, numa
+  chamada de lote do Resend (`enviarEmails`, `/emails/batch`). A reserva de 10 minutos continua por chamado e empresa.
 - **Avisos por e-mail** (`waitUntil`, nunca falham a ação): mensagem nova → o outro lado; comentário de status → o Cliente;
   `aguardando_cliente` → o Cliente, sempre (forçado). No máximo **um aviso a cada 10 minutos por chamado e destinatário**
-  (`reservar_aviso_tarefa`, `aviso_<papel>_em`), menos o forçado. Quem desligou (`empresas.email_mensagens = false`) não recebe
-  (log `aviso não enviado (preferência desligada)`). No idioma salvo do destinatário; `escapeHtml`; o **texto da mensagem não vai
+  (`reservar_aviso_tarefa`, `aviso_<papel>_em`), menos o forçado. Quem desligou (`usuarios.email_mensagens = false`, 012) não recebe;
+  ninguém com o aviso ligado = log `aviso não enviado (preferência desligada)`. No idioma salvo do destinatário; `escapeHtml`; o **texto da mensagem não vai
   no e-mail** (só "nova mensagem no chamado #N" e o link `${NEXT_PUBLIC_BASE_URL}/tarefas?chamado=<id>&aba=conversa`); `tipo: conversa`.
 - `aguardando_cliente` conta como aberto no import (objetos de tarefa mantidos), como `aberto`/`em_andamento`.
 
@@ -187,7 +273,7 @@ HTML com `escapeHtml` e versão texto; tag `tipo: convite`; link `${NEXT_PUBLIC_
 - Filha e Pai lidas **do banco numa consulta só** (`in('uuid', [sub, pai])`); o destino nunca vem do body (S4). Filha sem
   Pai: 403. Se a Pai do banco não for a do token (o vínculo mudou depois do login): 401 `sessao_invalida`, e o front pede login de novo.
 - `createObjeto` checa a duplicidade do nome em paralelo com a busca das empresas.
-- `status = 'aberto'`, `autor` = e-mail da Filha logada.
+- `status = 'aberto'`, `autor` = e-mail do **usuário** logado (012), `autor_usuario`/`autor_nome` = ele.
 - **Script em texto puro** (`server/fortios/script.js`), gravado com `script_formato = 'texto'`. É o mesmo texto que o admin
   copiava antes (teste de equivalência contra o gerador HTML legado), com estas diferenças de propósito:
   - todo valor entre aspas passa por `escapeFortiValue` (`\` → `\\`, `"` → `\"`): um nome `a"b` gera `set name "a\"b"` (S8);

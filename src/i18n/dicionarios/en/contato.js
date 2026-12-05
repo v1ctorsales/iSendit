@@ -7,7 +7,7 @@ export default {
   eyebrow: 'Contact',
   titulo: 'Talk to us',
   texto:
-    "To start your {dias}-day Pro trial, talk about Enterprise or ask a question. There's no self-service sign-up yet: trials are turned on from here.",
+    'To subscribe, talk about Enterprise or ask a question. You can start the {dias}-day Pro trial yourself under "Try Pro", no credit card required.',
   whatsapp: 'WhatsApp',
   email: 'Email',
   form: {
@@ -26,6 +26,7 @@ export default {
     'teste-pro': 'Pro trial',
     enterprise: 'Enterprise',
     duvida: 'Question',
+    assinar: 'Subscribe',
   },
   mensagem: {
     saudacao: 'Hi! I found you through the {nome} website.',
@@ -38,5 +39,6 @@ export default {
     'teste-pro': '{dias}-day Pro trial',
     enterprise: 'Enterprise plan',
     duvida: 'Question about iSendIt',
+    assinar: 'I want to keep using iSendIt',
   },
 };

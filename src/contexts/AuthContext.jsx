@@ -3,14 +3,64 @@ import { createContext, useCallback, useContext, useEffect, useState } from 'rea
 import { useNavigate } from 'react-router-dom';
 import { toast } from 'sonner';
 import { useI18n } from '@/i18n';
-import { api, AUTH_EXPIRED_EVENT } from '@/lib/api';
+import { api, AUTH_CONTA_INATIVA_EVENT, AUTH_EXPIRED_EVENT, AUTH_PERFIL_EVENT } from '@/lib/api';
+import { normalizarConta } from '@/lib/conta';
 import { queryClient } from '@/lib/query-client';
+import { chaves } from '@/lib/query-keys';
 
 const AuthContext = createContext();
 
-// `idiomaEmpresa`: idioma salvo da empresa (pt-BR | en; ausente = automático). Lido também por src/i18n/regiao.js
-// antes do primeiro render, para o app abrir direto no idioma da empresa.
-const STORAGE_KEYS = ['authToken', 'uuid', 'destinataria', 'empresaPai_uuid', 'idiomaEmpresa'];
+// `idiomaEmpresa`: idioma salvo (pt-BR | en; ausente = automático). Desde a 012 é o do USUÁRIO (o nome da chave ficou):
+// lido também por src/i18n/regiao.js antes do primeiro render, para o app abrir direto no idioma da pessoa.
+// `usuario`: { id, nome, perfil, dono } da pessoa logada (JSON).
+// `conta` (013): o estado da conta da resposta do login (JSON), para a tela certa antes do `me` chegar.
+const STORAGE_KEYS = ['authToken', 'uuid', 'destinataria', 'empresaPai_uuid', 'idiomaEmpresa', 'usuario', 'conta'];
+const PERFIS = ['admin', 'analista'];
+
+/** `{ id, nome, perfil, dono }` válido ou null. */
+function usuarioValido(u) {
+  if (!u || typeof u !== 'object' || typeof u.id !== 'string' || !PERFIS.includes(u.perfil)) return null;
+  return {
+    id: u.id,
+    nome: typeof u.nome === 'string' && u.nome ? u.nome : null,
+    perfil: u.perfil,
+    dono: u.dono === true,
+  };
+}
+
+function lerUsuario() {
+  try {
+    return usuarioValido(JSON.parse(localStorage.getItem('usuario') || 'null'));
+  } catch {
+    return null;
+  }
+}
+
+function gravarUsuario(usuario) {
+  try {
+    if (usuario) localStorage.setItem('usuario', JSON.stringify(usuario));
+    else localStorage.removeItem('usuario');
+  } catch {
+    // ignora
+  }
+}
+function lerConta() {
+  try {
+    return normalizarConta(JSON.parse(localStorage.getItem('conta') || 'null'));
+  } catch {
+    return null;
+  }
+}
+
+function gravarConta(conta) {
+  try {
+    if (conta) localStorage.setItem('conta', JSON.stringify(conta));
+    else localStorage.removeItem('conta');
+  } catch {
+    // ignora
+  }
+}
+
 const IDIOMAS_EMPRESA = ['pt-BR', 'en'];
 const idiomaValido = (v) => (IDIOMAS_EMPRESA.includes(v) ? v : null);
 
@@ -30,6 +80,8 @@ const EMPTY_SESSION = {
   destinataria: false,
   empresaPai: null,
   idioma: null,
+  usuario: null,
+  conta: null,
 };
 
 /** Lê a sessão do localStorage de forma síncrona (antes do primeiro render). */
@@ -48,6 +100,9 @@ function readStoredSession() {
         destinataria: destinataria === 'true',
         empresaPai: empresaPai && empresaPai !== 'null' && empresaPai !== 'undefined' ? empresaPai : null,
         idioma: idiomaValido(localStorage.getItem('idiomaEmpresa')),
+        // Sessão de antes da 012 não tem usuário: o token também é antigo, o servidor dá 401 e a pessoa entra de novo.
+        usuario: lerUsuario(),
+        conta: lerConta(),
       };
     }
   } catch {
@@ -80,7 +135,7 @@ export const AuthProvider = ({ children }) => {
 
   /**
    * Abre a sessão com uma resposta no formato do login (account/login ou account/acceptConvite):
-   * { token, uuid, destinataria, empresaPai_uuid, idioma }.
+   * { token, uuid, destinataria, empresaPai_uuid, idioma, usuario: { id, nome, perfil, dono } }.
    */
   const entrarComSessao = useCallback(
     (data) => {
@@ -93,9 +148,13 @@ export const AuthProvider = ({ children }) => {
         destinataria: data.destinataria === true,
         empresaPai: data.empresaPai_uuid ?? null,
         idioma: idiomaValido(data.idioma),
+        usuario: usuarioValido(data.usuario),
+        conta: normalizarConta(data.conta),
       });
 
       localStorage.setItem('authToken', data.token);
+      gravarUsuario(usuarioValido(data.usuario));
+      gravarConta(normalizarConta(data.conta));
       localStorage.setItem('uuid', data.uuid);
       localStorage.setItem('destinataria', String(data.destinataria === true));
       localStorage.setItem('empresaPai_uuid', data.empresaPai_uuid ?? '');
@@ -153,6 +212,74 @@ export const AuthProvider = ({ children }) => {
     [definirIdiomaDaEmpresa]
   );
 
+  /**
+   * O usuário logado mudou no servidor (o `me` trouxe outro nome ou perfil, ou a pessoa salvou o próprio nome): guarda
+   * com a sessão. `parcial` = campos de `{ nome, perfil, dono }`.
+   */
+  const atualizarUsuario = useCallback((parcial) => {
+    setSession((s) => {
+      if (!s.isAuthenticated || !s.usuario) return s;
+      const usuario = usuarioValido({ ...s.usuario, ...parcial });
+      if (!usuario) return s;
+      const igual =
+        usuario.nome === s.usuario.nome && usuario.perfil === s.usuario.perfil && usuario.dono === s.usuario.dono;
+      if (igual) return s;
+      gravarUsuario(usuario);
+      return { ...s, usuario };
+    });
+  }, []);
+
+  /** Estado da conta (013) mudou no servidor (o `me` trouxe outro): guarda com a sessão. */
+  const atualizarConta = useCallback((valor) => {
+    const conta = normalizarConta(valor);
+    setSession((s) => {
+      if (!s.isAuthenticated || JSON.stringify(s.conta) === JSON.stringify(conta)) return s;
+      gravarConta(conta);
+      return { ...s, conta };
+    });
+  }, []);
+
+  /** Token novo da mesma pessoa (troca de senha: as outras sessões dela caem, esta continua). */
+  const trocarToken = useCallback((token) => {
+    if (!token) return;
+    localStorage.setItem('authToken', token);
+    setSession((s) => (s.isAuthenticated ? { ...s, token } : s));
+  }, []);
+
+  // Ação só de Admin (403 perfil): o toast do servidor e a sessão continua.
+  useEffect(() => {
+    const onPerfil = (e) => {
+      toast.error(e.detail?.message || t('comum.erros.semPermissao'), { id: 'sem-permissao' });
+    };
+    window.addEventListener(AUTH_PERFIL_EVENT, onPerfil);
+    return () => window.removeEventListener(AUTH_PERFIL_EVENT, onPerfil);
+  }, [t]);
+
+  // Conta da Administradora expirada (403 conta_inativa em qualquer chamada, 013): a sessão continua, a tela troca para
+  // o aviso (AppShell) e o `me` é relido. Sem toast de erro: os que a chamada recusada tiver mostrado saem.
+  useEffect(() => {
+    const onContaInativa = (e) => {
+      setSession((s) => {
+        if (!s.isAuthenticated) return s;
+        const conta = normalizarConta({
+          ...(s.conta ?? {}),
+          estado: 'expirada',
+          diasRestantes: null,
+          motivo: e.detail?.motivo ?? s.conta?.motivo ?? null,
+          administradora: e.detail?.administradora ?? s.conta?.administradora ?? null,
+        });
+        gravarConta(conta);
+        // O `me` em cache já mostra a conta expirada (a tela troca na hora) e é relido do servidor.
+        queryClient.setQueryData(chaves.me(s.uuid), (antigo) => (antigo ? { ...antigo, conta } : antigo));
+        queryClient.invalidateQueries({ queryKey: chaves.me(s.uuid) });
+        return { ...s, conta };
+      });
+      setTimeout(() => toast.dismiss(), 50);
+    };
+    window.addEventListener(AUTH_CONTA_INATIVA_EVENT, onContaInativa);
+    return () => window.removeEventListener(AUTH_CONTA_INATIVA_EVENT, onContaInativa);
+  }, []);
+
   // Token recusado pelo servidor (expirou, ou é de antes da API nova): volta para o login.
   useEffect(() => {
     const onExpired = () => {
@@ -166,6 +293,8 @@ export const AuthProvider = ({ children }) => {
   }, [logout, t]);
 
   const role = session.isAuthenticated ? (session.destinataria ? 'pai' : 'filha') : null;
+  // Sem usuário na sessão (sessão de antes da 012, até o 401): o menos permissivo.
+  const perfil = session.isAuthenticated ? (session.usuario?.perfil ?? 'analista') : null;
 
   return (
     <AuthContext.Provider
@@ -179,6 +308,13 @@ export const AuthProvider = ({ children }) => {
         uuid: session.uuid,
         idioma: session.idioma,
         setIdiomaDaEmpresa,
+        usuario: session.usuario,
+        perfil,
+        isAdmin: perfil === 'admin',
+        atualizarUsuario,
+        trocarToken,
+        conta: session.conta,
+        atualizarConta,
       }}
     >
       {children}

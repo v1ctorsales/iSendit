@@ -10,6 +10,8 @@ import { Input } from '@/components/ui/input';
 import { Label } from '@/components/ui/label';
 import { useI18n } from '@/i18n';
 import { useRegiaoDoServidor } from '@/i18n/use-regiao-do-servidor';
+import { DIAS_TESTE_PRO } from '@/config/planos';
+import { ROTA_CADASTRO } from '@/config/site';
 
 function PageLogin() {
   const { login } = useAuth();
@@ -115,10 +117,10 @@ function PageLogin() {
       <p className="mt-8 text-center text-sm text-muted-foreground">
         {l('semConta')}{' '}
         <Link
-          to="/precos"
+          to={ROTA_CADASTRO}
           className="rounded-sm font-medium text-primary underline-offset-4 outline-none hover:underline focus-visible:ring-[3px] focus-visible:ring-ring/50"
         >
-          {l('criarConta')}
+          {t('auth.login.criarConta', { dias: DIAS_TESTE_PRO })}
         </Link>
       </p>
 

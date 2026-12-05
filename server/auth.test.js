@@ -5,16 +5,43 @@ import { cidrToMask } from './net.js';
 
 const pai = { uuid: 'uuid-pai', destinataria: true, empresaPai_uuid: null };
 const filha = { uuid: 'uuid-filha', destinataria: false, empresaPai_uuid: 'uuid-pai' };
+const ana = { id: 'usr-ana', perfil: 'admin', sessao_versao: 3 };
+const beto = { id: 'usr-beto', perfil: 'analista', sessao_versao: 1 };
+const sessaoPai = assinarSessao({ empresa: pai, usuario: ana });
 
 describe('sessão', () => {
-  it('assina e verifica Pai e Filha', () => {
-    expect(verificarSessao(assinarSessao(pai))).toEqual({ sub: 'uuid-pai', papel: 'pai', pai: null });
-    expect(verificarSessao(assinarSessao(filha))).toEqual({ sub: 'uuid-filha', papel: 'filha', pai: 'uuid-pai' });
+  it('assina e verifica Pai e Filha, com usuário, perfil e versão (012)', () => {
+    expect(verificarSessao(sessaoPai)).toEqual({
+      sub: 'uuid-pai',
+      usr: 'usr-ana',
+      perfil: 'admin',
+      v: 3,
+      papel: 'pai',
+      pai: null,
+    });
+    expect(verificarSessao(assinarSessao({ empresa: filha, usuario: beto }))).toEqual({
+      sub: 'uuid-filha',
+      usr: 'usr-beto',
+      perfil: 'analista',
+      v: 1,
+      papel: 'filha',
+      pai: 'uuid-pai',
+    });
   });
 
   it('expira em 8h', () => {
-    const { iat, exp } = jwt.decode(assinarSessao(pai));
+    const { iat, exp } = jwt.decode(sessaoPai);
     expect(exp - iat).toBe(8 * 60 * 60);
+  });
+
+  it('token da fase anterior (sem usr), com versão não inteira ou perfil desconhecido = recusado', () => {
+    const base = { sub: 'uuid-pai', papel: 'pai', pai: null, purpose: 'session' };
+    const assinar = (p) => jwt.sign(p, process.env.JWT_SECRET, { expiresIn: '1h' });
+    expect(verificarSessao(assinar(base))).toBeNull();
+    expect(verificarSessao(assinar({ ...base, usr: 'u', perfil: 'admin', v: '1' }))).toBeNull();
+    expect(verificarSessao(assinar({ ...base, usr: 'u', perfil: 'dono', v: 1 }))).toBeNull();
+    expect(verificarSessao(assinar({ ...base, usr: '', perfil: 'admin', v: 1 }))).toBeNull();
+    expect(verificarSessao(assinar({ ...base, usr: 'u', perfil: 'admin', v: 1 }))).not.toBeNull();
   });
 
   it('recusa token antigo (sem purpose), assinatura errada e lixo', () => {
@@ -50,7 +77,7 @@ describe('reset de senha', () => {
   });
 
   it('token de sessão (login) não vale como reset', async () => {
-    expect(await verificarReset(assinarSessao(pai), buscar('hash-1'))).toBeNull();
+    expect(await verificarReset(sessaoPai, buscar('hash-1'))).toBeNull();
   });
 
   it('token no formato antigo ({ email } com JWT_SECRET) não vale como reset', async () => {

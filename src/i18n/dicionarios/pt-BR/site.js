@@ -65,7 +65,7 @@ export default {
     {
       pergunta: 'Como começo o teste de {dias} dias do Pro?',
       resposta:
-        'Ainda não há cadastro automático. Fale com a gente pela página de contato (WhatsApp ou e-mail) e liberamos o teste do Pro por {dias} dias, sem cartão.',
+        'Clique em "Testar o Pro", informe o nome da empresa, o seu nome e o e-mail de trabalho e confirme o e-mail: o teste do Pro por {dias} dias começa na hora, sem cartão.',
     },
   ],
 

@@ -1,4 +1,5 @@
 import { Building2, Check, Minus, UserRound } from 'lucide-react';
+import { ROTA_CADASTRO } from '@/config/site';
 import { DIAS_TESTE_PRO } from '@/config/planos';
 import { SCRIPT_EXPORTACAO } from '@/config/fortigate';
 import { adicionarTextos, useI18n } from '@/i18n';
@@ -6,7 +7,6 @@ import { TEXTOS_COMO_FUNCIONA } from '@/i18n/dicionarios/pt-BR/paginas';
 import { usePageMeta } from '../seo';
 import { Container, Section } from '../components/section';
 import { CtaLink } from '../components/cta';
-import { contatoCom } from '../components/cta-classes';
 import { ScriptPreview } from '../components/pedido-mockup';
 import { exemplosDo } from '../exemplos';
 import { ICONES_PASSOS } from '../textos';
@@ -172,7 +172,7 @@ export function ComoFuncionaPage() {
               <p className="text-muted-foreground">{c('cta.texto', { dias: DIAS_TESTE_PRO })}</p>
             </div>
             <div className="flex flex-col gap-3 sm:flex-row">
-              <CtaLink to={contatoCom('teste-pro')}>{t('comum.cta.testarPro', { dias: DIAS_TESTE_PRO })}</CtaLink>
+              <CtaLink to={ROTA_CADASTRO}>{t('comum.cta.testarPro', { dias: DIAS_TESTE_PRO })}</CtaLink>
               <CtaLink to="/precos" variant="secondary">
                 {c('cta.verPrecos')}
               </CtaLink>

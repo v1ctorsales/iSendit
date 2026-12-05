@@ -7,7 +7,7 @@ export default {
   eyebrow: 'Contato',
   titulo: 'Fale com a gente',
   texto:
-    'Para liberar o teste do Pro por {dias} dias, falar do Enterprise ou tirar uma dúvida. Ainda não há cadastro automático: o teste é liberado por aqui.',
+    'Para assinar, falar do Enterprise ou tirar uma dúvida. O teste do Pro por {dias} dias você começa sozinho, em "Testar o Pro", sem cartão.',
   whatsapp: 'WhatsApp',
   email: 'E-mail',
   form: {
@@ -26,6 +26,7 @@ export default {
     'teste-pro': 'Teste do Pro',
     enterprise: 'Enterprise',
     duvida: 'Dúvida',
+    assinar: 'Assinar',
   },
   mensagem: {
     saudacao: 'Olá! Vim pelo site do {nome}.',
@@ -38,5 +39,6 @@ export default {
     'teste-pro': 'Teste do Pro por {dias} dias',
     enterprise: 'Plano Enterprise',
     duvida: 'Dúvida sobre o iSendIt',
+    assinar: 'Quero continuar usando o iSendIt',
   },
 };

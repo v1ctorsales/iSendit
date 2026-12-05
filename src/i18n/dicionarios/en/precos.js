@@ -47,14 +47,20 @@ export default {
       titulo: 'Works on mobile, with dark mode',
       texto: 'Responsive interface, with light and dark themes.',
     },
-    usuarios: { titulo: 'Multiple users per company' },
+    usuarios: {
+      titulo: 'Multiple users per company',
+      texto: 'Each person signs in with their own email, as Admin or Analyst, and signs their task messages.',
+    },
     aprovacao: { titulo: 'Approval before applying' },
     auditoria: { titulo: 'Audit export (CSV/PDF)' },
     marcaPai: { titulo: 'Your logo and colors on client screens' },
     dominio: { titulo: 'Custom domain' },
     sso: { titulo: 'SSO' },
     api: { titulo: 'API' },
-    selfService: { titulo: 'Self-service sign-up and trial' },
+    selfService: {
+      titulo: 'Self-service sign-up and trial',
+      texto: 'Create your provider account on the website and try Pro without talking to anyone.',
+    },
   },
   promo: {
     titulo: 'Founders offer',

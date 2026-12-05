@@ -66,7 +66,7 @@ export default {
     {
       pergunta: 'How do I start the {dias}-day Pro trial?',
       resposta:
-        "There's no self-service sign-up yet. Reach out on the contact page (email or WhatsApp) and we'll turn on a {dias}-day Pro trial, no credit card required.",
+        'Click "Try Pro", enter your company name, your name and your work e-mail, then confirm the e-mail: your {dias}-day Pro trial starts right away, no credit card required.',
     },
   ],
 

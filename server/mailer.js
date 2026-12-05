@@ -2,6 +2,9 @@ import { env } from './env.js';
 
 // API HTTP do Resend (sem SDK: fetch nativo do Node). Remetente no domínio verificado (SPF/DKIM).
 const RESEND_URL = 'https://api.resend.com/emails';
+const RESEND_LOTE_URL = 'https://api.resend.com/emails/batch';
+/** Máximo de e-mails por chamada da API de lote do Resend. */
+export const MAX_LOTE = 100;
 const TIMEOUT_MS = 10_000;
 // O Resend só aceita letras, números, `_` e `-` nas tags.
 const TAG_VALIDA = /^[A-Za-z0-9_-]+$/;
@@ -59,6 +62,12 @@ export async function enviarEmail({ to, subject, html, text, replyTo, tipo }) {
     throw erroDeEmail('E-mail sem configuração (RESEND_API_KEY, EMAIL_FROM)', 'sem_configuracao');
   }
 
+  const dados = await chamarResend(RESEND_URL, corpoDoEmail({ to, subject, html, text, replyTo, tipo }));
+  return { id: dados?.id };
+}
+
+/** Corpo de um e-mail na API do Resend (um destinatário). */
+function corpoDoEmail({ to, subject, html, text, replyTo, tipo }) {
   const corpo = {
     from: env.EMAIL_FROM,
     to: [to],
@@ -69,10 +78,13 @@ export async function enviarEmail({ to, subject, html, text, replyTo, tipo }) {
   const responderPara = replyTo ?? env.EMAIL_REPLY_TO;
   if (responderPara) corpo.reply_to = responderPara;
   if (tipo && TAG_VALIDA.test(tipo)) corpo.tags = [{ name: 'tipo', value: tipo }];
+  return corpo;
+}
 
+async function chamarResend(url, corpo) {
   let resposta;
   try {
-    resposta = await fetch(RESEND_URL, {
+    resposta = await fetch(url, {
       method: 'POST',
       headers: { Authorization: `Bearer ${env.RESEND_API_KEY}`, 'Content-Type': 'application/json' },
       body: JSON.stringify(corpo),
@@ -95,5 +107,28 @@ export async function enviarEmail({ to, subject, html, text, replyTo, tipo }) {
       resposta.status
     );
   }
-  return { id: dados?.id };
+  return dados;
+}
+
+/**
+ * Vários e-mails, um por destinatário (ninguém vê o endereço do outro), pela API de lote do Resend
+ * (`POST /emails/batch`, até 100 por chamada; acima disso, várias chamadas em sequência). Mesmos cuidados do
+ * `enviarEmail`: nunca loga endereço; `tipo` vira a tag. Cada item: `{ to, subject, html, text?, replyTo?, tipo? }`.
+ *
+ * @returns {Promise<{ ids: string[] }>} os ids no Resend, na ordem.
+ * @throws os mesmos erros do `enviarEmail` (a primeira chamada que falhar interrompe as seguintes).
+ */
+export async function enviarEmails(lista) {
+  const itens = (lista ?? []).filter(Boolean);
+  if (!itens.length) return { ids: [] };
+  if (itens.some((i) => !i.to)) throw new Error('Destinatário do e-mail ausente');
+  if (!env.RESEND_API_KEY || !env.EMAIL_FROM) {
+    throw erroDeEmail('E-mail sem configuração (RESEND_API_KEY, EMAIL_FROM)', 'sem_configuracao');
+  }
+  const ids = [];
+  for (let i = 0; i < itens.length; i += MAX_LOTE) {
+    const dados = await chamarResend(RESEND_LOTE_URL, itens.slice(i, i + MAX_LOTE).map(corpoDoEmail));
+    for (const d of dados?.data ?? []) ids.push(d?.id);
+  }
+  return { ids };
 }

@@ -15,6 +15,13 @@ vi.mock('../supabase.js', async (original) => {
 });
 vi.mock('../mailer.js', async (original) => ({
   ...(await original()),
+  // Lote (012): um e-mail por destinatário, cada um passa pelo enviarEmail falso (mesma lista `emails`).
+  enviarEmails: vi.fn(async (lista) => {
+    const { enviarEmail } = await import('../mailer.js');
+    const ids = [];
+    for (const msg of lista) ids.push((await enviarEmail(msg)).id);
+    return { ids };
+  }),
   // Devolve um id falso, como o do Resend.
   enviarEmail: vi.fn(async (msg) => {
     emails.push(msg);
@@ -22,7 +29,8 @@ vi.mock('../mailer.js', async (original) => ({
   }),
 }));
 
-import { assinarReset, assinarSessao } from '../auth.js';
+import { assinarReset } from '../auth.js';
+import { proprietariosDe, tokenDe } from '../test/usuarios.js';
 import { cifrarLinha } from '../campos-cifrados.js';
 import { esquecerConferencia } from '../cripto.js';
 import { buildObjetoScript, buildPolicyScript } from '../fortios/script.js';
@@ -68,13 +76,15 @@ const EMPRESAS = {
 const SENHA = 'senha-forte';
 const HASH = hash(SENHA);
 
-const token = Object.fromEntries(Object.entries(EMPRESAS).map(([k, e]) => [k, assinarSessao(e)]));
+const token = Object.fromEntries(Object.entries(EMPRESAS).map(([k, e]) => [k, tokenDe(e)]));
 
 function semear() {
   db().reset({
     // Impressões das chaves de teste (010): sem elas, toda escrita cifrada dá 500 configuracao.
     cripto_chaves: linhasCriptoChaves(),
     empresas: Object.values(EMPRESAS).map((e) => ({ ...e, senha: HASH, isDemo: false })),
+    // 012: o proprietário de cada empresa, como o migrar-usuarios cria (mesmo id, e-mail e senha).
+    usuarios: proprietariosDe(Object.values(EMPRESAS).map((e) => ({ ...e, senha: HASH }))),
     localidades: [
       // Migration 008: cada localidade pertence a uma Filha (filha_uuid); sem Filha, nenhuma Filha vê.
       { id: 10, nome: 'MATRIZ', empresa: PAI_A, filha_uuid: FILHA_A },
@@ -500,22 +510,16 @@ describe('account', () => {
   it('forgotPassword sem conta única loga o motivo e responde igual', async () => {
     const warn = vi.spyOn(console, 'warn').mockImplementation(() => {});
     const r0 = await chamar(account, { body: { type: 'forgotPassword', email: 'nao@existe' } });
+    // 012: quem recupera a senha é o usuário. Uma empresa ainda sem usuário (não migrada) não tem conta.
     await db()
       .from('empresas')
-      .insert([
-        { id: 90, uuid: 'dup-1', nome: 'Dup 1', email: 'dup@x', senha: hash('x'), destinataria: true },
-        { id: 91, uuid: 'dup-2', nome: 'Dup 2', email: 'dup@x', senha: hash('x'), destinataria: true },
-        { id: 92, uuid: 'sem-senha', nome: 'Sem', email: 'sem@x', senha: null, destinataria: true },
-      ]);
-    const r2 = await chamar(account, { body: { type: 'forgotPassword', email: 'dup@x' } });
-    const r3 = await chamar(account, { body: { type: 'forgotPassword', email: 'sem@x' } });
+      .insert([{ id: 90, uuid: 'sem-usuario', nome: 'Sem', email: 'sem@x', senha: hash('x'), destinataria: true }]);
+    const r2 = await chamar(account, { body: { type: 'forgotPassword', email: 'sem@x' } });
     expect(emails).toHaveLength(0);
     expect(r0.body).toEqual(r2.body);
-    expect(r0.body).toEqual(r3.body);
     const linhas = warn.mock.calls.flat();
     expect(linhas).toContain('[account] forgotPassword: nenhuma conta única para na***@existe (0 linhas)');
-    expect(linhas).toContain('[account] forgotPassword: nenhuma conta única para du***@x (2+ linhas)');
-    expect(linhas).toContain('[account] forgotPassword: nenhuma conta única para se***@x (sem senha)');
+    expect(linhas).toContain('[account] forgotPassword: nenhuma conta única para se***@x (0 linhas)');
     warn.mockRestore();
   });
 
@@ -741,13 +745,15 @@ describe('tasks: script em texto, escape e validação (S7, S8)', () => {
     expect(empresas[0].filtros).toEqual([['uuid', [FILHA_A, PAI_A]]]);
   });
 
-  it('Pai do token diferente da Pai do banco = 401 (entre de novo) e nada é gravado', async () => {
+  it('Pai mudou no banco depois do login: a sessão segue o banco (012), sem dados da Pai antiga, e nada é gravado', async () => {
     db()
       .linhas('empresas')
       .find((e) => e.uuid === FILHA_A).empresaPai_uuid = PAI_B;
+    // O papel e a Pai vêm do banco a cada requisição: a localidade MATRIZ da Pai B não é desta Filha (404).
     const r = await chamar(tasks, { body: { type: 'createRegra', ...regra }, token: token.filhaA });
-    expect(r).toMatchObject({ status: 401, body: { code: 'sessao_invalida' } });
+    expect(r).toMatchObject({ status: 404, body: { code: 'nao_encontrada' } });
     expect(db().linhas('tasks')).toHaveLength(2);
+    expect(emails).toHaveLength(0);
   });
 });
 
@@ -964,6 +970,11 @@ describe('idiomas (X-Idioma, idioma da empresa e e-mails)', () => {
     db()
       .linhas('empresas')
       .find((e) => e.uuid === uuid);
+  // 012: idioma e avisos são preferências do usuário (o proprietário tem id = uuid da empresa).
+  const linhaUsuario = (id) =>
+    db()
+      .linhas('usuarios')
+      .find((u) => u.id === id);
 
   it('erro de validação em inglês com X-Idioma: en; o code não muda', async () => {
     const r = await chamar(tasks, {
@@ -1006,26 +1017,28 @@ describe('idiomas (X-Idioma, idioma da empresa e e-mails)', () => {
   it('login e me devolvem o idioma salvo (null = automático)', async () => {
     const login = await chamar(account, { body: { type: 'login', username: 'a@pai', password: SENHA } });
     expect(login.body.idioma).toBeNull();
-    linhaEmpresa(PAI_A).idioma = 'en';
+    linhaUsuario(PAI_A).idioma = 'en';
     const me = await chamar(account, { body: { type: 'me' }, token: token.paiA });
     expect(me.body.idioma).toBe('en');
     const login2 = await chamar(account, { body: { type: 'login', username: 'a@pai', password: SENHA } });
     expect(login2.body.idioma).toBe('en');
   });
 
-  it('updatePreferencias grava só na empresa da sessão (uuid no body é ignorado)', async () => {
+  it('updatePreferencias grava só no usuário da sessão (uuid no body é ignorado)', async () => {
     const r = await chamar(account, {
-      body: { type: 'updatePreferencias', idioma: 'en', uuid: PAI_A, empresa: PAI_A },
+      body: { type: 'updatePreferencias', idioma: 'en', uuid: PAI_A, empresa: PAI_A, id: PAI_A },
       token: token.filhaA,
     });
     expect(r).toMatchObject({ status: 200, body: { idioma: 'en', message: 'Preferences saved.' } });
-    expect(linhaEmpresa(FILHA_A).idioma).toBe('en');
-    expect(linhaEmpresa(PAI_A).idioma).toBeUndefined();
-    expect(linhaEmpresa(FILHA_B).idioma).toBeUndefined();
+    expect(linhaUsuario(FILHA_A).idioma).toBe('en');
+    expect(linhaUsuario(PAI_A).idioma).toBeNull();
+    expect(linhaUsuario(FILHA_B).idioma).toBeNull();
+    // A empresa não muda (preferência pessoal).
+    expect(linhaEmpresa(FILHA_A).idioma).toBeUndefined();
 
     const auto = await chamar(account, { body: { type: 'updatePreferencias', idioma: null }, token: token.filhaA });
     expect(auto).toMatchObject({ status: 200, body: { idioma: null, message: 'Preferências salvas.' } });
-    expect(linhaEmpresa(FILHA_A).idioma).toBeNull();
+    expect(linhaUsuario(FILHA_A).idioma).toBeNull();
   });
 
   it('updatePreferencias recusa idioma fora da lista ou ausente (400) e exige login', async () => {
@@ -1033,14 +1046,14 @@ describe('idiomas (X-Idioma, idioma da empresa e e-mails)', () => {
       const r = await chamar(account, { body: { type: 'updatePreferencias', ...body }, token: token.paiA });
       expect(r).toMatchObject({ status: 400, body: { code: 'validacao' } });
     }
-    expect(linhaEmpresa(PAI_A).idioma).toBeUndefined();
+    expect(linhaUsuario(PAI_A).idioma).toBeNull();
     const anonimo = await chamar(account, { body: { type: 'updatePreferencias', idioma: 'en' } });
     expect(anonimo.status).toBe(401);
   });
 
-  it('e-mail de nova tarefa sai no idioma da Pai, não no da Filha que enviou', async () => {
-    linhaEmpresa(PAI_A).idioma = 'en';
-    linhaEmpresa(FILHA_A).idioma = 'pt-BR';
+  it('e-mail de nova tarefa sai no idioma do usuário da Pai, não no da Filha que enviou', async () => {
+    linhaUsuario(PAI_A).idioma = 'en';
+    linhaUsuario(FILHA_A).idioma = 'pt-BR';
     const r = await chamar(tasks, {
       body: { type: 'createRegra', ...regra, obs: 'olá <b>' },
       token: token.filhaA,
@@ -1057,13 +1070,13 @@ describe('idiomas (X-Idioma, idioma da empresa e e-mails)', () => {
     expect(emails[0].html).toContain('config firewall policy');
 
     emails.length = 0;
-    linhaEmpresa(PAI_A).idioma = null;
+    linhaUsuario(PAI_A).idioma = null;
     await chamar(tasks, { body: { type: 'createRegra', ...regra }, token: token.filhaA, headers: en });
     expect(emails[0].subject).toBe('#2 [ISENDIT] Nova solicitação de regra de Firewall criada');
   });
 
-  it('e-mail de objeto no idioma da Pai', async () => {
-    linhaEmpresa(PAI_A).idioma = 'en';
+  it('e-mail de objeto no idioma do usuário da Pai', async () => {
+    linhaUsuario(PAI_A).idioma = 'en';
     const r = await chamar(tasks, {
       body: { type: 'createObjeto', formType: 'fqdn', nomeObj: 'SITE_X', fqdn: 'x.com', localidade: 'MATRIZ' },
       token: token.filhaA,
@@ -1073,13 +1086,13 @@ describe('idiomas (X-Idioma, idioma da empresa e e-mails)', () => {
     expect(emails[0].html).toContain('Object name');
   });
 
-  it('e-mail de recuperação: idioma salvo da empresa; sem idioma salvo, o da requisição', async () => {
+  it('e-mail de recuperação: idioma salvo do usuário; sem idioma salvo, o da requisição', async () => {
     await chamar(account, { body: { type: 'forgotPassword', email: 'a@pai' }, headers: en });
     expect(emails[0].subject).toBe('Password recovery');
     expect(emails[0].text).toContain('valid for 30 minutes');
 
     emails.length = 0;
-    linhaEmpresa(PAI_A).idioma = 'pt-BR';
+    linhaUsuario(PAI_A).idioma = 'pt-BR';
     await chamar(account, { body: { type: 'forgotPassword', email: 'a@pai' }, headers: en });
     expect(emails[0].subject).toBe('Recuperação de Senha');
   });
@@ -1107,11 +1120,12 @@ describe('localidades: uma Filha por localidade (008)', () => {
     destinataria: false,
     empresaPai_uuid: PAI_A,
   };
-  const tokenA2 = assinarSessao(filhaA2);
+  const tokenA2 = tokenDe(filhaA2);
 
   beforeEach(() => {
     const t = db().tabelas;
     t.empresas.push({ ...filhaA2, senha: HASH });
+    t.usuarios.push(...proprietariosDe([{ ...filhaA2, senha: HASH }]));
     t.localidades.push(
       { id: 13, nome: 'FILIAL-A2', empresa: PAI_A, filha_uuid: FILHA_A2 },
       { id: 14, nome: 'SEM-FILHA', empresa: PAI_A, filha_uuid: null }
@@ -1321,8 +1335,8 @@ describe('localidades: uma Filha por localidade (008)', () => {
     it('Pai recebe uuid e a contagem de localidades por Filha', async () => {
       const r = await chamar(account, { body: { type: 'me' }, token: token.paiA });
       expect(r.body.filhas).toEqual([
-        { uuid: FILHA_A, nome: 'Cliente A', email: 'a@filha', status: 'ativo', localidades: 1 },
-        { uuid: FILHA_A2, nome: 'Cliente A2', email: 'a2@filha', status: 'ativo', localidades: 1 },
+        { uuid: FILHA_A, nome: 'Cliente A', email: 'a@filha', status: 'ativo', localidades: 1, usuarios: 1 },
+        { uuid: FILHA_A2, nome: 'Cliente A2', email: 'a2@filha', status: 'ativo', localidades: 1, usuarios: 1 },
       ]);
       expect(r.body).not.toHaveProperty('localidades');
     });
@@ -1529,8 +1543,8 @@ describe('campos cifrados (010)', () => {
   it('conta pendente com e-mail cifrado: o mesmo 401 do login errado', async () => {
     cifrarEmpresas();
     db()
-      .linhas('empresas')
-      .find((e) => e.uuid === FILHA_A).convite_pendente = true;
+      .linhas('usuarios')
+      .find((u) => u.id === FILHA_A).convite_pendente = true;
     const r = await chamar(account, { body: { type: 'login', username: 'A@filha', password: SENHA } });
     expect(r).toMatchObject({ status: 401, body: { code: 'login_invalido' } });
   });

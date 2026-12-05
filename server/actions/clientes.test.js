@@ -15,6 +15,13 @@ vi.mock('../supabase.js', async (original) => {
 });
 vi.mock('../mailer.js', async (original) => ({
   ...(await original()),
+  // Lote (012): um e-mail por destinatário, cada um passa pelo enviarEmail falso (mesma lista `emails`).
+  enviarEmails: vi.fn(async (lista) => {
+    const { enviarEmail } = await import('../mailer.js');
+    const ids = [];
+    for (const msg of lista) ids.push((await enviarEmail(msg)).id);
+    return { ids };
+  }),
   enviarEmail: vi.fn(async (msg) => {
     if (falhar.email) throw Object.assign(new Error('falhou'), { code: 'validation_error', status: 403 });
     emails.push(msg);
@@ -22,7 +29,8 @@ vi.mock('../mailer.js', async (original) => ({
   }),
 }));
 
-import { assinarConvite, assinarReset, assinarSessao } from '../auth.js';
+import { assinarConvite, assinarReset } from '../auth.js';
+import { proprietariosDe, tokenDe } from '../test/usuarios.js';
 import { cifrarLinha } from '../campos-cifrados.js';
 import { indiceEmail } from '../cripto.js';
 import { chamar } from '../test/chamar.js';
@@ -53,7 +61,7 @@ const ativo = {
   destinataria: false,
   empresaPai_uuid: ADM_A,
 };
-const tk = { admA: assinarSessao(admA), admB: assinarSessao(admB), ativo: assinarSessao(ativo) };
+const tk = { admA: tokenDe(admA), admB: tokenDe(admB), ativo: tokenDe(ativo) };
 
 function semear() {
   db().reset({
@@ -109,9 +117,15 @@ function semear() {
       },
     ],
   });
+  // 012: o proprietário de cada empresa, como o migrar-usuarios cria (mesmo id, e-mail, senha e convite).
+  db().tabelas.usuarios = proprietariosDe(db().tabelas.empresas);
   emails.length = 0;
   falhar.email = false;
 }
+const usuarioDb = (id) =>
+  db()
+    .linhas('usuarios')
+    .find((u) => u.id === id);
 
 beforeEach(() => {
   vi.useFakeTimers({ toFake: ['Date'] });
@@ -126,24 +140,33 @@ const empresa = (uuid) =>
     .linhas('empresas')
     .find((e) => e.uuid === uuid);
 const linkDo = (email) => decodeURIComponent(email.text.match(/\/convite\?token=([^\s]+)/)[1]);
-const novo = { type: 'createCliente', nome: 'Cliente Novo', email: '  Novo@Cliente.Example ', idioma: 'en' };
+const novo = {
+  type: 'createCliente',
+  nome: 'Cliente Novo',
+  nomeResponsavel: 'Rita Responsável',
+  email: '  Novo@Cliente.Example ',
+  idioma: 'en',
+};
+/** Empresa semeada depois do reset, com o proprietário como o migrar-usuarios criaria. */
+const semearEmpresa = (linha) => {
+  db().linhas('empresas').push(linha);
+  db().tabelas.usuarios.push(...proprietariosDe([linha]));
+};
 
 describe('listClientes', () => {
   it('só os da Administradora, por nome, com status e localidades', async () => {
-    db()
-      .linhas('empresas')
-      .push({
-        id: 6,
-        uuid: 'aaaaaaaa-4444-4000-8000-0000000000a4',
-        nome: 'Antigo',
-        email: 'antigo@cliente',
-        destinataria: false,
-        empresaPai_uuid: ADM_A,
-        senha: HASH,
-        convite_pendente: true,
-        convite_enviado_em: atras(8 * DIA),
-      });
-    db().linhas('empresas').push({
+    semearEmpresa({
+      id: 6,
+      uuid: 'aaaaaaaa-4444-4000-8000-0000000000a4',
+      nome: 'Antigo',
+      email: 'antigo@cliente',
+      destinataria: false,
+      empresaPai_uuid: ADM_A,
+      senha: HASH,
+      convite_pendente: true,
+      convite_enviado_em: atras(8 * DIA),
+    });
+    semearEmpresa({
       id: 7,
       uuid: 'aaaaaaaa-5555-4000-8000-0000000000a5',
       nome: 'Zeta',
@@ -156,11 +179,11 @@ describe('listClientes', () => {
     });
     const r = await acc({ type: 'listClientes' }, tk.admA);
     expect(r.status).toBe(200);
-    expect(r.body.map((c) => [c.nome, c.status, c.localidades])).toEqual([
-      ['Antigo', 'expirado', []],
-      ['Cliente Ativo', 'ativo', ['FILIAL', 'MATRIZ']],
-      ['Cliente Pendente', 'pendente', ['OUTRA']],
-      ['Zeta', 'nao_enviado', []],
+    expect(r.body.map((c) => [c.nome, c.status, c.localidades, c.usuarios])).toEqual([
+      ['Antigo', 'expirado', [], 1],
+      ['Cliente Ativo', 'ativo', ['FILIAL', 'MATRIZ'], 1],
+      ['Cliente Pendente', 'pendente', ['OUTRA'], 1],
+      ['Zeta', 'nao_enviado', [], 1],
     ]);
     expect(r.body[0]).not.toHaveProperty('senha');
   });
@@ -171,14 +194,21 @@ describe('listClientes', () => {
 });
 
 describe('createCliente', () => {
-  it('cria pendente, e-mail minúsculo, idioma, e manda o convite', async () => {
+  it('cria a empresa e o proprietário pendente, e-mail minúsculo, idioma, e manda o convite', async () => {
     const r = await acc(novo, tk.admA);
     expect(r.status).toBe(200);
     expect(r.body).toMatchObject({
-      cliente: { nome: 'Cliente Novo', email: 'novo@cliente.example', status: 'pendente', localidades: [] },
+      cliente: {
+        nome: 'Cliente Novo',
+        email: 'novo@cliente.example',
+        status: 'pendente',
+        localidades: [],
+        usuarios: 1,
+      },
       convite: { enviado: true },
     });
-    const c = claro('empresas', empresa(r.body.cliente.uuid));
+    const uuid = r.body.cliente.uuid;
+    const c = claro('empresas', empresa(uuid));
     expect(c).toMatchObject({
       email: 'novo@cliente.example',
       destinataria: false,
@@ -186,7 +216,19 @@ describe('createCliente', () => {
       idioma: 'en',
       convite_pendente: true,
     });
-    expect(c.convite_enviado_em).toBe(new Date(AGORA).toISOString());
+    // 012: o proprietário (id = uuid da empresa), admin, pendente, com o nome do responsável e quem convidou.
+    const u = claro('usuarios', usuarioDb(uuid));
+    expect(u).toMatchObject({
+      empresa_uuid: uuid,
+      nome: 'Rita Responsável',
+      email: 'novo@cliente.example',
+      perfil: 'admin',
+      dono: true,
+      convite_pendente: true,
+      convidado_por: ADM_A,
+      idioma: 'en',
+    });
+    expect(u.convite_enviado_em).toBe(new Date(AGORA).toISOString());
     expect(emails).toHaveLength(1);
     expect(emails[0]).toMatchObject({ to: 'novo@cliente.example', replyTo: admA.email, tipo: 'convite' });
     expect(emails[0].subject).toBe('MSP A invited you to iSendIt');
@@ -203,6 +245,18 @@ describe('createCliente', () => {
     expect(emails).toHaveLength(0);
   });
 
+  it('sem o nome do responsável = 400 e nada criado', async () => {
+    const antes = db().linhas('empresas').length;
+    const { nomeResponsavel: _, ...semResponsavel } = novo;
+    expect(await acc(semResponsavel, tk.admA)).toMatchObject({
+      status: 400,
+      body: { code: 'validacao', message: 'Informe o nome do responsável.' },
+    });
+    expect((await acc({ ...novo, nomeResponsavel: '  ' }, tk.admA)).status).toBe(400);
+    expect(db().linhas('empresas')).toHaveLength(antes);
+    expect(emails).toHaveLength(0);
+  });
+
   it('e-mail inválido e nome vazio = 400', async () => {
     expect((await acc({ ...novo, email: 'nao-e-email' }, tk.admA)).body).toMatchObject({
       code: 'validacao',
@@ -215,7 +269,7 @@ describe('createCliente', () => {
     falhar.email = true;
     const r = await acc(novo, tk.admA);
     expect(r).toMatchObject({ status: 200, body: { convite: { enviado: false }, cliente: { status: 'nao_enviado' } } });
-    expect(empresa(r.body.cliente.uuid).convite_enviado_em).toBeNull();
+    expect(usuarioDb(r.body.cliente.uuid).convite_enviado_em).toBeNull();
   });
 
   it('cliente chamando = 403', async () => {
@@ -224,17 +278,16 @@ describe('createCliente', () => {
 
   it('31º convite na hora = 429 limite_convites', async () => {
     for (let i = 0; i < 30; i++) {
-      db()
-        .linhas('empresas')
-        .push({
-          id: 100 + i,
-          uuid: `aaaaaaaa-9999-4000-8000-${String(i).padStart(12, '0')}`,
-          email: `x${i}@x`,
-          destinataria: false,
-          empresaPai_uuid: ADM_A,
-          convite_pendente: true,
-          convite_enviado_em: atras(10 * 60 * 1000),
-        });
+      semearEmpresa({
+        id: 100 + i,
+        uuid: `aaaaaaaa-9999-4000-8000-${String(i).padStart(12, '0')}`,
+        email: `x${i}@x`,
+        senha: HASH,
+        destinataria: false,
+        empresaPai_uuid: ADM_A,
+        convite_pendente: true,
+        convite_enviado_em: atras(10 * 60 * 1000),
+      });
     }
     expect(await acc(novo, tk.admA)).toMatchObject({ status: 429, body: { code: 'limite_convites' } });
     // A outra Administradora não é afetada.
@@ -248,7 +301,7 @@ describe('convite: validar e aceitar', () => {
     return { uuid: r.body.cliente.uuid, token: linkDo(emails.at(-1)) };
   };
 
-  it('validateConvite devolve nome, e-mail, administradora e idioma', async () => {
+  it('validateConvite devolve nome, e-mail, administradora e idioma (e, desde a 012, empresa, quem e o perfil; desde a 013, o tipo)', async () => {
     const { token } = await criar();
     expect((await acc({ type: 'validateConvite', token })).body).toEqual({
       valid: true,
@@ -256,6 +309,11 @@ describe('convite: validar e aceitar', () => {
       email: 'novo@cliente.example',
       administradora: 'MSP A',
       idioma: 'en',
+      empresa: 'Cliente Novo',
+      convidadoPor: 'MSP A',
+      perfil: 'admin',
+      precisaNome: false,
+      tipo: 'convite',
     });
   });
 
@@ -264,9 +322,18 @@ describe('convite: validar e aceitar', () => {
     const r = await acc({ type: 'acceptConvite', token, newPassword: 'minha-senha' });
     expect(r.status).toBe(200);
     expect(r.body).toMatchObject({ success: true, uuid, destinataria: false, empresaPai_uuid: ADM_A, idioma: 'en' });
-    expect(jwt.decode(r.body.token)).toMatchObject({ sub: uuid, papel: 'filha', pai: ADM_A, purpose: 'session' });
+    expect(jwt.decode(r.body.token)).toMatchObject({
+      sub: uuid,
+      usr: uuid,
+      perfil: 'admin',
+      papel: 'filha',
+      pai: ADM_A,
+      purpose: 'session',
+    });
+    expect(r.body.usuario).toEqual({ id: uuid, nome: 'Rita Responsável', perfil: 'admin', dono: true });
+    expect(usuarioDb(uuid).convite_pendente).toBe(false);
     expect(empresa(uuid).convite_pendente).toBe(false);
-    expect(await bcrypt.compare('minha-senha', empresa(uuid).senha)).toBe(true);
+    expect(await bcrypt.compare('minha-senha', usuarioDb(uuid).senha)).toBe(true);
 
     expect(await acc({ type: 'acceptConvite', token, newPassword: 'outra-senha' })).toMatchObject({
       status: 400,
@@ -297,14 +364,14 @@ describe('convite: validar e aceitar', () => {
 
   it('tokens de reset e de sessão não valem como convite; convite não vale no setNewPassword', async () => {
     const { uuid, token } = await criar();
-    const reset = assinarReset({ uuid, senhaHash: empresa(uuid).senha });
-    const sessao = assinarSessao(empresa(uuid));
+    const reset = assinarReset({ uuid, senhaHash: usuarioDb(uuid).senha });
+    const sessao = tokenDe(empresa(uuid));
     for (const t of [reset, sessao]) {
       expect((await acc({ type: 'validateConvite', token: t })).body.valid).toBe(false);
       expect((await acc({ type: 'acceptConvite', token: t, newPassword: 'senha-123' })).status).toBe(400);
     }
     expect((await acc({ type: 'setNewPassword', token, newPassword: 'senha-123' })).body.code).toBe('reset_invalido');
-    expect(empresa(uuid).convite_pendente).toBe(true);
+    expect(usuarioDb(uuid).convite_pendente).toBe(true);
   });
 
   it('convite de conta já ativa = inválido (mesmo assinado com o hash atual)', async () => {
@@ -315,7 +382,7 @@ describe('convite: validar e aceitar', () => {
   it('senha curta = 400 e nada muda', async () => {
     const { uuid, token } = await criar();
     expect((await acc({ type: 'acceptConvite', token, newPassword: '123' })).body.code).toBe('validacao');
-    expect(empresa(uuid).convite_pendente).toBe(true);
+    expect(usuarioDb(uuid).convite_pendente).toBe(true);
   });
 });
 
@@ -340,9 +407,7 @@ describe('login e esqueci a senha com conta pendente', () => {
 
 describe('resendConvite', () => {
   it('antes de 60 s = 429 com os segundos', async () => {
-    db()
-      .linhas('empresas')
-      .find((e) => e.uuid === CLI_PEND).convite_enviado_em = atras(20 * 1000);
+    usuarioDb(CLI_PEND).convite_enviado_em = atras(20 * 1000);
     const r = await acc({ type: 'resendConvite', uuid: CLI_PEND }, tk.admA);
     expect(r).toMatchObject({ status: 429, body: { code: 'aguarde_reenvio', segundos: 40 } });
   });
@@ -360,7 +425,7 @@ describe('resendConvite', () => {
       message: 'Convite reenviado para pend@cliente.example.',
     });
     expect(emails[0].subject).toBe('MSP A invited you to iSendIt');
-    expect(empresa(CLI_PEND).convite_enviado_em).toBe(new Date(AGORA).toISOString());
+    expect(usuarioDb(CLI_PEND).convite_enviado_em).toBe(new Date(AGORA).toISOString());
   });
 });
 
@@ -384,7 +449,10 @@ describe('updateCliente', () => {
       body: { convite: { enviado: true }, cliente: { email: 'novo@pend.example' } },
     });
     expect(emails[0].to).toBe('novo@pend.example');
-    expect(empresa(CLI_PEND).senha).not.toBe(HASH);
+    // 012: o login (proprietário) e o contato (empresa) mudam juntos; o link anterior morre (senha aleatória nova).
+    expect(claro('usuarios', usuarioDb(CLI_PEND)).email).toBe('novo@pend.example');
+    expect(claro('empresas', empresa(CLI_PEND)).email).toBe('novo@pend.example');
+    expect(usuarioDb(CLI_PEND).senha).not.toBe(HASH);
   });
 
   it('e-mail em uso = 409; cliente de B = 404', async () => {
@@ -548,8 +616,17 @@ describe('e-mails cifrados (010)', () => {
 
   it('aceitar o convite de conta cifrada entra pelo login sem diferenciar maiúsculas', async () => {
     cifrarEmpresas();
-    const token = assinarConvite({ uuid: CLI_PEND, senhaHash: empresa(CLI_PEND).senha });
-    expect((await acc({ type: 'acceptConvite', token, newPassword: 'minha-senha' })).status).toBe(200);
+    const token = assinarConvite({ uuid: CLI_PEND, senhaHash: usuarioDb(CLI_PEND).senha });
+    // Proprietário migrado (012) não tem nome: o convite pede (precisaNome) e o aceite sem nome = 400, nada muda.
+    expect((await acc({ type: 'validateConvite', token })).body).toMatchObject({ valid: true, precisaNome: true });
+    expect(await acc({ type: 'acceptConvite', token, newPassword: 'minha-senha' })).toMatchObject({
+      status: 400,
+      body: { code: 'validacao' },
+    });
+    expect(usuarioDb(CLI_PEND).convite_pendente).toBe(true);
+    const ok = await acc({ type: 'acceptConvite', token, newPassword: 'minha-senha', nome: ' Paula ' });
+    expect(ok).toMatchObject({ status: 200, body: { usuario: { nome: 'Paula' } } });
+    expect(usuarioDb(CLI_PEND).nome).toBe('Paula');
     const login = await acc({ type: 'login', username: ' Pend@Cliente.Example', password: 'minha-senha' });
     expect(login).toMatchObject({ status: 200, body: { uuid: CLI_PEND } });
     expect(claro('empresas', empresa(CLI_PEND)).email).toBe('pend@cliente.example');

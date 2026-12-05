@@ -1,9 +1,10 @@
 /**
  * Supabase falso em memória, só para os testes. Implementa o pedaço do query builder que o
  * servidor usa: from().select/insert/update/delete + eq/is/in/ilike/gte/or/match/order/limit + maybeSingle/single,
- * e rpc() com as funções de supabase/migrations/004, 008, 009, 010 e 011 reescritas em JS
- * (com o `on delete set null` de localidades.filha_uuid, o `on delete cascade` de tarefa_mensagens.tarefa_id e o
- * trigger de numeração de tasks da 011).
+ * e rpc() com as funções de supabase/migrations/004, 008, 009, 010, 011, 012 e 013 reescritas em JS
+ * (com o `on delete set null` de localidades.filha_uuid, o `on delete cascade` de tarefa_mensagens.tarefa_id, o
+ * trigger de numeração de tasks da 011 e, da 012, o cascade de usuarios.empresa_uuid, os set null de autor_usuario /
+ * convidado_por, o unique de usuarios.email_hash, um proprietário por empresa e o CHECK do e-mail cifrado).
  *
  * As funções SQL de verdade são testadas contra o banco (roteiro manual em docs/api.md); aqui o foco
  * é o servidor: o que ele manda, como traduz os erros e o isolamento entre empresas.
@@ -20,6 +21,37 @@ const UNICOS = {
     ['empresa', 'localidade', 'nome_hash'],
   ],
   cripto_chaves: [['kid']],
+  usuarios: [['id'], ['email_hash']],
+};
+
+/**
+ * CHECKs e índices parciais que o UNICOS não cobre (012): e-mail de usuário só cifrado; um proprietário por empresa;
+ * proprietário sempre admin. Devolve o código do erro do Postgres ou null.
+ */
+function violacao(tabela, nova, todas) {
+  if (tabela !== 'usuarios') return null;
+  if (!String(nova.email ?? '').startsWith('enc:v')) return '23514';
+  if (!['admin', 'analista'].includes(nova.perfil ?? 'analista')) return '23514';
+  if (nova.dono && nova.perfil !== 'admin') return '23514';
+  if (nova.dono && todas.some((u) => u !== nova && u.dono && String(u.empresa_uuid) === String(nova.empresa_uuid))) {
+    return '23505';
+  }
+  return null;
+}
+
+/** Valores padrão das colunas de usuarios (012). */
+const PADRAO_USUARIO = {
+  nome: null,
+  perfil: 'analista',
+  dono: false,
+  convite_pendente: false,
+  convite_enviado_em: null,
+  convidado_por: null,
+  idioma: null,
+  email_mensagens: true,
+  email_tarefas: true,
+  sessao_versao: 1,
+  ultimo_acesso_em: null,
 };
 
 /**
@@ -34,6 +66,17 @@ function cascata(banco) {
   if (t.tarefa_mensagens) {
     const tarefas = new Set((t.tasks ?? []).map((x) => x.id));
     t.tarefa_mensagens = t.tarefa_mensagens.filter((m) => tarefas.has(m.tarefa_id));
+  }
+  // 012: usuarios.empresa_uuid → empresas.uuid on delete cascade; autor_usuario e convidado_por → set null.
+  if (t.usuarios) {
+    t.usuarios = t.usuarios.filter((u) => empresas.has(u.empresa_uuid));
+    const usuarios = new Set(t.usuarios.map((u) => String(u.id)));
+    const anular = (linha, coluna) => {
+      if (linha[coluna] != null && !usuarios.has(String(linha[coluna]))) linha[coluna] = null;
+    };
+    for (const u of t.usuarios) anular(u, 'convidado_por');
+    for (const x of t.tasks ?? []) anular(x, 'autor_usuario');
+    for (const m of t.tarefa_mensagens ?? []) anular(m, 'autor_usuario');
   }
 }
 
@@ -131,6 +174,7 @@ function compilarFiltro(expr) {
     return x < y ? -1 : x > y ? 1 : 0;
   };
   return {
+    is: (l) => (valor === 'null' ? (l[coluna] ?? null) === null : String(l[coluna]) === valor),
     eq: (l) => l[coluna] != null && String(l[coluna]) === valor,
     lt: (l) => cmp(l[coluna], valor) < 0,
     gt: (l) => cmp(l[coluna], valor) > 0,
@@ -161,6 +205,14 @@ class Consulta {
   }
   insert(linhas) {
     this.op = 'insert';
+    this.valores = Array.isArray(linhas) ? linhas : [linhas];
+    return this;
+  }
+  /** Só `{ onConflict, ignoreDuplicates: true }` (on conflict do nothing), o que o script de migração usa. */
+  upsert(linhas, { onConflict, ignoreDuplicates } = {}) {
+    if (!ignoreDuplicates || !onConflict) throw new Error('upsert só com ignoreDuplicates no banco falso');
+    this.op = 'insert';
+    this.ignorarConflito = onConflict;
     this.valores = Array.isArray(linhas) ? linhas : [linhas];
     return this;
   }
@@ -256,9 +308,20 @@ class Consulta {
 
     let resultado;
     if (this.op === 'insert') {
-      const novas = this.valores.map((v) => ({ id: ++this.banco.seq, created_at: new Date().toISOString(), ...v }));
+      let novas = this.valores.map((v) => ({
+        id: this.tabela === 'usuarios' ? crypto.randomUUID() : ++this.banco.seq,
+        created_at: new Date().toISOString(),
+        ...(this.tabela === 'usuarios' ? PADRAO_USUARIO : {}),
+        ...v,
+      }));
+      if (this.ignorarConflito) {
+        const c = this.ignorarConflito;
+        novas = novas.filter((n) => !tabela.some((l) => String(l[c]) === String(n[c])));
+      }
       if (this.tabela === 'tasks') for (const nova of novas) numerarTarefa(this.banco, nova);
       for (const nova of novas) {
+        const codigo = violacao(this.tabela, nova, [...tabela, ...novas]);
+        if (codigo) return { data: null, error: { code: codigo, message: 'violação' } };
         for (const cols of UNICOS[this.tabela] ?? []) {
           if (cols.some((c) => nova[c] == null)) continue;
           const igual = (l) => cols.every((c) => String(l[c]) === String(nova[c]));
@@ -327,6 +390,8 @@ function inserirEvento(banco, linha) {
     status_anterior: null,
     status_novo: null,
     automatico: false,
+    autor_usuario: null,
+    autor_nome: null,
     ...linha,
   };
   (banco.tabelas.tarefa_mensagens ??= []).push(evento);
@@ -573,7 +638,8 @@ const FUNCOES = {
   },
 
   /** 011: status + evento (+ remoção dos objetos ao cancelar) numa transação. */
-  mudar_status_tarefa(banco, { p_empresa: e, p_tarefa: id, p_status: status, p_texto }) {
+  mudar_status_tarefa(banco, { p_empresa: e, p_tarefa: id, p_status: status, p_texto, p_usuario, p_autor_nome }) {
+    const quem = { autor_usuario: p_usuario ?? null, autor_nome: p_autor_nome ?? null };
     const texto = p_texto || null;
     if (!STATUS_VALIDOS.includes(status)) return erroSql('IS422');
     const tarefa = tarefaDoPapel(banco, e, 'pai', id);
@@ -589,6 +655,7 @@ const FUNCOES = {
         autor_uuid: e,
         tipo: 'mensagem',
         texto,
+        ...quem,
       });
     } else {
       if (status === 'aguardando_cliente' && !texto) return erroSql('IS422');
@@ -602,6 +669,7 @@ const FUNCOES = {
         texto,
         status_anterior: anterior,
         status_novo: status,
+        ...quem,
       });
       if (status === 'cancelado') {
         banco.tabelas.objetos = (banco.tabelas.objetos ?? []).filter(
@@ -620,7 +688,11 @@ const FUNCOES = {
   },
 
   /** 011: mensagem; o Cliente respondendo aguardando_cliente volta o chamado para em_andamento. */
-  enviar_mensagem_tarefa(banco, { p_empresa: e, p_papel: papel, p_tarefa: id, p_texto: texto }) {
+  enviar_mensagem_tarefa(
+    banco,
+    { p_empresa: e, p_papel: papel, p_tarefa: id, p_texto: texto, p_usuario, p_autor_nome }
+  ) {
+    const quem = { autor_usuario: p_usuario ?? null, autor_nome: p_autor_nome ?? null };
     if (!['pai', 'filha'].includes(papel) || !texto) return erroSql('IS422');
     const tarefa = tarefaDoPapel(banco, e, papel, id);
     if (!tarefa) return erroSql('IS404');
@@ -630,6 +702,7 @@ const FUNCOES = {
       autor_uuid: e,
       tipo: 'mensagem',
       texto,
+      ...quem,
     });
     let statusMudou = false;
     if (papel === 'filha' && tarefa.status === 'aguardando_cliente') {
@@ -642,6 +715,7 @@ const FUNCOES = {
         status_anterior: 'aguardando_cliente',
         status_novo: 'em_andamento',
         automatico: true,
+        ...quem,
       });
       statusMudou = true;
     }
@@ -672,6 +746,226 @@ const FUNCOES = {
     if (!forcar && ultimo !== null && ultimo >= Date.now() - 10 * 60 * 1000) return { data: false, error: null };
     tarefa[coluna] = new Date().toISOString();
     return { data: true, error: null };
+  },
+
+  /** 012: cópias da 011 que gravam quem fez (autor_usuario, autor_nome). */
+  mudar_status_tarefa_usuario: (banco, args) => FUNCOES.mudar_status_tarefa(banco, args),
+  enviar_mensagem_tarefa_usuario: (banco, args) => FUNCOES.enviar_mensagem_tarefa(banco, args),
+
+  /** 012: usuário + empresa numa consulta; null se não existe. 013: + `conta` (estado da Administradora). */
+  sessao_usuario(banco, { p_usuario: id }) {
+    const u = (banco.tabelas.usuarios ?? []).find((x) => String(x.id) === String(id));
+    const e = u && (banco.tabelas.empresas ?? []).find((x) => x.uuid === u.empresa_uuid);
+    if (!u || !e) return { data: null, error: null };
+    const adminUuid = e.destinataria === true ? e.uuid : e.empresaPai_uuid;
+    const a = (banco.tabelas.empresas ?? []).find((x) => x.uuid === adminUuid && x.destinataria === true);
+    const ate = a?.acesso_ate ? new Date(a.acesso_ate).getTime() : null;
+    const agora = Date.now();
+    const estado = ate !== null && ate <= agora ? 'expirada' : a?.plano === 'teste' && ate !== null ? 'teste' : 'ativa';
+    return {
+      data: {
+        usuario: u.id,
+        empresa: u.empresa_uuid,
+        nome: u.nome ?? null,
+        perfil: u.perfil,
+        dono: u.dono === true,
+        convite_pendente: u.convite_pendente === true,
+        sessao_versao: u.sessao_versao ?? 1,
+        destinataria: e.destinataria === true,
+        empresa_pai: e.empresaPai_uuid ?? null,
+        conta: {
+          estado,
+          plano: a?.plano ?? null,
+          acesso_ate: a?.acesso_ate ?? null,
+          dias_restantes: a?.plano === 'teste' && ate > agora ? Math.ceil((ate - agora) / 86400000) : null,
+          administradora_nome: a?.nome ?? null,
+        },
+      },
+      error: null,
+    };
+  },
+
+  /** 013: Administradora em teste (sem prazo) + proprietário pendente; IS409 se o hash já é usado. */
+  cadastrar_administradora(banco, args) {
+    const t = banco.tabelas;
+    const hash = args.p_email_hash;
+    if (!hash || !String(args.p_email_cifrado_empresa).startsWith('enc:v')) return erroSql('22023');
+    if ((t.empresas ?? []).some((e) => e.email_hash === hash) || (t.usuarios ?? []).some((u) => u.email_hash === hash))
+      return erroSql('IS409');
+    const uuid = crypto.randomUUID();
+    const agora = new Date().toISOString();
+    (t.empresas ??= []).push({
+      id: ++banco.seq,
+      created_at: agora,
+      uuid,
+      nome: args.p_nome_empresa.trim(),
+      email: args.p_email_cifrado_empresa,
+      email_hash: hash,
+      destinataria: true,
+      empresaPai_uuid: null,
+      senha: args.p_senha_hash,
+      idioma: args.p_idioma,
+      convite_pendente: true,
+      convite_enviado_em: null,
+      plano: 'teste',
+      acesso_ate: null,
+      origem: 'cadastro',
+      cadastro_ip_hash: args.p_ip_hash || null,
+      isDemo: false,
+    });
+    (t.usuarios ??= []).push({
+      ...PADRAO_USUARIO,
+      id: uuid,
+      created_at: agora,
+      empresa_uuid: uuid,
+      nome: args.p_nome?.trim() || null,
+      email: args.p_email_cifrado_usuario,
+      email_hash: hash,
+      senha: args.p_senha_hash,
+      perfil: 'admin',
+      dono: true,
+      convite_pendente: true,
+      idioma: args.p_idioma,
+      aviso_conta_em: null,
+    });
+    return { data: { uuid }, error: null };
+  },
+
+  /** 013: cadastros da última hora (total e do IP). */
+  contar_cadastros(banco, { p_ip_hash: ip }) {
+    const desde = Date.now() - 60 * 60 * 1000;
+    const recentes = (banco.tabelas.empresas ?? []).filter((e) => new Date(e.created_at).getTime() >= desde);
+    return {
+      data: {
+        total_hora: recentes.filter((e) => e.origem === 'cadastro').length,
+        ip_hora: ip ? recentes.filter((e) => e.cadastro_ip_hash === ip).length : 0,
+      },
+      error: null,
+    };
+  },
+
+  /** 013: acesso_ate = agora + dias, só em teste e sem prazo começado. */
+  iniciar_teste(banco, { p_empresa: uuid, p_dias: dias }) {
+    const e = (banco.tabelas.empresas ?? []).find((x) => x.uuid === uuid);
+    if (!e || e.plano !== 'teste' || e.acesso_ate) return { data: null, error: null };
+    e.acesso_ate = new Date(Date.now() + dias * 86400000).toISOString();
+    return { data: e.acesso_ate, error: null };
+  },
+
+  /** 013: o aceite do convite numa transação (+ o início do teste de um cadastro). */
+  aceitar_convite(banco, { p_usuario: id, p_hash_antigo: antigo, p_senha_nova: nova, p_nome, p_dias_teste }) {
+    const u = (banco.tabelas.usuarios ?? []).find(
+      (x) => String(x.id) === String(id) && x.convite_pendente === true && x.senha === antigo
+    );
+    if (!u) return { data: { ok: false, iniciou_teste: false, acesso_ate: null }, error: null };
+    Object.assign(u, { senha: nova, convite_pendente: false, nome: u.nome ?? (p_nome?.trim() || null) });
+    let ate = null;
+    if (u.dono) {
+      const e = (banco.tabelas.empresas ?? []).find((x) => x.uuid === u.empresa_uuid);
+      if (e) {
+        e.convite_pendente = false;
+        if (e.origem === 'cadastro')
+          ate = FUNCOES.iniciar_teste(banco, { p_empresa: e.uuid, p_dias: p_dias_teste }).data;
+      }
+    }
+    return { data: { ok: true, iniciou_teste: ate !== null, acesso_ate: ate }, error: null };
+  },
+
+  /** 013: plano e prazo de uma Administradora. */
+  liberar_conta(banco, { p_empresa: uuid, p_plano: plano, p_ate: ate }) {
+    if (!['teste', 'gratis', 'starter', 'pro', 'enterprise'].includes(plano)) return erroSql('IS422');
+    const e = (banco.tabelas.empresas ?? []).find((x) => x.uuid === uuid && x.destinataria === true);
+    if (!e) return erroSql('IS404');
+    Object.assign(e, { plano, acesso_ate: ate ?? null });
+    return { data: { uuid, nome: e.nome, plano, acesso_ate: ate ?? null }, error: null };
+  },
+
+  /** 012: usuário pendente; e-mail livre (usuarios, ou empresa ainda sem usuário); até 50 por empresa. */
+  criar_usuario(banco, args) {
+    const t = banco.tabelas;
+    const { p_empresa: empresa, p_email_hash: hash } = args;
+    if (!(t.empresas ?? []).some((e) => e.uuid === empresa)) return erroSql('IS404');
+    if (!hash || !String(args.p_email_cifrado).startsWith('enc:v')) return erroSql('22023');
+    const usuarios = (t.usuarios ??= []);
+    const semUsuario = (e) => !usuarios.some((u) => u.empresa_uuid === e.uuid);
+    if (
+      usuarios.some((u) => u.email_hash === hash) ||
+      (t.empresas ?? []).some((e) => e.email_hash === hash && semUsuario(e))
+    )
+      return erroSql('IS409');
+    if (usuarios.filter((u) => u.empresa_uuid === empresa).length >= 50) return erroSql('IS422');
+    const id = crypto.randomUUID();
+    usuarios.push({
+      ...PADRAO_USUARIO,
+      id,
+      created_at: new Date().toISOString(),
+      empresa_uuid: empresa,
+      nome: args.p_nome?.trim() || null,
+      email: args.p_email_cifrado,
+      email_hash: hash,
+      senha: args.p_senha_hash,
+      perfil: args.p_perfil,
+      dono: false,
+      convite_pendente: true,
+      idioma: args.p_idioma ?? null,
+      convidado_por: args.p_convidado_por ?? null,
+    });
+    return { data: { id }, error: null };
+  },
+
+  /** 012: criar_cliente_cifrado + o usuário proprietário (id = uuid da empresa), numa transação. */
+  criar_cliente_com_usuario(banco, args) {
+    const t = banco.tabelas;
+    const { p_pai: pai, p_email_hash: hash } = args;
+    if (!(t.empresas ?? []).some((e) => e.uuid === pai && e.destinataria === true)) return erroSql('IS404');
+    if (!hash) return erroSql('22023');
+    if ((t.empresas ?? []).some((e) => e.email_hash === hash) || (t.usuarios ?? []).some((u) => u.email_hash === hash))
+      return erroSql('IS409');
+    const uuid = crypto.randomUUID();
+    t.empresas.push({
+      id: ++banco.seq,
+      created_at: new Date().toISOString(),
+      uuid,
+      nome: args.p_nome_empresa,
+      email: args.p_email_cifrado_empresa,
+      email_hash: hash,
+      destinataria: false,
+      empresaPai_uuid: pai,
+      senha: args.p_senha_hash,
+      idioma: args.p_idioma,
+      convite_pendente: true,
+      convite_enviado_em: null,
+      origem: 'convite', // trigger empresas_origem_cliente (013)
+      isDemo: false,
+    });
+    (t.usuarios ??= []).push({
+      ...PADRAO_USUARIO,
+      id: uuid,
+      created_at: new Date().toISOString(),
+      empresa_uuid: uuid,
+      nome: args.p_nome_responsavel?.trim() || null,
+      email: args.p_email_cifrado_usuario,
+      email_hash: hash,
+      senha: args.p_senha_hash,
+      perfil: 'admin',
+      dono: true,
+      convite_pendente: true,
+      idioma: args.p_idioma,
+      convidado_por: args.p_convidado_por ?? null,
+    });
+    return { data: { uuid, nome: args.p_nome_empresa, usuario: uuid }, error: null };
+  },
+
+  /** 012: convites da última hora dos usuários da Administradora e dos clientes dela. */
+  contar_convites_hora(banco, { p_pai: pai }) {
+    const empresas = new Set(
+      (banco.tabelas.empresas ?? []).filter((e) => e.uuid === pai || e.empresaPai_uuid === pai).map((e) => e.uuid)
+    );
+    const desde = Date.now() - 60 * 60 * 1000;
+    const n = (banco.tabelas.usuarios ?? []).filter(
+      (u) => empresas.has(u.empresa_uuid) && u.convite_enviado_em && new Date(u.convite_enviado_em).getTime() >= desde
+    ).length;
+    return { data: n, error: null };
   },
 
   contar_tarefas(banco, { p_empresa: e, p_papel: papel }) {

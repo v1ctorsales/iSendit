@@ -23,11 +23,15 @@ guarda só a sessão. O único `fetch` é o de `src/lib/api.js`.
 | `src/App.jsx` | `QueryClientProvider`; devtools só em dev (`import.meta.env.DEV` + `lazy`, fora do bundle de produção) |
 | `src/contexts/AuthContext.jsx` | sessão (`isAuthenticated`, `role`, `uuid`, `idioma` da empresa), `login`, `logout`, `setIdiomaDaEmpresa`. Login e logout fazem `queryClient.clear()` antes de mudar a sessão e navegar |
 | `src/features/conta/queries.js` | `useMe()` (`account/me`, 5 min; inclui `idioma`, `emailMensagens`, `filhas[].uuid/email/localidades` da Pai e `localidades` da Filha), `useSemLocalidadesTexto()` |
-| `src/features/conta/mutations.js` | `useAtualizarPreferencias()` (idioma da empresa), `useAtualizarEmailMensagens()` (avisos por e-mail, otimista), fluxos de senha |
+| `src/features/conta/mutations.js` | `useAtualizarPreferencias()` (idioma da empresa), `useAtualizarEmailMensagens()` (avisos por e-mail, otimista), fluxos de senha, `useCadastrar()` (`account/signup`, 013) |
+| `src/lib/conta.js` | estado da conta (013): `normalizarConta`, `DIAS_AVISO_TESTE`, o cartão de primeiros passos no `localStorage` |
 | `src/features/rede/hooks.js` | `useLocalidades`, `useInterfacesCadastradas`, `useInterfaces` (+ `any`, `virtual-wan-link`), `useObjetos` (5 min), `usePrefetchLocalidade` |
 | `src/features/rede/mutations.js` | `useCriarItem(type)` (localidades exigem `filha`), `useAtualizarLocalidade()` (nome + Filha, otimista), `useRenomearItem(type)`, `useExcluirItem(type)` (`type` = `localidades` ou `interfaces`), `useImportarConfig` (devolve também `objetosDeTarefaMantidos`), `erroDeCampo`, `IMPORT_MAX_BYTES` |
 | `src/features/clientes/queries.js` | `useClientes()` (`account/listClientes`, 5 min, só a Administradora) |
 | `src/features/clientes/mutations.js` | `useCriarCliente`, `useAtualizarCliente` (otimista no nome), `useReenviarConvite`, `useExcluirCliente`, `erroDeCampoCliente` |
+| `src/features/usuarios/queries.js` | `useUsuarios(clienteUuid?)` (`account/listUsuarios`, 5 min, só Admin) |
+| `src/features/usuarios/mutations.js` | `useCriarUsuario`, `useAtualizarUsuario` (otimista no perfil e no nome), `useReenviarConviteUsuario`, `useRemoverUsuario`, `erroDeCampoUsuario` (todas recebem `clienteUuid`) |
+| `src/features/usuarios/regras.js` | `MAX_NOME_USUARIO`, `PERFIS`, `iniciais`, `tempoRelativo` |
 | `src/features/clientes/regras.js` | limites (nome 100, e-mail 254), `emailValido`, `STATUS_CLIENTE`, `FILTROS_STATUS` |
 | `src/features/tarefas/queries.js` | `useTarefas({ status, busca })` (`useInfiniteQuery`), `useTarefa(id, resumo)`, `useConversa(taskId)` (`useInfiniteQuery` para trás, 15 s), `usePrefetchTarefa` |
 | `src/features/tarefas/mutations.js` | `useAtualizarStatus` (otimista, com `comentario`), `useEnviarMensagem`, `useMarcarLida`, `useCriarRegra`, `useCriarObjeto` |
@@ -40,6 +44,7 @@ nenhum dado da conta anterior aparece, nem por um instante.
 | Chave | Dados | staleTime |
 |---|---|---|
 | `['empresa', uuid, 'me']` | `account/me` normalizado (`{ propria, filhas, pai }`) | 5 min |
+| `['empresa', uuid, 'usuarios', 'propria' \| uuidDoCliente]` | `account/listUsuarios` (`[{ id, nome, email, perfil, dono, status, conviteEnviadoEm, ultimoAcessoEm, voce }]`) | 5 min |
 | `['empresa', uuid, 'clientes']` | `account/listClientes` (`[{ uuid, nome, email, status, conviteEnviadoEm, localidades }]`) | 5 min |
 | `['publico', 'convite', token]` | `account/validateConvite` (sem cache entre visitas, `gcTime: 0`) | ∞ |
 | `['empresa', uuid, 'tarefas', { status, busca }]` | páginas de `tasks.list` (`{ tasks, nextCursor, counts? }`) | 30 s |
@@ -65,6 +70,12 @@ de rede sejam da Pai (o servidor decide pelo token).
 | salvar cliente (nome, e-mail pendente) | **otimista** no nome; rollback + toast (menos erros de campo) | clientes; `me` |
 | reenviar convite | | clientes (status e data) |
 | excluir cliente | sai da lista | clientes; `me`; localidades; com as localidades junto, interfaces e objetos |
+| criar usuário | entra na lista | usuários daquela empresa; com `clienteUuid`, também clientes e `me` (contagem "N usuários") |
+| trocar perfil / nome de usuário | **otimista** na linha; rollback + toast | usuários daquela empresa (e clientes e `me` com `clienteUuid`) |
+| reenviar convite de usuário / remover acesso | remover: sai da lista | idem |
+| o próprio nome (`updateMeusDados`) | `me.usuario.nome` e a sessão (`atualizarUsuario`) | `me`; todas as listas de usuários |
+| trocar a própria senha | o token salvo vira o da resposta (`trocarToken`) | |
+| avisos de chamado novo (Preferências) | **otimista**: `me.emailTarefas`; rollback + toast | `me` |
 | criar / renomear / excluir interface | na lista da localidade | interfaces da localidade |
 | importar config | | interfaces e objetos da localidade |
 | salvar preferências (idioma) | `me.idioma` | `me` |
@@ -76,6 +87,40 @@ de rede sejam da Pai (o servidor decide pelo token).
 | criar objeto (Filha) | | listas de tarefas; objetos da localidade. Em **404**: como na regra |
 
 ### Comportamentos
+
+- **Cadastro e teste (013):** `/cadastro` (`features/cadastro/cadastro-page.jsx`, `PublicOnlyRoute`, `AuthLayout` com o painel
+  "Teste o Pro grátis por 14 dias"): Nome da empresa, Seu nome, E-mail de trabalho (sem senha), honeypot `site` (`sr-only`,
+  fora do Tab) e `abertoHa`. Enviado: "Confira seu e-mail" com "Não chegou? Reenviar" depois de 60 s e "Usar outro e-mail".
+  `/signup` → `/cadastro`; os CTAs de teste (plano Pro, landing, /precos, menu do site, /como-funciona) e o login ("Teste
+  grátis por 14 dias") levam para lá (`ROTA_CADASTRO` em `src/config/site.js`). `/convite` com `tipo: 'cadastro'`: "Confirme
+  seu e-mail e crie sua senha"; com `iniciouTeste`, marca o cartão **Primeiros passos** (`components/layout/conta-avisos.jsx`,
+  nas Tarefas da Administradora, dispensável por usuário).
+- **Estado da conta (013):** o `AuthContext` guarda `conta` (do login/convite, no `localStorage` em `conta`); o `AppShell` usa a
+  do `me` quando chega (`atualizarConta`). Em teste, os usuários da Administradora veem a **faixa** "Teste do Pro: faltam N
+  dias." (âmbar nos 3 últimos; link `/contato?interesse=assinar`; dispensável até o próximo login). Expirada: `ContaInativa`
+  no lugar de todas as telas, menu só Preferências (`/configuracoes` mostra só a aba Preferências) e Sair; texto diferente
+  para Administradora e cliente. Um 403 `conta_inativa` de qualquer chamada dispara `auth:conta-inativa` (`src/lib/api.js`):
+  a conta vira expirada na hora, o `me` é relido e os toasts de erro somem. Informações mostra o bloco **Plano** (Admins da
+  Administradora).
+
+- **Usuários e perfis (012):** o `AuthContext` guarda `usuario` (`{ id, nome, perfil, dono }`, no `localStorage` em `usuario`) e
+  expõe `perfil` e `isAdmin`; o `AppShell` acompanha o `me` (outro Admin trocou o perfil) com `atualizarUsuario`.
+  `ProtectedRoute` aceita `perfil`. Um 403 `perfil` dispara `auth:perfil` em `src/lib/api.js`: toast com a mensagem, **sem**
+  logout. Menu igual para os dois perfis; em Configurações o Analista vê só Informações (sem "Gerenciar clientes") e
+  Preferências; os Admins também **Usuários** (`?aba=usuarios`, `UserCog`) e, na Administradora, Clientes.
+  `UsuariosLista` (`configuracoes/usuarios-lista.jsx`, prop `clienteUuid`) é a aba Usuários e a seção **Acesso** do painel do
+  cliente (`?secao=acesso`, `KeyRound`): linhas com iniciais, nome (ou "Sem nome"), e-mail, selos Admin/Analista,
+  Proprietário, Você, o status do convite e "Último acesso" (a partir de `sm`); ações num `DropdownMenu` (Tornar Admin/Analista,
+  Reenviar convite com 60 s, Remover acesso com `AlertDialog`; proprietário e "Você" mostram o motivo e ficam desabilitados).
+  "Adicionar usuário" (`adicionar-usuario-dialog.jsx`): nome, e-mail, perfil (`RadioGroup`, Analista por padrão) e idioma.
+  "Adicionar cliente" ganhou **Nome do responsável** (o proprietário). A lista de clientes mostra "N usuários".
+- **Primeiro acesso sem nome:** `components/layout/primeiro-acesso-nome.jsx`, um Dialog que não fecha sem salvar o nome
+  (`updateMeusDados`). Em `/convite`, com `precisaNome`, o formulário pede **Seu nome** antes da senha.
+- **Preferências pessoais:** Minha conta (nome, e-mail só leitura, perfil, **Trocar senha** com o `NovaSenhaForm` e a senha
+  atual), idioma (vale só para a pessoa), avisos por e-mail (mensagens; chamados novos só na Administradora) e tema.
+  Informações mostra "Você entra como {nome} · {perfil}".
+- **Conversa:** "Nome · Empresa" em cada bolha (`autorNome`), "Você" nas minhas (`meuUsuario`), "{nome} mudou o status…"; o
+  detalhe do chamado mostra "Aberto por {autorNome}".
 
 - **Sessão:** o app abre na hora com a sessão do `localStorage`. O `AppShell` chama `useMe()`, que valida o token em
   segundo plano; um 401 dispara `auth:expired` → `logout()` (cancela e limpa o cache, apaga o storage, vai para /login com o aviso).

@@ -1,6 +1,6 @@
 import { useEffect } from 'react';
 import { useSearchParams } from 'react-router-dom';
-import { Info, SlidersHorizontal, Users } from 'lucide-react';
+import { Info, SlidersHorizontal, UserCog, Users } from 'lucide-react';
 import { useAuth } from '@/contexts/AuthContext';
 import { PageContainer, PageHeader } from '@/components/layout/page-header';
 import { Card, CardContent, CardHeader } from '@/components/ui/card';
@@ -14,14 +14,22 @@ import { useI18n } from '@/i18n';
 import { InformacoesTab } from './informacoes-tab';
 import { PreferenciasTab } from './preferencias-tab';
 import { ClientesTab } from './clientes-tab';
+import { UsuariosLista } from './usuarios-lista';
 import { ehLinkAntigo, traduzirLinkAntigo } from './links-antigos';
 
-/** Abas (rótulo em configuracoes.abas.<value>). `roles` = quem vê (sem `roles` = todos). */
+/** Os usuários da própria empresa (Administradora ou cliente). */
+const UsuariosTab = () => <UsuariosLista />;
+
+/**
+ * Abas (rótulo em configuracoes.abas.<value>). `roles` = papéis da empresa que veem e `admin` = só o perfil Admin
+ * (migration 012; sem as chaves = todos). O Analista vê Informações e Preferências.
+ */
 const ABAS = [
   { value: 'informacoes', icon: Info, Component: InformacoesTab },
   { value: 'preferencias', icon: SlidersHorizontal, Component: PreferenciasTab },
+  { value: 'usuarios', icon: UserCog, Component: UsuariosTab, admin: true },
   // As localidades são configuradas dentro da aba Clientes (painel do cliente → Configurar).
-  { value: 'clientes', icon: Users, Component: ClientesTab, roles: ['pai'] },
+  { value: 'clientes', icon: Users, Component: ClientesTab, roles: ['pai'], admin: true },
 ];
 
 const EMPTY = [];
@@ -67,15 +75,15 @@ function RedirecionarLinkAntigo() {
 }
 
 export function ConfiguracoesPage() {
-  const { role } = useAuth();
+  const { role, isAdmin } = useAuth();
   const { t } = useI18n();
   const [params, setParams] = useSearchParams();
-  const abas = ABAS.filter((a) => !a.roles || a.roles.includes(role));
+  const abas = ABAS.filter((a) => (!a.roles || a.roles.includes(role)) && (!a.admin || isAdmin));
 
   // Aba na URL (?aba=) para o refresh manter. Aba desconhecida ou sem permissão → Informações.
   // Link antigo da Administradora: aba Clientes (com skeleton) até o redirecionamento.
   const pedida = params.get('aba');
-  const linkAntigo = role === 'pai' && ehLinkAntigo(pedida);
+  const linkAntigo = role === 'pai' && isAdmin && ehLinkAntigo(pedida);
   const ativa = linkAntigo ? 'clientes' : abas.some((a) => a.value === pedida) ? pedida : abas[0].value;
 
   const setAba = (value) =>

@@ -47,6 +47,9 @@ export const NAV_PUBLICA = [
 ];
 
 /** Interesses do formulário de contato (valor da query string ?interesse=). Rótulo: `site.contato.interesses.<valor>`. */
-export const INTERESSES = ['teste-pro', 'enterprise', 'duvida'];
+export const INTERESSES = ['teste-pro', 'enterprise', 'duvida', 'assinar'];
+
+/** Cadastro de Administradora pelo site com o teste do Pro (migration 013): o destino de todo CTA "teste grátis". */
+export const ROTA_CADASTRO = '/cadastro';
 
 export { CONTATOS };

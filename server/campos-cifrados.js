@@ -7,7 +7,9 @@ import { falhaNoBanco } from './supabase.js';
  * testes (varredura do banco falso) usam o mesmo mapa.
  *
  * Ficam LEGÍVEIS no banco, de propósito: nomes de localidade e as colunas `localidade`, `interfaces.nome`, `tasks.nome`
- * (a busca usa), `empresa_origem`/`empresa_destino`, `empresas.nome`, status, type, nat, acao, script_formato, datas e uuids.
+ * (a busca usa), `empresa_origem`/`empresa_destino`, `empresas.nome`, `usuarios.nome`, `tasks.autor_nome` e
+ * `tarefa_mensagens.autor_nome` (o nome da pessoa aparece na conversa, como o da empresa), status, type, nat, acao,
+ * script_formato, perfis, datas e uuids.
  *
  * `tasks.mascara` é smallint (não cabe texto cifrado): o valor vai para `mascara_cifrada` (texto) e `mascara` fica null.
  */
@@ -33,11 +35,14 @@ export const CAMPOS = Object.freeze({
   empresas: Object.freeze(['email']),
   // Conversa do chamado (migration 011): nasce cifrada, sem legado (CHECK no banco).
   tarefa_mensagens: Object.freeze(['texto']),
+  // Usuários (migration 012): nasce cifrado, sem legado (CHECK no banco). Índice cego `email_hash` igual ao de empresas.
+  usuarios: Object.freeze(['email']),
 });
 
 /** Índices cegos: coluna do hash e a coluna de origem. */
 export const INDICES = Object.freeze({
   empresas: { hash: 'email_hash', origem: 'email' },
+  usuarios: { hash: 'email_hash', origem: 'email' },
   objetos: { hash: 'nome_hash', origem: 'nome' },
 });
 
@@ -45,7 +50,8 @@ const vazio = (v) => v === null || v === undefined || v === '';
 
 function calcularIndice(tabela, valor, linha, cripto) {
   if (vazio(valor)) return null;
-  if (tabela === 'empresas') return cripto.indiceEmail(valor);
+  // O índice do e-mail não depende da tabela: o mesmo e-mail tem o mesmo hash em empresas e em usuarios.
+  if (tabela === 'empresas' || tabela === 'usuarios') return cripto.indiceEmail(valor);
   return cripto.indiceObjeto(linha.empresa, valor);
 }
 

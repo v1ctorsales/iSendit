@@ -5,6 +5,7 @@ import { queryClient } from './lib/query-client';
 import {
   AjudaPage,
   AppShell,
+  CadastroPage,
   ComoFuncionaPage,
   ConfiguracoesPage,
   ContatoPage,
@@ -67,7 +68,7 @@ function App() {
             <Route path="/contato" element={page(<ContatoPage />)} />
             <Route path="*" element={page(<NotFoundPage />)} />
           </Route>
-          <Route path="/signup" element={<Navigate to="/precos" replace />} />
+          <Route path="/signup" element={<Navigate to="/cadastro" replace />} />
 
           {/* Acesso */}
           <Route
@@ -75,6 +76,14 @@ function App() {
             element={
               <PublicOnlyRoute>
                 <LoginPage />
+              </PublicOnlyRoute>
+            }
+          />
+          <Route
+            path="/cadastro"
+            element={
+              <PublicOnlyRoute>
+                <CadastroPage />
               </PublicOnlyRoute>
             }
           />

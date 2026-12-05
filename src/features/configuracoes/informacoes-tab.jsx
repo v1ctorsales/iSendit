@@ -1,5 +1,5 @@
 import { Link } from 'react-router-dom';
-import { Building2, ChevronRight, Handshake, Mail, MapPin, Users } from 'lucide-react';
+import { Building2, ChevronRight, CreditCard, Handshake, Mail, MapPin, UserRound, Users } from 'lucide-react';
 import { useAuth } from '@/contexts/AuthContext';
 import { InlineError } from '@/components/forms/form-layout';
 import { Badge } from '@/components/ui/badge';
@@ -100,8 +100,69 @@ function LocalidadesLiberadas({ localidades, pai }) {
   );
 }
 
+/**
+ * Plano da Administradora (013, só Admins): "Teste do Pro até {data}", "Ativo" ou "Expirado", com o link de contato
+ * para continuar (assinar).
+ */
+function PlanoCard({ conta }) {
+  const { t, formatarData } = useI18n();
+  if (!conta) return null;
+  const p = (chave, vars) => t(`configuracoes.informacoes.plano.${chave}`, vars);
+  const data = conta.acessoAte ? formatarData(conta.acessoAte, { dateStyle: 'long' }) : null;
+  let texto;
+  let variante = 'secondary';
+  if (conta.estado === 'teste') texto = p('teste', { data });
+  else if (conta.estado === 'expirada') {
+    texto = p('expirado', { data });
+    variante = 'destructive';
+  } else texto = data ? p('ativoAte', { data }) : p('ativo');
+  const rotulo =
+    conta.estado === 'teste' ? p('selo.teste') : conta.estado === 'expirada' ? p('selo.expirado') : p('selo.ativo');
+  return (
+    <Card className="gap-4 py-5">
+      <CardHeader className="px-4 sm:px-6">
+        <CardTitle className="flex items-center gap-2 text-base">
+          <CreditCard className="size-4 text-primary" aria-hidden="true" />
+          {p('titulo')}
+          <Badge variant={variante}>{rotulo}</Badge>
+        </CardTitle>
+        <CardDescription>{texto}</CardDescription>
+      </CardHeader>
+      {conta.estado !== 'ativa' && (
+        <CardContent className="px-4 sm:px-6">
+          <Link
+            to="/contato?interesse=assinar"
+            className={cn(buttonVariants({ variant: 'outline' }), 'h-11 justify-self-start sm:h-9')}
+          >
+            {p('falar')}
+            <ChevronRight aria-hidden="true" />
+          </Link>
+        </CardContent>
+      )}
+    </Card>
+  );
+}
+
+/** "Você entra como {nome} · {perfil}" (012). */
+function VoceEntraComo({ usuario }) {
+  const { t } = useI18n();
+  if (!usuario) return null;
+  return (
+    <p className="flex items-center gap-2 rounded-lg border bg-muted/40 px-4 py-3 text-sm">
+      <UserRound className="size-4 shrink-0 text-primary" aria-hidden="true" />
+      <span className="min-w-0 [overflow-wrap:anywhere]">
+        {t('configuracoes.informacoes.voceEntraComo', {
+          nome: usuario.nome || usuario.email,
+          perfil: t(`configuracoes.usuarios.perfis.${usuario.perfil === 'admin' ? 'admin' : 'analista'}`),
+        })}
+        {usuario.dono && <span className="text-muted-foreground"> · {t('configuracoes.usuarios.proprietario')}</span>}
+      </span>
+    </p>
+  );
+}
+
 export function InformacoesTab() {
-  const { role } = useAuth();
+  const { role, isAdmin } = useAuth();
   const { t } = useI18n();
   const { data, error, refetch } = useMe();
 
@@ -116,6 +177,7 @@ export function InformacoesTab() {
 
   return (
     <div className="grid gap-4">
+      <VoceEntraComo usuario={data.usuario} />
       <EmpresaCard
         title={t('configuracoes.informacoes.minhaEmpresa')}
         icon={Building2}
@@ -125,6 +187,7 @@ export function InformacoesTab() {
           role === 'pai' ? 'configuracoes.informacoes.descricaoPai' : 'configuracoes.informacoes.descricaoFilha'
         )}
       />
+      {role === 'pai' && isAdmin && <PlanoCard conta={data.conta} />}
 
       {role === 'pai' ? (
         <Card className="gap-4 py-5">
@@ -148,13 +211,16 @@ export function InformacoesTab() {
                 </span>
               )}
             </p>
-            <Link
-              to="/configuracoes?aba=clientes"
-              className={cn(buttonVariants({ variant: 'outline' }), 'h-11 justify-self-start sm:h-9')}
-            >
-              {t('configuracoes.informacoes.gerenciarClientes')}
-              <ChevronRight aria-hidden="true" />
-            </Link>
+            {/* Analista: só leitura (a aba Clientes é dos Admins). */}
+            {isAdmin && (
+              <Link
+                to="/configuracoes?aba=clientes"
+                className={cn(buttonVariants({ variant: 'outline' }), 'h-11 justify-self-start sm:h-9')}
+              >
+                {t('configuracoes.informacoes.gerenciarClientes')}
+                <ChevronRight aria-hidden="true" />
+              </Link>
+            )}
           </CardContent>
         </Card>
       ) : data.pai ? (

@@ -296,3 +296,76 @@ Roteiro em `docs/deploy-chamados.md`. Só aditiva:
 | `marcar_conversa_lida(p_empresa uuid, p_papel text, p_tarefa bigint)` | `lida_<papel>_em = now()` | `IS404` |
 | `reservar_aviso_tarefa(p_tarefa bigint, p_destino text, p_intervalo interval, p_forcar boolean) → boolean` | reserva o aviso (atualiza `aviso_<destino>_em`) se passou o intervalo ou se forçado | |
 | `importar_config_cifrado` | recriada igual à da 010, mantendo também os objetos de tarefas `aguardando_cliente` | `IS404` |
+
+## Migration 012 `usuarios` (pendente: rodar depois da 011 e antes do script e do deploy)
+
+Roteiro em `docs/deploy-usuarios.md`. Só aditiva (tabela e funções novas, colunas nullable):
+
+`usuarios` (quem entra no sistema; a empresa continua sendo o tenant), RLS ligado sem policies:
+
+| Coluna | Tipo | |
+|---|---|---|
+| `id` | uuid pk default `gen_random_uuid()` | nos migrados, `= empresas.uuid` (links antigos de reset e convite continuam valendo) |
+| `created_at` | timestamptz not null default now() | |
+| `empresa_uuid` | uuid not null → `empresas(uuid)` **on delete cascade** | excluir o cliente apaga os usuários dele |
+| `nome` | text null, 1..100 | null nos migrados (pedido no 1º acesso) |
+| `email` | text not null, CHECK `like 'enc:v%'` | **nasce cifrado** (AAD `isendit:usuarios.email`) |
+| `email_hash` | text not null, **unique** (`usuarios_email_hash_key`) | índice cego: um e-mail = um usuário no sistema todo |
+| `senha` | text not null | bcrypt |
+| `perfil` | text not null default `analista`, CHECK `admin \| analista` | |
+| `dono` | boolean not null default false | um por empresa (`usuarios_um_dono_key`, parcial), sempre admin (`usuarios_dono_admin_check`) |
+| `convite_pendente`, `convite_enviado_em` | boolean default false, timestamptz null | como os de `empresas` (009), agora por usuário |
+| `convidado_por` | uuid null → `usuarios(id)` on delete set null | |
+| `idioma` | text null, `pt-BR \| en` | preferência pessoal |
+| `email_mensagens`, `email_tarefas` | boolean not null default true | avisos por e-mail da pessoa |
+| `sessao_versao` | integer not null default 1 | trocar a senha incrementa: as sessões abertas caem |
+| `ultimo_acesso_em` | timestamptz null | |
+
+Índices: `usuarios_email_hash_key`, `usuarios_um_dono_key (empresa_uuid) where dono`, `usuarios_empresa_idx`,
+`usuarios_convite_enviado_idx`.
+
+`tasks` e `tarefa_mensagens` ganham `autor_usuario uuid null → usuarios(id) on delete set null` e `autor_nome text null` (o
+nome gravado na hora: o histórico não muda se a pessoa mudar o nome ou sair).
+
+| Função | Faz | Erros |
+|---|---|---|
+| `sessao_usuario(p_usuario uuid) → jsonb` | usuário + empresa numa consulta (`usuario, empresa, nome, perfil, dono, convite_pendente, sessao_versao, destinataria, empresa_pai`); null se não existe | |
+| `criar_usuario(p_empresa, p_nome, p_email_cifrado, p_email_hash, p_perfil, p_idioma, p_senha_hash, p_convidado_por) → jsonb` | usuário pendente (`{ id }`), com lock por empresa | `IS404`, `IS409` (e-mail em uso), `IS422` (50 por empresa) |
+| `criar_cliente_com_usuario(p_pai, p_nome_empresa, p_email_cifrado_empresa, p_email_cifrado_usuario, p_email_hash, p_nome_responsavel, p_idioma, p_senha_hash, p_convidado_por) → jsonb` | a empresa cliente e o proprietário pendente (`id = uuid`), numa transação | `IS404`, `IS409` |
+| `contar_convites_hora(p_pai uuid) → integer` | convites da última hora dos usuários da Administradora e dos clientes dela | |
+| `mudar_status_tarefa_usuario(…, p_usuario uuid, p_autor_nome text)` | a da 011 + quem fez | como a da 011 |
+| `enviar_mensagem_tarefa_usuario(…, p_usuario uuid, p_autor_nome text)` | a da 011 + quem escreveu | como a da 011 |
+
+As da 010/011 (`criar_cliente_cifrado`, `mudar_status_tarefa`, `enviar_mensagem_tarefa`) ficam até o
+`supabase/sql/pos-deploy-usuarios.sql`. `empresas.email`, `empresas.senha` e `empresas.email_mensagens` **ficam** (o código novo
+grava o e-mail do proprietário em `empresas.email` e uma senha aleatória em `empresas.senha` dos clientes novos; não lê `senha`).
+
+## Migration 013 `cadastro_teste` (pendente: depois da 012 e do `migrar-usuarios`, antes do deploy)
+
+Roteiro em `docs/deploy-usuarios.md` (ordem combinada das fases 1 e 2). Só aditiva (colunas nullable ou com default,
+índices, um trigger e funções novas; `sessao_usuario` recriada com um campo a mais).
+
+`empresas`:
+
+| Coluna | Tipo | |
+|---|---|---|
+| `plano` | text null, CHECK `teste \| gratis \| starter \| pro \| enterprise` | `null` = conta antiga, sem plano registrado |
+| `acesso_ate` | timestamptz null | **null = sem limite** (todas as contas existentes). Vale para a Administradora; os clientes herdam o dela |
+| `origem` | text not null default `manual`, CHECK `manual \| cadastro \| convite` | clientes = `convite` (update na migration + trigger `empresas_origem_cliente` no insert, inclusive do código antigo) |
+| `cadastro_ip_hash` | text null | HMAC do IP do cadastro (chave de índice, prefixo `ip:`); nunca o IP |
+
+`usuarios.aviso_conta_em` (timestamptz null): último e-mail "você já tem uma conta" (1 por hora).
+
+Índices: `empresas_cadastro_created_idx (created_at) where origem = 'cadastro'` e
+`empresas_cadastro_ip_idx (cadastro_ip_hash, created_at) where cadastro_ip_hash is not null` (os limites de cadastro).
+
+| Função | Faz | Erros |
+|---|---|---|
+| `sessao_usuario(p_usuario)` (recriada) | a da 012 + `conta: { estado: ativa\|teste\|expirada, plano, acesso_ate, dias_restantes, administradora_nome }`, sempre da **Administradora** (a própria ou a do cliente) | |
+| `cadastrar_administradora(p_nome_empresa, p_email_cifrado_empresa, p_email_cifrado_usuario, p_email_hash, p_nome, p_idioma, p_senha_hash, p_ip_hash) → { uuid }` | Administradora (`destinataria`, `origem = 'cadastro'`, `plano = 'teste'`, `acesso_ate` null até a confirmação, `convite_pendente`) + proprietário pendente (`id = uuid`), com lock pelo hash | `IS409` |
+| `contar_cadastros(p_ip_hash) → { total_hora, ip_hora }` | cadastros da última hora (total e do IP) | |
+| `iniciar_teste(p_empresa, p_dias) → timestamptz` | `acesso_ate = now() + dias` só se for cadastro em teste ainda sem prazo (idempotente) | |
+| `aceitar_convite(p_usuario, p_hash_antigo, p_senha_nova, p_nome, p_dias_teste) → { ok, iniciou_teste, acesso_ate }` | o aceite atômico da 012 (senha, pendente, nome, `sessao_versao`) e, no proprietário de um cadastro, `iniciar_teste` na mesma transação | |
+| `liberar_conta(p_empresa, p_plano, p_ate) → jsonb` | plano e prazo de uma Administradora (`p_ate` null = sem limite); só pelo script | `IS404`, `IS422` (cliente ou plano inválido) |
+
+Todas `security invoker`, `search_path = public`, `execute` só para `service_role`.

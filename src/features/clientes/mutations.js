@@ -23,14 +23,22 @@ const atualizarLista = (queryClient, chave, fn) =>
 export const erroDeCampoCliente = (err) =>
   err?.status === 409 || err?.code === 'email_bloqueado' || err?.code === 'validacao';
 
-/** mutateAsync({ nome, email, idioma }) → { cliente, convite: { enviado }, message }. */
+/**
+ * mutateAsync({ nome, nomeResponsavel, email, idioma }) → { cliente, convite: { enviado }, message }. O responsável
+ * (012) vira o usuário proprietário do cliente e recebe o convite.
+ */
 export function useCriarCliente() {
   const { uuid } = useAuth();
   const queryClient = useQueryClient();
   const chave = chaves.clientes(uuid);
   return useMutation({
-    mutationFn: ({ nome, email, idioma }) =>
-      api('account', 'createCliente', { nome, email, idioma }, { fallback: 'configuracoes.clientes.erros.criar' }),
+    mutationFn: ({ nome, nomeResponsavel, email, idioma }) =>
+      api(
+        'account',
+        'createCliente',
+        { nome, nomeResponsavel, email, idioma },
+        { fallback: 'configuracoes.clientes.erros.criar' }
+      ),
     onSuccess: (data) => {
       if (data?.cliente) {
         atualizarLista(queryClient, chave, (lista) =>
@@ -77,9 +85,11 @@ export function useAtualizarCliente() {
         );
       }
     },
-    onSettled: () => {
+    onSettled: (_data, _err, { uuid: cliente }) => {
       queryClient.invalidateQueries({ queryKey: chave });
       queryClient.invalidateQueries({ queryKey: chaves.me(uuid) });
+      // O e-mail do cliente pendente é o login do proprietário (012).
+      queryClient.invalidateQueries({ queryKey: chaves.usuarios(uuid, cliente) });
     },
   });
 }
@@ -91,7 +101,10 @@ export function useReenviarConvite() {
   return useMutation({
     mutationFn: (cliente) =>
       api('account', 'resendConvite', { uuid: cliente }, { fallback: 'configuracoes.clientes.erros.reenviar' }),
-    onSettled: () => queryClient.invalidateQueries({ queryKey: chaves.clientes(uuid) }),
+    onSettled: (_data, _err, cliente) => {
+      queryClient.invalidateQueries({ queryKey: chaves.clientes(uuid) });
+      queryClient.invalidateQueries({ queryKey: chaves.usuarios(uuid, cliente) });
+    },
   });
 }
 
@@ -113,6 +126,7 @@ export function useExcluirCliente() {
       queryClient.invalidateQueries({ queryKey: chave });
       queryClient.invalidateQueries({ queryKey: chaves.me(uuid) });
       queryClient.invalidateQueries({ queryKey: chaves.localidades(uuid) });
+      queryClient.removeQueries({ queryKey: chaves.usuarios(uuid, cliente) });
       if (excluirLocalidades) {
         queryClient.invalidateQueries({ queryKey: chaves.interfaces(uuid) });
         queryClient.invalidateQueries({ queryKey: chaves.objetos(uuid) });

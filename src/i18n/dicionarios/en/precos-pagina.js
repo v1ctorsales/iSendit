@@ -100,7 +100,7 @@ export default {
     {
       pergunta: 'How does the {dias}-day Pro trial work?',
       resposta:
-        "No credit card needed. Since there's no self-service sign-up yet, reach out through the contact page and we'll turn on the trial. With no card on file, nothing is charged automatically at the end.",
+        'No credit card needed: create your account under "Try Pro", confirm your e-mail and the trial starts right away. At the end, the account is paused (your data is kept) until you talk to us to subscribe. Nothing is charged automatically.',
     },
     {
       pergunta: 'Is Enterprise pricing fixed?',

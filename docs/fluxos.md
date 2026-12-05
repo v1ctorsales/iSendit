@@ -149,3 +149,61 @@ Configurações > Clientes > Gerenciar <cliente> > Localidades > Configurar  (pu
 Localidades sem cliente: aviso âmbar acima da lista de clientes → Ver → Configurar (?aba=clientes&localidade=<nome>)
 Links antigos ?aba=localidades|interfaces|importar → links-antigos.js (replace) depois de carregar localidades e clientes
 ```
+
+## 15. Login e sessão por usuário (migration 012)
+```
+PageLogin → POST /api/account {type:'login', username, password}
+  → usuarios: busca pelo email_hash → bcrypt.compare (pendente = o mesmo 401) → empresa do usuário
+  ← { token (sub empresa, usr, perfil, v), uuid, destinataria, nome, idioma (do usuário), usuario: { id, nome, perfil, dono } }
+  → ultimo_acesso_em em segundo plano
+Toda ação autenticada → defineEndpoint → carregarSessao (RPC sessao_usuario): papel, pai e perfil do BANCO
+  (removido, pendente, outra empresa ou sessao_versao diferente = 401; perfil fora de `perfis` = 403 perfil, o front só avisa)
+AppShell → useMe → usuario sem nome (migrado) → Dialog "Como devemos chamar você?" → updateMeusDados
+Preferências > Minha conta → Trocar senha → changePassword → sessao_versao + 1 (outras sessões caem) ← token novo
+```
+
+## 16. Admin convida um usuário (da própria empresa ou de um cliente)
+```
+Configurações > Usuários (ou Clientes > painel > Acesso) > Adicionar usuário (nome, e-mail, perfil, idioma)
+  → POST /api/account {type:'createUsuario', clienteUuid?} → contar_convites_hora (30/h com os clientes) → criar_usuario
+  → Resend (email.conviteUsuario, replyTo = quem convidou, tag convite_usuario)
+Pessoa abre /convite?token=… → validateConvite (empresa, convidadoPor, perfil, precisaNome) → acceptConvite → entra
+Remover acesso → deleteUsuario → a próxima requisição dele = 401 (as mensagens dele ficam, com o nome gravado)
+```
+
+## 17. Perfis
+```
+Admin: tudo. Analista: tarefas (listar, ver, conversar, mudar status, abrir regra/objeto), listas de rede,
+me, preferências, o próprio nome e a própria senha. Menu igual; em Configurações, só Informações (sem "Gerenciar clientes")
+e Preferências. Proprietário: admin fixo, não sai; cliente novo nasce com o proprietário = o responsável informado.
+Conversa: bolhas com "Nome · Empresa" ("Você" nas minhas); avisos por e-mail para cada usuário com o aviso ligado.
+```
+
+
+## 18. Administradora se cadastra pelo site e testa o Pro (migration 013)
+```
+Site: "Testar o Pro" (landing, /precos, menu, /como-funciona) ou "Teste grátis por 14 dias" no login → /cadastro (/signup redireciona)
+  → POST /api/account {type:'signup', empresa, nome, email, idioma, site (honeypot), abertoHa}
+    → descarta robô (honeypot ou < 3 s) → contar_cadastros (3/h por IP, 30/h) → busca pelo email_hash
+    → novo: cadastrar_administradora (Administradora em teste sem prazo + proprietário pendente) → Resend "Confirme seu e-mail"
+    → existente: reenvia a confirmação / o convite, ou "você já tem uma conta" (1/h)
+  ← sempre a mesma mensagem → "Confira seu e-mail" ("Não chegou? Reenviar" depois de 60 s)
+Link /convite?token=… → validateConvite (tipo 'cadastro') → "Confirme seu e-mail e crie sua senha"
+  → acceptConvite → aceitar_convite (senha + iniciar_teste: acesso_ate = agora + 14 dias)
+  ← resposta de login + iniciouTeste → /tarefas com o cartão "Primeiros passos" (cliente, localidade, equipe)
+AppShell (usuários da Administradora em teste): faixa "Teste do Pro: faltam N dias." (âmbar nos 3 últimos), link
+/contato?interesse=assinar, dispensável até o próximo login. Clientes não veem.
+```
+
+## 19. Conta expirada (fim do teste ou do prazo)
+```
+Qualquer ação autenticada → defineEndpoint → carregarSessao (sessao_usuario.conta) → expirada e sem contaInativa
+  → 403 conta_inativa { motivo, administradora? }
+Front: api() dispara auth:conta-inativa → AuthContext marca a conta como expirada (sem toast de erro) e relê o me
+  → AppShell troca todas as telas por ContaInativa; menu só Preferências e Sair
+     Administradora: "Seu período de teste terminou" / "O acesso desta conta expirou" + "Falar com a gente"
+     Cliente: "Acesso suspenso" com o nome da Administradora
+Login continua funcionando (cai direto na tela de conta inativa). Os dados ficam.
+Assinou: npm run cripto -- liberar-conta --email … --plano … (--ate | --sem-limite) --aplicar → vale na próxima requisição.
+Nunca confirmados: npm run cripto -- limpar-cadastros (mais de 8 dias desde o último link).
+```

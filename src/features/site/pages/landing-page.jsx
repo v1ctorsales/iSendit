@@ -1,7 +1,7 @@
 import { Link } from 'react-router-dom';
 import { ArrowRight, Building2, Check, CircleX, ClipboardList, Gift, Network, Users } from 'lucide-react';
 import { DIAS_TESTE_PRO, RECURSOS_DISPONIVEIS, RECURSOS_EM_BREVE } from '@/config/planos';
-import { SITE } from '@/config/site';
+import { ROTA_CADASTRO, SITE } from '@/config/site';
 import { useI18n } from '@/i18n';
 import { usePageMeta } from '../seo';
 import { Container, EmBreveBadge, Section } from '../components/section';
@@ -43,7 +43,7 @@ export function LandingPage() {
             </h1>
             <p className="max-w-xl text-lg text-pretty text-muted-foreground">{l('hero.texto')}</p>
             <div className="flex flex-col gap-3 sm:flex-row">
-              <CtaLink to={contatoCom('teste-pro')}>{t('comum.cta.testarPro', dias)}</CtaLink>
+              <CtaLink to={ROTA_CADASTRO}>{t('comum.cta.testarPro', dias)}</CtaLink>
               <CtaLink to="/como-funciona" variant="secondary">
                 {l('hero.verComoFunciona')}
               </CtaLink>
@@ -218,7 +218,7 @@ export function LandingPage() {
             </h2>
             <p className="text-muted-foreground">{l('ctaFinal.texto', { ...dias, nome: SITE.nome })}</p>
             <div className="flex flex-col justify-center gap-3 sm:flex-row">
-              <CtaLink to={contatoCom('teste-pro')}>{t('comum.cta.testarPro', dias)}</CtaLink>
+              <CtaLink to={ROTA_CADASTRO}>{t('comum.cta.testarPro', dias)}</CtaLink>
               <CtaLink to={contatoCom('duvida')} variant="secondary">
                 {t('comum.cta.faleConosco')}
               </CtaLink>

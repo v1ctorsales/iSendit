@@ -1,16 +1,62 @@
-import { describe, expect, it, vi } from 'vitest';
+import { beforeEach, describe, expect, it, vi } from 'vitest';
 import { z } from 'zod';
 import { assinarSessao } from './auth.js';
 import { defineEndpoint, HttpError } from './http.js';
 import { chamar } from './test/chamar.js';
 
-const tokenPai = assinarSessao({ uuid: 'uuid-pai', destinataria: true });
-const tokenFilha = assinarSessao({ uuid: 'uuid-filha', destinataria: false, empresaPai_uuid: 'uuid-pai' });
+// defineEndpoint carrega o usuário da sessão do banco (012, RPC sessao_usuario).
+const { banco } = vi.hoisted(() => ({ banco: { atual: null } }));
+vi.mock('./supabase.js', async (original) => {
+  const { criarBancoFalso } = await import('./test/fake-supabase.js');
+  banco.atual = criarBancoFalso();
+  return { ...(await original()), supabase: banco.atual };
+});
+
+const PAI = { uuid: 'uuid-pai', destinataria: true, empresaPai_uuid: null };
+const FILHA = { uuid: 'uuid-filha', destinataria: false, empresaPai_uuid: 'uuid-pai' };
+const usr = (id, empresa, perfil, extra) => ({
+  id,
+  empresa_uuid: empresa,
+  email: 'enc:v1:x',
+  email_hash: id,
+  perfil,
+  dono: perfil === 'admin' && id === empresa,
+  convite_pendente: false,
+  sessao_versao: 1,
+  ...extra,
+});
+const assinar = (empresa, id, perfil, v = 1) => assinarSessao({ empresa, usuario: { id, perfil, sessao_versao: v } });
+
+const tokenPai = assinar(PAI, 'uuid-pai', 'admin');
+const tokenFilha = assinar(FILHA, 'uuid-filha', 'admin');
+const tokenAnalista = assinar(PAI, 'usr-analista', 'analista');
+
+beforeEach(() => {
+  banco.atual.reset({
+    empresas: [
+      { id: 1, ...PAI },
+      { id: 2, ...FILHA },
+    ],
+    usuarios: [
+      usr('uuid-pai', 'uuid-pai', 'admin'),
+      usr('uuid-filha', 'uuid-filha', 'admin'),
+      usr('usr-analista', 'uuid-pai', 'analista'),
+      usr('usr-pendente', 'uuid-pai', 'analista', { convite_pendente: true }),
+    ],
+  });
+});
+const usuarioDb = (id) => banco.atual.linhas('usuarios').find((u) => u.id === id);
 
 const handler = defineEndpoint({
   actions: {
     publica: { auth: false, run: async () => ({ ok: true }) },
     soPai: { papeis: ['pai'], run: async ({ sessao }) => ({ sub: sessao.sub }) },
+    soAdmin: { papeis: ['pai'], run: async () => ({ ok: true }) },
+    todos: {
+      papeis: ['pai', 'filha'],
+      perfis: ['admin', 'analista'],
+      run: async ({ sessao }) => ({ perfil: sessao.perfil, usuario: sessao.usuario, papel: sessao.papel }),
+    },
     eco: {
       papeis: ['pai', 'filha'],
       schema: z.object({ nome: z.string().min(1, 'O nome é obrigatório.') }),
@@ -85,6 +131,51 @@ describe('defineEndpoint', () => {
     expect(JSON.stringify(r.body)).not.toContain('detalhe interno');
     expect(log).toHaveBeenCalledOnce();
     log.mockRestore();
+  });
+
+  it('perfis: padrão só admin (403 perfil); analista onde a ação permite', async () => {
+    expect(await chamar(handler, { body: { type: 'soAdmin' }, token: tokenAnalista })).toMatchObject({
+      status: 403,
+      body: { code: 'perfil' },
+    });
+    expect((await chamar(handler, { body: { type: 'soAdmin' }, token: tokenPai })).status).toBe(200);
+    expect(await chamar(handler, { body: { type: 'todos' }, token: tokenAnalista })).toMatchObject({
+      status: 200,
+      body: { perfil: 'analista', usuario: 'usr-analista', papel: 'pai' },
+    });
+  });
+
+  it('papel e perfil vêm do banco, não do token', async () => {
+    usuarioDb('usr-analista').perfil = 'admin';
+    expect((await chamar(handler, { body: { type: 'soAdmin' }, token: tokenAnalista })).status).toBe(200);
+    // Token de admin de um usuário rebaixado: 403 já na próxima requisição.
+    usuarioDb('uuid-pai').perfil = 'analista';
+    expect((await chamar(handler, { body: { type: 'soAdmin' }, token: tokenPai })).body.code).toBe('perfil');
+    // Papel do token (pai) num usuário cuja empresa virou filha no banco: vale o banco.
+    banco.atual.linhas('empresas')[0].destinataria = false;
+    expect((await chamar(handler, { body: { type: 'soPai' }, token: tokenPai })).body.code).toBe('papel');
+  });
+
+  it('401 sessao_invalida: usuário removido, pendente, versão trocada ou de outra empresa', async () => {
+    const r401 = async (token) =>
+      expect(await chamar(handler, { body: { type: 'todos' }, token })).toMatchObject({
+        status: 401,
+        body: { code: 'sessao_invalida' },
+      });
+    await r401(assinar(PAI, 'nao-existe', 'admin'));
+    await r401(assinar(PAI, 'usr-pendente', 'analista'));
+    await r401(assinar(PAI, 'usr-analista', 'analista', 2));
+    await r401(assinar(FILHA, 'usr-analista', 'analista'));
+    banco.atual.tabelas.usuarios = banco.atual.tabelas.usuarios.filter((u) => u.id !== 'usr-analista');
+    await r401(tokenAnalista);
+  });
+
+  it('token da fase anterior (sem usuário) = 401', async () => {
+    const jwt = (await import('jsonwebtoken')).default;
+    const antigo = jwt.sign({ sub: 'uuid-pai', papel: 'pai', pai: null, purpose: 'session' }, process.env.JWT_SECRET, {
+      expiresIn: '1h',
+    });
+    expect((await chamar(handler, { body: { type: 'soPai' }, token: antigo })).status).toBe(401);
   });
 
   it('sempre Cache-Control: no-store', async () => {

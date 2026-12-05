@@ -10,15 +10,20 @@ import { Button, buttonVariants } from '@/components/ui/button';
 import { Input } from '@/components/ui/input';
 import { Label } from '@/components/ui/label';
 import { Skeleton } from '@/components/ui/skeleton';
+import { DIAS_TESTE_PRO } from '@/config/planos';
 import { useI18n } from '@/i18n';
+import { marcarPrimeirosPassos } from '@/lib/conta';
 import { cn } from '@/lib/utils';
 
 /**
- * /convite?token=…: o cliente cria a senha e já entra.
+ * /convite?token=…: a pessoa convidada (proprietário de um cliente ou usuário de uma empresa, 012) cria a senha e já
+ * entra. Se o convite não tem o nome dela (`precisaNome`: proprietário migrado), o formulário pede o nome antes.
  * - O token sai da barra de endereço assim que é lido (fica no state do histórico, que sobrevive ao refresh): não vai
  *   para o histórico visível, favoritos nem capturas de tela.
  * - A página usa o idioma escolhido pela administradora no convite (até a pessoa sair dela).
  * - Já logado: aviso com "Sair" (aceitar com outra conta aberta misturaria as sessões).
+ * - `tipo: 'cadastro'` (013): é a confirmação do cadastro pelo site. Criar a senha confirma o e-mail e começa o teste do
+ *   Pro; a pessoa entra nas Tarefas com o cartão de primeiros passos.
  */
 const Convite = () => {
   const location = useLocation();
@@ -39,6 +44,7 @@ const Convite = () => {
   // Ref para o cleanup do idioma; estado para o render (sem o aviso "já está conectado" logo depois de aceitar).
   const entrou = useRef(false);
   const [aceito, setAceito] = useState(false);
+  const [nome, setNome] = useState('');
 
   // Idioma do convite enquanto a página está aberta; ao sair sem aceitar, volta à regra do visitante.
   const idiomaConvite = convite?.valid ? convite.idioma : null;
@@ -52,11 +58,12 @@ const Convite = () => {
 
   const criar = async (senha) => {
     try {
-      const data = await aceitar({ token, newPassword: senha });
+      const data = await aceitar({ token, newPassword: senha, nome: convite?.precisaNome ? nome.trim() : undefined });
       entrou.current = true;
       setAceito(true);
+      if (data.iniciouTeste) marcarPrimeirosPassos(data.usuario?.id);
       entrarComSessao(data);
-      toast.success(c('sucesso'));
+      toast.success(c(data.iniciouTeste ? 'sucessoCadastro' : 'sucesso'));
       navigate(data.destinataria ? '/tarefas' : '/firewall', { replace: true, state: null });
     } catch (error) {
       toast.error(
@@ -73,6 +80,7 @@ const Convite = () => {
 
   let titulo = c('titulo');
   let texto = null;
+  let subtitulo = c('subtitulo');
   let conteudo;
 
   if (isAuthenticated && !aceito) {
@@ -113,25 +121,57 @@ const Convite = () => {
       </div>
     );
   } else {
-    texto = c('texto', { administradora: convite.administradora || 'iSendIt', cliente: convite.nome || convite.email });
+    if (convite.tipo === 'cadastro') {
+      titulo = c('tituloCadastro');
+      texto = c('textoCadastro', { dias: DIAS_TESTE_PRO });
+      subtitulo = c('subtituloCadastro');
+    } else {
+      texto = c('texto', {
+        quem: convite.convidadoPor || convite.administradora || 'iSendIt',
+        empresa: convite.empresa || convite.nome || convite.email,
+      });
+    }
     conteudo = (
       <NovaSenhaForm
         idPrefix="convite"
         onSubmit={criar}
         rotuloEnviar={c('criar')}
         rotuloEnviando={c('criando')}
+        focarSenha={!convite.precisaNome}
+        extrasValidos={!convite.precisaNome || nome.trim().length > 0}
         antes={
-          <div className="space-y-2">
-            <Label htmlFor="convite-email">{c('email')}</Label>
-            <Input
-              id="convite-email"
-              type="email"
-              value={convite.email}
-              readOnly
-              autoComplete="username"
-              className="h-10 bg-muted text-muted-foreground"
-            />
-          </div>
+          <>
+            {convite.precisaNome && (
+              <div className="space-y-2">
+                <Label htmlFor="convite-nome">{c('seuNome')}</Label>
+                <Input
+                  id="convite-nome"
+                  value={nome}
+                  onChange={(e) => setNome(e.target.value)}
+                  maxLength={100}
+                  autoComplete="name"
+                  autoFocus
+                  required
+                  aria-describedby="convite-nome-ajuda"
+                  className="h-10"
+                />
+                <p id="convite-nome-ajuda" className="text-xs text-muted-foreground">
+                  {c('seuNomeAjuda')}
+                </p>
+              </div>
+            )}
+            <div className="space-y-2">
+              <Label htmlFor="convite-email">{c('email')}</Label>
+              <Input
+                id="convite-email"
+                type="email"
+                value={convite.email}
+                readOnly
+                autoComplete="username"
+                className="h-10 bg-muted text-muted-foreground"
+              />
+            </div>
+          </>
         }
       />
     );
@@ -142,7 +182,7 @@ const Convite = () => {
       <div className="mb-8 space-y-2 text-center lg:text-left">
         <h1 className="text-2xl font-semibold tracking-tight">{titulo}</h1>
         {texto && <p className="text-sm font-medium [overflow-wrap:anywhere]">{texto}</p>}
-        {texto && <p className="text-sm text-muted-foreground">{c('subtitulo')}</p>}
+        {texto && <p className="text-sm text-muted-foreground">{subtitulo}</p>}
       </div>
       {conteudo}
     </AuthLayout>

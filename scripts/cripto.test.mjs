@@ -5,7 +5,7 @@
 import { randomBytes } from 'node:crypto';
 import bcrypt from 'bcryptjs';
 import { beforeEach, describe, expect, it, vi } from 'vitest';
-import { decifrarLinha } from '../server/campos-cifrados.js';
+import { cifrarLinha, decifrarLinha } from '../server/campos-cifrados.js';
 import { criarCripto, criptoPadrao, esquecerConferencia, kidDe } from '../server/cripto.js';
 import { criarBancoFalso } from '../server/test/fake-supabase.js';
 import { linhasCriptoChaves, textoPuroNoBanco } from '../server/test/cripto-banco.js';
@@ -13,6 +13,10 @@ import {
   backfill,
   criarAdministradora,
   decifrarTudo,
+  liberarConta,
+  limparCadastros,
+  listarContas,
+  migrarUsuarios,
   registrarChaves,
   reindexar,
   rotacionar,
@@ -339,10 +343,11 @@ describe('registrar-chaves', () => {
 });
 
 describe('criar-administradora', () => {
-  it('cria a Pai com e-mail cifrado, hash e bcrypt; prévia não grava', async () => {
-    const args = { supabase: db, cripto, nome: ' MSP Nova ', email: ' Noc@Nova.example ' };
+  it('cria a Pai com e-mail cifrado, hash e bcrypt, e o proprietário (012); prévia não grava', async () => {
+    const args = { supabase: db, cripto, nome: ' MSP Nova ', email: ' Noc@Nova.example ', nomeUsuario: ' Ana ' };
     expect(await criarAdministradora(args)).toEqual({ criada: false });
     expect(db.linhas('empresas')).toHaveLength(3);
+    expect(db.linhas('usuarios')).toHaveLength(0);
 
     const r = await criarAdministradora({ ...args, senha: 'senha-forte', aplicar: true });
     expect(r.criada).toBe(true);
@@ -352,21 +357,275 @@ describe('criar-administradora', () => {
     expect(nova.email_hash).toBe(cripto.indiceEmail('noc@nova.example'));
     expect(decifrarLinha('empresas', nova).email).toBe('noc@nova.example');
     expect(bcrypt.compareSync('senha-forte', nova.senha)).toBe(true);
+
+    const [dono] = db.linhas('usuarios');
+    expect(dono).toMatchObject({
+      id: nova.uuid,
+      empresa_uuid: nova.uuid,
+      nome: 'Ana',
+      perfil: 'admin',
+      dono: true,
+      convite_pendente: false,
+      email_hash: nova.email_hash,
+      senha: nova.senha,
+    });
+    expect(decifrarLinha('usuarios', dono).email).toBe('noc@nova.example');
+    expect(textoPuroNoBanco(db, { ignorar: { tasks: [20, 21], objetos: [10, 11], empresas: [1, 2, 3] } })).toEqual([]);
+  });
+
+  it('sem --nome-usuario = erro, nada gravado; e-mail de um usuário = em uso', async () => {
+    await expect(
+      criarAdministradora({
+        supabase: db,
+        cripto,
+        nome: 'X',
+        email: 'x@x.example',
+        senha: 'senha-forte',
+        aplicar: true,
+      })
+    ).rejects.toThrow('--nome-usuario');
+    expect(db.linhas('empresas')).toHaveLength(3);
+    await backfill({ supabase: db, cripto, aplicar: true });
+    await migrarUsuarios({ supabase: db, cripto, aplicar: true });
+    db.linhas('usuarios').push({
+      id: 'u-extra',
+      empresa_uuid: PAI,
+      email: cripto.cifrar('pessoa@msp.example', { tabela: 'usuarios', coluna: 'email' }),
+      email_hash: cripto.indiceEmail('pessoa@msp.example'),
+      perfil: 'analista',
+    });
+    await expect(
+      criarAdministradora({ supabase: db, cripto, nome: 'X', email: 'Pessoa@MSP.example', nomeUsuario: 'Y' })
+    ).rejects.toThrow('já é usado');
   });
 
   it('e-mail em uso (cifrado ou legado, sem diferenciar maiúsculas), e-mail ou senha inválidos = erro', async () => {
-    await expect(criarAdministradora({ supabase: db, cripto, nome: 'X', email: 'NOC@msp.example' })).rejects.toThrow(
-      'esse e-mail já é usado por outra empresa'
-    );
-    await backfill({ supabase: db, cripto, aplicar: true });
-    await expect(criarAdministradora({ supabase: db, cripto, nome: 'X', email: 'noc@MSP.example' })).rejects.toThrow(
-      'esse e-mail já é usado por outra empresa'
-    );
-    await expect(criarAdministradora({ supabase: db, cripto, nome: 'X', email: 'sem-arroba' })).rejects.toThrow(
-      'informe um --email válido'
-    );
     await expect(
-      criarAdministradora({ supabase: db, cripto, nome: 'X', email: 'a@b.example', senha: '123', aplicar: true })
+      criarAdministradora({ supabase: db, cripto, nome: 'X', email: 'NOC@msp.example', nomeUsuario: 'Y' })
+    ).rejects.toThrow('esse e-mail já é usado por outra empresa');
+    await backfill({ supabase: db, cripto, aplicar: true });
+    await expect(
+      criarAdministradora({ supabase: db, cripto, nome: 'X', email: 'noc@MSP.example', nomeUsuario: 'Y' })
+    ).rejects.toThrow('esse e-mail já é usado por outra empresa');
+    await expect(
+      criarAdministradora({ supabase: db, cripto, nome: 'X', email: 'sem-arroba', nomeUsuario: 'Y' })
+    ).rejects.toThrow('informe um --email válido');
+    await expect(
+      criarAdministradora({
+        supabase: db,
+        cripto,
+        nome: 'X',
+        email: 'a@b.example',
+        nomeUsuario: 'Y',
+        senha: '123',
+        aplicar: true,
+      })
     ).rejects.toThrow('de 6 a 200');
+  });
+});
+
+describe('migrar-usuarios (012)', () => {
+  const prontas = async () => {
+    await backfill({ supabase: db, cripto, aplicar: true });
+    db.log.length = 0;
+  };
+
+  it('prévia: conta, lista as puladas e não grava nada', async () => {
+    await prontas();
+    const r = await migrarUsuarios({ supabase: db, cripto });
+    expect(r).toMatchObject({ empresas: 3, existentes: 0, aMigrar: 2, migradas: 0, semProprietario: 1 });
+    expect(r.puladas).toEqual([{ uuid: 'f2', nome: 'Sem e-mail', motivo: 'sem_email' }]);
+    expect(escritas()).toEqual([]);
+    expect(db.linhas('usuarios')).toHaveLength(0);
+  });
+
+  it('aplica: proprietário com id = uuid, e-mail recifrado com o AAD de usuarios, mesmo hash e senha', async () => {
+    await prontas();
+    db.linhas('empresas')[1].convite_pendente = true;
+    db.linhas('empresas')[1].convite_enviado_em = '2026-12-01T00:00:00Z';
+    db.linhas('empresas')[1].idioma = 'en';
+    const r = await migrarUsuarios({ supabase: db, cripto, aplicar: true, lote: 1 });
+    expect(r).toMatchObject({ aMigrar: 2, migradas: 2, semProprietario: 1 });
+    const [pai, cliente] = db.linhas('usuarios');
+    const empresa = db.linhas('empresas')[0];
+    expect(pai).toMatchObject({
+      id: PAI,
+      empresa_uuid: PAI,
+      nome: null,
+      perfil: 'admin',
+      dono: true,
+      email_hash: empresa.email_hash,
+      senha: 'x',
+      convite_pendente: false,
+    });
+    expect(pai.email).not.toBe(empresa.email);
+    // O e-mail vai como estava na empresa (o hash é do e-mail normalizado, então o login não diferencia maiúsculas).
+    expect(decifrarLinha('usuarios', pai).email).toBe('Noc@MSP.example');
+    expect(cliente).toMatchObject({
+      id: 'f1',
+      convite_pendente: true,
+      convite_enviado_em: '2026-12-01T00:00:00Z',
+      idioma: 'en',
+    });
+    // O e-mail do usuário não decifra com o AAD de empresas (colunas diferentes).
+    expect(() => cripto.decifrar(pai.email, { tabela: 'empresas', coluna: 'email' })).toThrow();
+  });
+
+  it('idempotente: rodar de novo não duplica nem altera um usuário existente', async () => {
+    await prontas();
+    await migrarUsuarios({ supabase: db, cripto, aplicar: true });
+    db.linhas('usuarios')[0].nome = 'Ana';
+    const r = await migrarUsuarios({ supabase: db, cripto, aplicar: true });
+    expect(r).toMatchObject({ existentes: 2, aMigrar: 0, migradas: 0 });
+    expect(db.linhas('usuarios')).toHaveLength(2);
+    expect(db.linhas('usuarios')[0].nome).toBe('Ana');
+  });
+
+  it('empresa sem email_hash (antes do backfill) é pulada com o motivo', async () => {
+    const r = await migrarUsuarios({ supabase: db, cripto, aplicar: true });
+    expect(r.migradas).toBe(0);
+    expect(r.puladas.map((p) => p.motivo).sort()).toEqual(['sem_email', 'sem_hash', 'sem_hash']);
+    expect(JSON.stringify(r)).not.toContain('example');
+  });
+
+  it('verificar e reindexar tratam usuarios como empresas (índice de e-mail)', async () => {
+    await prontas();
+    await migrarUsuarios({ supabase: db, cripto, aplicar: true });
+    const v = await verificar({ supabase: db, cripto });
+    expect(v.tabelas.usuarios).toMatchObject({ linhas: 2, hashFaltando: 0, hashDiferente: 0 });
+    expect(v.tabelas.usuarios.colunas.email).toMatchObject({ textoPuro: 0, falhas: 0, cifrados: { v1: 2 } });
+    db.linhas('usuarios')[0].email_hash = 'errado';
+    expect((await verificar({ supabase: db, cripto })).tabelas.usuarios.hashDiferente).toBe(1);
+    const r = await reindexar({ supabase: db, cripto, aplicar: true });
+    expect(r.usuarios).toBeDefined();
+    expect(db.linhas('usuarios')[0].email_hash).toBe(cripto.indiceEmail('noc@msp.example'));
+  });
+});
+
+describe('contas e período de teste (013)', () => {
+  const AGORA = new Date('2026-12-05T12:00:00Z');
+  const DIA = 24 * 60 * 60 * 1000;
+  const antes = (dias) => new Date(AGORA.getTime() - dias * DIA).toISOString();
+  const CLI = 'cccccccc-0000-4000-8000-00000000000c';
+  const CAD = 'dddddddd-0000-4000-8000-00000000000d'; // cadastro nunca confirmado, antigo
+  const NOVO = 'eeeeeeee-0000-4000-8000-00000000000e'; // cadastro nunca confirmado, recente
+  const REENV = 'ffffffff-0000-4000-8000-00000000000f'; // cadastro antigo com link reenviado há pouco
+
+  const usuarioLinha = (id, empresa, email, extra = {}) =>
+    cifrarLinha('usuarios', {
+      id,
+      empresa_uuid: empresa,
+      email,
+      senha: 'x',
+      perfil: 'admin',
+      dono: true,
+      convite_pendente: false,
+      convite_enviado_em: null,
+      ...extra,
+    });
+  const cadastro = (id, uuid, criada) => ({
+    id,
+    uuid,
+    nome: `Cad ${id}`,
+    destinataria: true,
+    origem: 'cadastro',
+    plano: 'teste',
+    acesso_ate: null,
+    created_at: criada,
+  });
+
+  beforeEach(() => {
+    db.reset({
+      cripto_chaves: linhasCriptoChaves(),
+      empresas: [
+        {
+          id: 1,
+          uuid: PAI,
+          nome: 'MSP',
+          destinataria: true,
+          origem: 'manual',
+          plano: null,
+          acesso_ate: null,
+          created_at: antes(100),
+        },
+        {
+          id: 2,
+          uuid: CLI,
+          nome: 'Cliente',
+          destinataria: false,
+          empresaPai_uuid: PAI,
+          origem: 'convite',
+          created_at: antes(50),
+        },
+        cadastro(3, CAD, antes(40)),
+        cadastro(4, NOVO, antes(3)),
+        cadastro(5, REENV, antes(40)),
+      ],
+      usuarios: [
+        usuarioLinha(PAI, PAI, 'noc@msp.example'),
+        usuarioLinha('u-ana', PAI, 'ana@msp.example', { dono: false, perfil: 'analista' }),
+        usuarioLinha(CLI, CLI, 'c@cliente.example'),
+        usuarioLinha(CAD, CAD, 'cad@x.example', { convite_pendente: true, convite_enviado_em: antes(40) }),
+        usuarioLinha(NOVO, NOVO, 'novo@x.example', { convite_pendente: true, convite_enviado_em: antes(3) }),
+        usuarioLinha(REENV, REENV, 'reenv@x.example', { convite_pendente: true, convite_enviado_em: antes(2) }),
+      ],
+    });
+    esquecerConferencia();
+  });
+
+  it('liberar-conta acha pela e-mail de qualquer usuário; prévia não grava; aplica', async () => {
+    const args = { supabase: db, cripto, email: 'ANA@msp.example', plano: 'pro', ate: '2027-01-31', agora: AGORA };
+    const previa = await liberarConta(args);
+    expect(previa).toMatchObject({ uuid: PAI, aplicado: false, depois: { plano: 'pro' } });
+    expect(db.linhas('empresas')[0].plano).toBeNull();
+    const r = await liberarConta({ ...args, aplicar: true });
+    expect(r.aplicado).toBe(true);
+    expect(db.linhas('empresas')[0]).toMatchObject({ plano: 'pro', acesso_ate: '2027-02-01T02:59:59.999Z' });
+    await liberarConta({ ...args, ate: undefined, semLimite: true, aplicar: true });
+    expect(db.linhas('empresas')[0]).toMatchObject({ plano: 'pro', acesso_ate: null });
+  });
+
+  it('liberar-conta recusa cliente, --ate no passado, plano inválido e sem prazo', async () => {
+    const base = { supabase: db, cripto, plano: 'pro', semLimite: true, agora: AGORA, aplicar: true };
+    await expect(liberarConta({ ...base, email: 'c@cliente.example' })).rejects.toThrow(/cliente/);
+    await expect(
+      liberarConta({ ...base, email: 'noc@msp.example', semLimite: false, ate: '2026-12-01' })
+    ).rejects.toThrow(/passado/);
+    await expect(liberarConta({ ...base, email: 'noc@msp.example', plano: 'ouro' })).rejects.toThrow(/plano/);
+    await expect(liberarConta({ ...base, email: 'noc@msp.example', semLimite: false })).rejects.toThrow(/--ate/);
+    await expect(liberarConta({ ...base, email: 'ninguem@x.example' })).rejects.toThrow(/nenhum usuário/);
+    expect(db.linhas('empresas')[0].plano).toBeNull();
+  });
+
+  it('listar-contas: administradoras com estado, contagens e e-mail mascarado; filtros', async () => {
+    db.linhas('empresas')[0].acesso_ate = antes(1);
+    const todas = await listarContas({ supabase: db, cripto, agora: AGORA });
+    expect(todas.map((c) => c.uuid)).toEqual([PAI, CAD, REENV, NOVO]);
+    expect(todas[0]).toMatchObject({ estado: 'expirada', usuarios: 2, clientes: 1, email: 'no***@msp.example' });
+    expect(JSON.stringify(todas)).not.toContain('noc@msp.example');
+    expect((await listarContas({ supabase: db, cripto, expiradas: true, agora: AGORA })).map((c) => c.uuid)).toEqual([
+      PAI,
+    ]);
+    expect(
+      (await listarContas({ supabase: db, cripto, naoConfirmadas: true, agora: AGORA })).map((c) => c.uuid)
+    ).toEqual([CAD, REENV, NOVO]);
+  });
+
+  it('limpar-cadastros: mínimo de 8 dias; só cadastros nunca confirmados e antigos; prévia não apaga', async () => {
+    await expect(limparCadastros({ supabase: db, dias: 7, agora: AGORA })).rejects.toThrow(/8/);
+    const previa = await limparCadastros({ supabase: db, dias: 30, agora: AGORA });
+    expect(previa.candidatas.map((c) => c.uuid)).toEqual([CAD]);
+    expect(db.linhas('empresas')).toHaveLength(5);
+    const r = await limparCadastros({ supabase: db, dias: 30, aplicar: true, agora: AGORA });
+    expect(r.apagadas).toBe(1);
+    expect(db.linhas('empresas').map((e) => e.uuid)).toEqual([PAI, CLI, NOVO, REENV]);
+    expect(db.linhas('usuarios').some((u) => u.empresa_uuid === CAD)).toBe(false);
+    // Confirmado (teste começou) nunca entra, mesmo antigo.
+    Object.assign(
+      db.linhas('empresas').find((e) => e.uuid === REENV),
+      { acesso_ate: antes(-5) }
+    );
+    db.linhas('usuarios').find((u) => u.id === REENV).convite_enviado_em = antes(40);
+    expect((await limparCadastros({ supabase: db, dias: 8, agora: AGORA })).candidatas).toEqual([]);
   });
 });
