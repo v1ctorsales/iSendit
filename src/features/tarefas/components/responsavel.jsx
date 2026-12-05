@@ -149,10 +149,10 @@ export function ResponsavelCampo({ taskId, responsavel, podeDefinir, meuLado, em
 
   return (
     <div className="grid gap-2">
-      <Label htmlFor={`${id}-responsavel`} className="text-sm">
-        {t('tarefas.responsavel.titulo')}
-      </Label>
-      <div className="flex flex-col gap-2 sm:flex-row sm:items-center">
+      <div className="flex flex-wrap items-center gap-3">
+        <Label htmlFor={`${id}-responsavel`} className="text-sm">
+          {t('tarefas.responsavel.titulo')}
+        </Label>
         <Combobox
           id={`${id}-responsavel`}
           value={atual}
@@ -164,7 +164,7 @@ export function ResponsavelCampo({ taskId, responsavel, podeDefinir, meuLado, em
           loading={pessoas.isLoading}
           disabled={salvando}
           aria-describedby={doOutroLado ? `${id}-outro` : undefined}
-          className={cn('h-11 sm:h-10 sm:max-w-xs', responsavel && 'text-foreground')}
+          className={cn('h-11 w-auto max-w-full min-w-48 flex-1 sm:h-10 sm:max-w-xs', responsavel && 'text-foreground')}
         />
         {eu && responsavel?.id !== eu.id && (
           <Button
