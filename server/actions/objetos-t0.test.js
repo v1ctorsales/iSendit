@@ -166,6 +166,155 @@ end
   });
 });
 
+describe('createObjeto: serviço com vários protocolos (linhas)', () => {
+  const comLinhas = (linhas, extra = {}) =>
+    criar({ formType: 'servico', nomeObj: 'APP_MULTI', desc: 'multi', linhas, ...extra });
+  const gravada = (r) => claro('tasks', tarefa(r.body.taskId));
+
+  it('só TCP (uma linha): gravado e script como o formato de um protocolo', async () => {
+    const r = await comLinhas([{ protocolo: 'TCP', portas: '443 8443' }]);
+    expect(r.status, JSON.stringify(r.body)).toBe(200);
+    expect(gravada(r)).toMatchObject({ protocolo: 'TCP', porta: '443 8443' });
+    expect(gravada(r).script).toBe(
+      [
+        'config firewall service custom',
+        '    edit "APP_MULTI"',
+        '    set tcp-portrange 443 8443',
+        '    set comment "multi"',
+        'next',
+        'end',
+      ].join('\n')
+    );
+    expect(objetoDaTarefa(r.body.taskId).info).toBe('TCP 443 8443');
+  });
+
+  it('TCP + UDP + TCP com origem: as linhas juntas por protocolo (o exemplo do ajuste)', async () => {
+    const r = await comLinhas([
+      { protocolo: 'TCP', portas: '2222' },
+      { protocolo: 'UDP', portas: '2222' },
+      { protocolo: 'TCP', portas: '8443', portaOrigem: '1024-65535' },
+    ]);
+    expect(r.status, JSON.stringify(r.body)).toBe(200);
+    const t = gravada(r);
+    expect(t.script).toBe(
+      [
+        'config firewall service custom',
+        '    edit "APP_MULTI"',
+        '    set tcp-portrange 2222 8443:1024-65535',
+        '    set udp-portrange 2222',
+        '    set comment "multi"',
+        'next',
+        'end',
+      ].join('\n')
+    );
+    expect(t.script).not.toContain('set protocol');
+    expect(t).toMatchObject({ protocolo: 'TCP/UDP', porta: 'TCP 2222 8443:1024-65535 · UDP 2222' });
+    // protocolo e porta cifrados, como antes.
+    expect(tarefa(r.body.taskId).protocolo).toMatch(/^enc:/);
+    expect(tarefa(r.body.taskId).porta).toMatch(/^enc:/);
+    expect(objetoDaTarefa(r.body.taskId)).toMatchObject({
+      categoria: 'servico',
+      info: 'TCP 2222 8443:1024-65535 · UDP 2222',
+    });
+    // O e-mail mostra as portas por protocolo.
+    expect(emails.at(-1).html).toContain('TCP 2222 8443:1024-65535 · UDP 2222');
+  });
+
+  it('TCP + UDP + SCTP: uma linha de portrange por protocolo, na ordem TCP, UDP, SCTP', async () => {
+    const r = await comLinhas([
+      { protocolo: 'SCTP', portas: '2905' },
+      { protocolo: 'UDP', portas: '53 5353' },
+      { protocolo: 'TCP', portas: '443' },
+    ]);
+    expect(r.status, JSON.stringify(r.body)).toBe(200);
+    const t = gravada(r);
+    expect(t.script).toContain(
+      ['    set tcp-portrange 443', '    set udp-portrange 53 5353', '    set sctp-portrange 2905'].join('\n')
+    );
+    expect(t.protocolo).toBe('TCP/UDP/SCTP');
+  });
+
+  it('duas linhas TCP com origens diferentes (inclusive a mesma porta de destino)', async () => {
+    const r = await comLinhas([
+      { protocolo: 'TCP', portas: '2222', portaOrigem: '1000' },
+      { protocolo: 'TCP', portas: '2222 3000', portaOrigem: '2000-2100' },
+    ]);
+    expect(r.status, JSON.stringify(r.body)).toBe(200);
+    expect(gravada(r).script).toContain('    set tcp-portrange 2222:1000 2222:2000-2100 3000:2000-2100');
+    expect(gravada(r)).toMatchObject({ protocolo: 'TCP', porta: '2222:1000 2222:2000-2100 3000:2000-2100' });
+  });
+
+  it.each([
+    ['na mesma linha', [{ protocolo: 'TCP', portas: '443 443' }]],
+    [
+      'em linhas diferentes do mesmo protocolo',
+      [
+        { protocolo: 'TCP', portas: '443' },
+        { protocolo: 'TCP', portas: '8080 443' },
+      ],
+    ],
+  ])('porta repetida no mesmo protocolo (%s): 400, nada gravado', async (_caso, linhas) => {
+    const r = await comLinhas(linhas);
+    expect(r).toMatchObject({ status: 400, body: { code: 'validacao' } });
+    expect(r.body.message).toBe('Porta repetida no protocolo TCP: 443.');
+    expect(db().linhas('tasks')).toHaveLength(0);
+  });
+
+  it('a mesma porta em protocolos diferentes vale', async () => {
+    const r = await comLinhas([
+      { protocolo: 'TCP', portas: '53' },
+      { protocolo: 'UDP', portas: '53' },
+    ]);
+    expect(r.status).toBe(200);
+  });
+
+  it('16 portas por protocolo: 16 TCP + 16 UDP valem; 17 TCP em duas linhas não', async () => {
+    const portas = (inicio, n) => Array.from({ length: n }, (_, i) => inicio + i).join(' ');
+    const ok = await comLinhas([
+      { protocolo: 'TCP', portas: portas(100, 16) },
+      { protocolo: 'UDP', portas: portas(100, 16) },
+    ]);
+    expect(ok.status, JSON.stringify(ok.body)).toBe(200);
+    const demais = await comLinhas(
+      [
+        { protocolo: 'TCP', portas: portas(100, 10) },
+        { protocolo: 'TCP', portas: portas(200, 7) },
+      ],
+      { nomeObj: 'APP_DEMAIS' }
+    );
+    expect(demais).toMatchObject({ status: 400, body: { code: 'validacao' } });
+    expect(demais.body.message).toContain('16');
+    expect(demais.body.message).toContain('TCP');
+  });
+
+  it.each([
+    ['linha sem porta de destino', [{ protocolo: 'TCP', portas: '' }], 'Informe ao menos uma porta de destino.'],
+    ['porta inválida numa linha', [{ protocolo: 'UDP', portas: '53 70000' }], 'Porta inválida: 70000.'],
+    ['origem inválida numa linha', [{ protocolo: 'TCP', portas: '443', portaOrigem: 'abc' }], 'Porta de origem'],
+    ['protocolo fora de TCP/UDP/SCTP', [{ protocolo: 'ICMP', portas: '1' }], ''],
+    ['quebra de linha (injeção)', [{ protocolo: 'TCP', portas: '443\n    set protocol IP' }], 'quebra de linha'],
+  ])('%s: 400', async (_caso, linhas, trecho) => {
+    const r = await comLinhas(linhas);
+    expect(r).toMatchObject({ status: 400, body: { code: 'validacao' } });
+    expect(r.body.message).toContain(trecho);
+    expect(db().linhas('tasks')).toHaveLength(0);
+  });
+
+  it('nome único continua valendo (409 com o nome de um serviço do inventário, outra caixa)', async () => {
+    const r = await comLinhas([{ protocolo: 'TCP', portas: '443' }], { nomeObj: 'https' });
+    expect(r).toMatchObject({ status: 409, body: { code: 'nome_duplicado' } });
+  });
+
+  it('get devolve protocolo e porta no formato novo', async () => {
+    const r = await comLinhas([
+      { protocolo: 'TCP', portas: '2222' },
+      { protocolo: 'UDP', portas: '2222' },
+    ]);
+    const get = await chamar(tasks, { body: { type: 'get', taskId: r.body.taskId }, token: token.paiA });
+    expect(get.body.task).toMatchObject({ protocolo: 'TCP/UDP', porta: 'TCP 2222 · UDP 2222' });
+  });
+});
+
 describe('createObjeto: serviço', () => {
   it('TCP com origem: protocolo e porta cifrados, script e inventário como a importação', async () => {
     const r = await criar(SERVICO);

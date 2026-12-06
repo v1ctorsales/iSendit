@@ -12,6 +12,8 @@
  * T0 fase 3: MAC, serviço e grupo de serviços seguem o mesmo formato (edit/set com 4 espaços, next/end na coluna 0).
  */
 
+import { entradasPorProtocolo } from './servico.js';
+
 const IND = '    ';
 
 /** Escapa um valor para dentro de aspas duplas no CLI do FortiOS: `\` → `\\`, `"` → `\"`. */
@@ -157,6 +159,7 @@ export function buildObjetoScript({
   protocolo,
   portas,
   portaOrigem,
+  linhas: linhasServico,
   icmpTipo,
   protocoloNumero,
   desc,
@@ -178,10 +181,15 @@ export function buildObjetoScript({
   if (formType === 'servico') {
     const chave = CHAVE_PORTRANGE[protocolo];
     const icmp = String(icmpTipo ?? '').trim();
+    // Vários protocolos (ajuste da T0): um `*-portrange` por protocolo, com as linhas dele juntas (TCP, UDP, SCTP). Sem
+    // `set protocol`: TCP/UDP/SCTP é o padrão. Sem `linhas`, o formato de um protocolo só (o de antes).
+    const faixas = linhasServico?.length
+      ? entradasPorProtocolo(linhasServico).map(([p, entradas]) => `${IND}set ${CHAVE_PORTRANGE[p]} ${entradas.join(' ')}`)
+      : [chave && `${IND}set ${chave} ${faixasDoServico(portas, portaOrigem)}`];
     return linhas(
       'config firewall service custom',
       `${IND}edit ${aspas(nomeObj)}`,
-      chave && `${IND}set ${chave} ${faixasDoServico(portas, portaOrigem)}`,
+      ...faixas,
       protocolo === 'ICMP' && `${IND}set protocol ICMP`,
       protocolo === 'ICMP' && icmp !== '' && `${IND}set icmptype ${icmp}`,
       protocolo === 'IP' && `${IND}set protocol IP`,

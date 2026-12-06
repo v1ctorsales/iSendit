@@ -422,7 +422,10 @@ export const objetosActions = {
       // nome e info cifrados (010); os legados em texto puro passam como estão.
       return decifrarLinhas('objetos', data).map(({ nome, info, categoria, origem, tarefa_id: tarefaId }) => {
         const pendente = origem === 'tarefa' && tarefaId != null ? pendentes.get(Number(tarefaId)) : undefined;
-        return { nome, info, categoria: categoria ?? 'endereco', ...(pendente ? { pendente } : {}) };
+        // Usuário local: o info é o `set type` do FortiOS (password, ldap…). "type: password" deixa claro que é o tipo de
+        // autenticação, não a senha (que nunca é lida).
+        const infoVisivel = categoria === 'usuario' && info ? `type: ${info}` : info;
+        return { nome, info: infoVisivel, categoria: categoria ?? 'endereco', ...(pendente ? { pendente } : {}) };
       });
     },
   },

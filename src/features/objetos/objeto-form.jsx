@@ -21,12 +21,13 @@ import { useI18n } from '@/i18n';
 import { cn } from '@/lib/utils';
 import { sugestoesDoCampo } from '@/lib/inventario';
 import { isByte, isFaixaDePorta, isFqdn, normalizarMac, parseCidr, prefixToMask, separarPortas } from '@/lib/net';
+import { idsDaLinha, MAX_FAIXAS_POR_PROTOCOLO, novaLinha, problemasDasLinhas, resumoDasLinhas } from '@/lib/servico';
+import { ServicoLinhas } from './servico-linhas';
 
 const MASCARA_PADRAO = '/32';
 const MAX_NOME_OBJETO = 79;
 /** Os mesmos limites do servidor (server/actions/tasks.js). */
 const MAX_MACS = 50;
-const MAX_FAIXAS_SERVICO = 16;
 
 /**
  * Valores gravados em `formType`, agrupados pelo espaço de nomes do FortiOS (T0 fase 3): endereços (address + addrgrp)
@@ -56,8 +57,8 @@ const GRUPOS_DE_TIPO = [
 const TIPOS = GRUPOS_DE_TIPO.flatMap((g) => g.tipos.map((tipo) => ({ ...tipo, espaco: g.espaco })));
 const tipoDe = (value) => TIPOS.find((t) => t.value === value) ?? TIPOS[0];
 
-const PROTOCOLOS = ['TCP', 'UDP', 'SCTP', 'ICMP', 'IP'];
-const COM_PORTAS = new Set(['TCP', 'UDP', 'SCTP']);
+/** Tipo do serviço (ajuste da T0): 'portas' = linhas TCP/UDP/SCTP; ICMP e IP com os campos próprios. */
+const TIPOS_SERVICO = ['portas', 'ICMP', 'IP'];
 
 /** Chip de MAC: normalizado quando válido (aa:bb:…); inválido fica como foi digitado, com o aviso no campo. */
 const macDoChip = (token) => normalizarMac(token) ?? token.trim();
@@ -80,9 +81,8 @@ const INITIAL = {
   membrosText: '',
   macs: [],
   macsText: '',
-  protocolo: 'TCP',
-  portas: '',
-  portaOrigem: '',
+  tipoServico: 'portas',
+  linhasServico: [novaLinha(1)],
   icmpTipo: '',
   protocoloNumero: '',
   desc: '',
@@ -199,9 +199,8 @@ export function ObjetoForm({
     [form.macs, form.macsText]
   );
   const macsInvalidos = macsFinal.filter((m) => !normalizarMac(m));
-  const portas = separarPortas(form.portas);
-  const portasInvalidas = portas.filter((p) => !isFaixaDePorta(p, { min: 1 }));
-  const comPortas = COM_PORTAS.has(form.protocolo);
+  const comPortas = form.tipoServico === 'portas';
+  const linhasServico = form.linhasServico;
 
   const endereco = ipEMascara(form);
 
@@ -234,25 +233,36 @@ export function ObjetoForm({
     }
   }
   if (form.tipo === 'servico' && comPortas) {
-    if (!portas.length) problems.push(['obj-portas', falta('portas'), erro('portas')]);
-    else if (portasInvalidas.length) {
-      problems.push([
-        'obj-portas',
-        falta('portasValidas'),
-        erro('portasInvalidas', { itens: portasInvalidas.join(', ') }),
-        true,
-      ]);
-    } else if (new Set(portas).size > MAX_FAIXAS_SERVICO) {
-      problems.push(['obj-portas', falta('portasValidas'), erro('portasMax', { max: MAX_FAIXAS_SERVICO }), true]);
-    }
-    if (form.portaOrigem.trim() && !isFaixaDePorta(form.portaOrigem, { min: 0 })) {
-      problems.push(['obj-porta-origem', falta('portaOrigem'), erro('portaOrigem'), true]);
+    // Ajuste da T0: as regras das linhas (as do servidor): obrigatória, inválida, origem, repetida no protocolo e 16 por
+    // protocolo. O erro fica no campo da linha.
+    for (const p of problemasDasLinhas(linhasServico)) {
+      const linha = linhasServico[p.linha];
+      const id = idsDaLinha(linha.id)[p.campo];
+      const invalidas = () => separarPortas(linha.portas).filter((x) => !isFaixaDePorta(x, { min: 1 }));
+      if (p.motivo === 'obrigatorio') problems.push([id, falta('portas'), erro('portas')]);
+      else if (p.motivo === 'invalida')
+        problems.push([id, falta('portasValidas'), erro('portasInvalidas', { itens: invalidas().join(', ') }), true]);
+      else if (p.motivo === 'origem') problems.push([id, falta('portaOrigem'), erro('portaOrigem'), true]);
+      else if (p.motivo === 'repetida')
+        problems.push([
+          id,
+          falta('portaRepetida'),
+          erro('portaRepetida', { valor: p.valor, protocolo: p.protocolo }),
+          true,
+        ]);
+      else
+        problems.push([
+          id,
+          falta('portasValidas'),
+          erro('portasMax', { max: MAX_FAIXAS_POR_PROTOCOLO, protocolo: p.protocolo }),
+          true,
+        ]);
     }
   }
-  if (form.tipo === 'servico' && form.protocolo === 'ICMP' && form.icmpTipo.trim() && !isByte(form.icmpTipo)) {
+  if (form.tipo === 'servico' && form.tipoServico === 'ICMP' && form.icmpTipo.trim() && !isByte(form.icmpTipo)) {
     problems.push(['obj-icmp-tipo', falta('icmpTipo'), erro('icmpTipo'), true]);
   }
-  if (form.tipo === 'servico' && form.protocolo === 'IP' && !isByte(form.protocoloNumero)) {
+  if (form.tipo === 'servico' && form.tipoServico === 'IP' && !isByte(form.protocoloNumero)) {
     const vazio = !form.protocoloNumero.trim();
     problems.push(['obj-protocolo-numero', falta('protocoloNumero'), erro('protocoloNumero'), !vazio]);
   }
@@ -285,12 +295,11 @@ export function ObjetoForm({
     else if (form.tipo === 'fqdn') partes.push(form.fqdn.trim() || '?');
     else if (form.tipo === 'mac') partes.push(t('formularios.objeto.resumoMacs', { n: macsFinal.length }));
     else if (form.tipo === 'servico') {
-      const detalhe = comPortas
-        ? portas.join(' ')
-        : form.protocolo === 'ICMP'
-          ? form.icmpTipo.trim()
-          : form.protocoloNumero.trim();
-      partes.push([form.protocolo, detalhe].filter(Boolean).join(' '));
+      if (comPortas) partes.push(resumoDasLinhas(linhasServico) || '?');
+      else {
+        const detalhe = form.tipoServico === 'ICMP' ? form.icmpTipo.trim() : form.protocoloNumero.trim();
+        partes.push([form.tipoServico, detalhe].filter(Boolean).join(' '));
+      }
     } else partes.push(t('formularios.objeto.resumoMembros', { n: membrosFinal.length }));
     return partes.join(' · ');
   })();
@@ -318,11 +327,20 @@ export function ObjetoForm({
       fqdn: formType === 'fqdn' ? form.fqdn.trim() : '',
       membros: ehGrupo ? membrosFinal.join(', ') : '',
       macs: formType === 'mac' ? macsFinal.join(', ') : '',
-      protocolo: servico ? form.protocolo : null,
-      portas: servico && comPortas ? portas.join(' ') : '',
-      portaOrigem: servico && comPortas ? form.portaOrigem.trim() : '',
-      icmpTipo: servico && form.protocolo === 'ICMP' ? form.icmpTipo.trim() : '',
-      protocoloNumero: servico && form.protocolo === 'IP' ? form.protocoloNumero.trim() : '',
+      // Ajuste da T0: TCP/UDP/SCTP vão em `linhas` (o servidor junta por protocolo); ICMP e IP como antes.
+      protocolo: servico && !comPortas ? form.tipoServico : null,
+      linhas:
+        servico && comPortas
+          ? linhasServico.map((l) => ({
+              protocolo: l.protocolo,
+              portas: separarPortas(l.portas).join(' '),
+              portaOrigem: l.portaOrigem.trim(),
+            }))
+          : null,
+      portas: '',
+      portaOrigem: '',
+      icmpTipo: servico && form.tipoServico === 'ICMP' ? form.icmpTipo.trim() : '',
+      protocoloNumero: servico && form.tipoServico === 'IP' ? form.protocoloNumero.trim() : '',
       localidade: form.localidade,
     };
 
@@ -572,8 +590,8 @@ export function ObjetoForm({
         {form.tipo === 'servico' && (
           <>
             <div className="grid gap-2">
-              <Label id="obj-protocolo-label">
-                {t('formularios.objeto.protocolo')}
+              <Label id="obj-tipo-servico-label">
+                {t('formularios.objeto.tipoServico')}
                 <span className="text-destructive" aria-hidden="true">
                   *
                 </span>
@@ -581,69 +599,34 @@ export function ObjetoForm({
               <ToggleGroup
                 type="single"
                 variant="outline"
-                aria-labelledby="obj-protocolo-label"
-                value={form.protocolo}
-                onValueChange={(value) => value && set('protocolo')(value)}
-                className="grid w-full grid-cols-5"
+                aria-labelledby="obj-tipo-servico-label"
+                value={form.tipoServico}
+                onValueChange={(value) => value && set('tipoServico')(value)}
+                className="grid w-full grid-cols-3"
               >
-                {PROTOCOLOS.map((p) => (
+                {TIPOS_SERVICO.map((p) => (
                   <ToggleGroupItem
                     key={p}
                     value={p}
                     className="h-10 w-full px-1 font-mono text-xs sm:text-sm data-[state=on]:border-primary/40 data-[state=on]:bg-primary/10 data-[state=on]:text-primary"
                   >
-                    {p}
+                    {p === 'portas' ? 'TCP/UDP/SCTP' : p}
                   </ToggleGroupItem>
                 ))}
               </ToggleGroup>
             </div>
 
             {comPortas && (
-              <div className="grid gap-4 sm:grid-cols-[minmax(0,1fr)_12rem]">
-                <FormField
-                  id="obj-portas"
-                  label={t('formularios.objeto.portas')}
-                  required
-                  help={t('formularios.objeto.portasAjuda', { max: MAX_FAIXAS_SERVICO })}
-                  error={errorFor('obj-portas')}
-                >
-                  <Input
-                    id="obj-portas"
-                    value={form.portas}
-                    onChange={(e) => set('portas')(e.target.value)}
-                    onBlur={touch('obj-portas')}
-                    placeholder={t('formularios.objeto.portasPlaceholder')}
-                    autoComplete="off"
-                    spellCheck={false}
-                    className="h-10 font-mono"
-                    aria-invalid={Boolean(errorFor('obj-portas')) || undefined}
-                    aria-describedby={described('obj-portas', true)}
-                  />
-                </FormField>
-                <FormField
-                  id="obj-porta-origem"
-                  label={t('formularios.objeto.portaOrigem')}
-                  help={t('formularios.objeto.portaOrigemAjuda')}
-                  error={errorFor('obj-porta-origem')}
-                >
-                  <Input
-                    id="obj-porta-origem"
-                    value={form.portaOrigem}
-                    maxLength={11}
-                    onChange={(e) => set('portaOrigem')(e.target.value)}
-                    onBlur={touch('obj-porta-origem')}
-                    placeholder={t('formularios.objeto.portaOrigemPlaceholder')}
-                    autoComplete="off"
-                    spellCheck={false}
-                    className="h-10 font-mono"
-                    aria-invalid={Boolean(errorFor('obj-porta-origem')) || undefined}
-                    aria-describedby={described('obj-porta-origem', true)}
-                  />
-                </FormField>
-              </div>
+              <ServicoLinhas
+                linhas={linhasServico}
+                onChange={set('linhasServico')}
+                errorFor={errorFor}
+                touch={touch}
+                described={described}
+              />
             )}
 
-            {form.protocolo === 'ICMP' && (
+            {form.tipoServico === 'ICMP' && (
               <FormField
                 id="obj-icmp-tipo"
                 label={t('formularios.objeto.icmpTipo')}
@@ -667,7 +650,7 @@ export function ObjetoForm({
               </FormField>
             )}
 
-            {form.protocolo === 'IP' && (
+            {form.tipoServico === 'IP' && (
               <FormField
                 id="obj-protocolo-numero"
                 label={t('formularios.objeto.protocoloNumero')}

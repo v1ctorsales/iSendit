@@ -229,8 +229,13 @@ de rede sejam da Pai (o servidor decide pelo token).
   Lê `?localidade=&tipo=&nome=` (o link da regra). Nome: contador 0/79 e `useVerificarNome` com o espaço do tipo (`endereco` ou
   `servico`; trocar de espaço refaz a checagem), "Já existe um objeto com este nome neste firewall." no campo e envio bloqueado.
   **MAC**: `ChipsInput` livre, cada chip normalizado (`normalizarMac`, `src/lib/net.js`), inválidos ficam com o aviso; até 50.
-  **Serviço**: protocolo (TCP, UDP, SCTP, ICMP, IP); portas de destino (até 16) e de origem (`isFaixaDePorta`), tipo ICMP ou
-  número do protocolo (`isByte`). **Grupos**: `ChipsInput` restrito (`allowFreeText={false}`, `resolvedorDeNomes`) a
+  **Serviço** (ajuste da T0, vários protocolos): tipo **TCP/UDP/SCTP**, **ICMP** ou **IP**. TCP/UDP/SCTP mostra as linhas
+  (`objetos/servico-linhas.jsx`; regras em `src/lib/servico.js`, testadas contra o servidor): protocolo (Select), portas de
+  destino e porta de origem opcional da linha; "+ Adicionar protocolo" (foco nas portas da linha nova) e remover (lixeira;
+  desabilitada na última linha: mínimo de 1). Erros no campo da linha: obrigatória, inválida, origem, "Porta repetida no
+  protocolo TCP: 443." e 16 por protocolo. O resumo da barra é o do inventário (`TCP 2222 8443:1024-65535 · UDP 2222`). ICMP:
+  tipo opcional; IP: número do protocolo (`isByte`). No detalhe do chamado, "Portas" lista cada entrada (`TCP 8443 · origem
+  1024-65535`), lida de `tasks.porta` nos dois formatos (`portasDoChamado`). **Grupos**: `ChipsInput` restrito (`allowFreeText={false}`, `resolvedorDeNomes`) a
   `enderecoOrigem` (grupo de endereços) ou `servico` (grupo de serviços) do inventário, com "Não encontrado no inventário desta
   localidade." (sem o link da regra). Erros de formato aparecem ao sair do campo; os demais no "Falta:" do envio, com foco no
   primeiro. As regras de MAC e porta são as do servidor (`src/lib/net.test.js` compara as duas).

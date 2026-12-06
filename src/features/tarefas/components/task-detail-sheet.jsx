@@ -1,4 +1,5 @@
 import { useEffect, useId, useRef, useState } from 'react';
+import { portasDoChamado } from '@/lib/servico';
 import {
   Building2,
   CalendarClock,
@@ -109,29 +110,25 @@ const ORDEM_OBJETO = [
   'observacao',
 ];
 
-/** Protocolos de serviço com portas (`tasks.porta` = faixas `destino[:origem]` separadas por espaço). */
-const COM_PORTAS = new Set(['TCP', 'UDP', 'SCTP']);
-
 /**
- * Campos de um pedido de serviço (T0 fase 3) a partir de `protocolo` e `porta`: as portas de destino (lista) e a de
- * origem (a mesma em todas as faixas, gravada como `destino:origem`), o tipo ICMP ou o número do protocolo IP.
+ * Campos de um pedido de serviço (T0 fase 3) a partir de `protocolo` e `porta`. TCP/UDP/SCTP (um ou vários
+ * protocolos, ajuste da T0; `portasDoChamado` lê os dois formatos de `porta`): uma lista com cada porta de destino, o
+ * protocolo e a porta de origem da linha. ICMP: o tipo; IP: o número do protocolo.
  */
 function camposDoServico(task, t) {
   const protocolo = String(task.protocolo ?? '').toUpperCase();
   const porta = String(task.porta ?? '').trim();
   const out = [];
   if (protocolo) out.push({ key: 'protocolo', label: t('tarefas.rotulos.protocolo'), value: protocolo, mono: true });
-  if (COM_PORTAS.has(protocolo) && porta) {
-    const faixas = porta.split(/\s+/).filter(Boolean);
-    const destinos = faixas.map((f) => f.split(':')[0]);
-    const origem = faixas[0]?.split(':')[1];
-    out.push({ key: 'porta', label: t('tarefas.detalheObjeto.portasDestino'), value: destinos, list: true });
-    if (origem)
-      out.push({ key: 'portaOrigem', label: t('tarefas.detalheObjeto.portaOrigem'), value: origem, mono: true });
-  } else if (protocolo === 'ICMP' && porta) {
-    out.push({ key: 'porta', label: t('tarefas.detalheObjeto.icmpTipo'), value: porta, mono: true });
-  } else if (protocolo === 'IP' && porta) {
-    out.push({ key: 'porta', label: t('tarefas.detalheObjeto.protocoloNumero'), value: porta, mono: true });
+  if (protocolo === 'ICMP') {
+    if (porta) out.push({ key: 'porta', label: t('tarefas.detalheObjeto.icmpTipo'), value: porta, mono: true });
+  } else if (protocolo === 'IP') {
+    if (porta) out.push({ key: 'porta', label: t('tarefas.detalheObjeto.protocoloNumero'), value: porta, mono: true });
+  } else if (porta) {
+    const itens = portasDoChamado(protocolo, porta).map(({ protocolo: p, destino, origem }) =>
+      origem ? t('tarefas.detalheObjeto.portaComOrigem', { protocolo: p, destino, origem }) : `${p} ${destino}`
+    );
+    out.push({ key: 'porta', label: t('tarefas.detalheObjeto.portas'), value: itens, list: true });
   }
   return out;
 }

@@ -280,7 +280,9 @@ Enviar objeto (/objetos?localidade=&tipo=&nome= pré-preenche; o link "Abrir Env
   nome (79, contador) → 300 ms → POST /api/tasks {type:'verificarNome', localidade, espaco:'endereco'|'servico', nome}
      → { livre } | { livre: false, motivo } → "Já existe um objeto com este nome neste firewall." e envio bloqueado
   MAC: chips (aa:bb:… ou AA-BB-…, normalizados), até 50
-  Serviço: protocolo TCP|UDP|SCTP|ICMP|IP; portas de destino (até 16) + origem opcional | tipo ICMP | número do protocolo
+  Serviço: tipo TCP/UDP/SCTP (linhas: protocolo + portas de destino + origem opcional da linha; "+ Adicionar protocolo",
+  mínimo 1 linha; até 16 por protocolo; porta repetida no mesmo protocolo = erro) | ICMP (tipo) | IP (número do protocolo)
+  → servidor junta as linhas por protocolo: set tcp-portrange 2222 8443:1024-65535 / set udp-portrange 2222 (sem set protocol)
   Grupo de serviços / de endereços: ChipsInput restrito ao inventário (useObjetos; servico+grupo_servico | endereco+grupo_endereco)
   enviar → POST {type:'createObjeto', formType: mac|servico|grupoServico|…, …}
     → 400 validação → 404 localidade → 409 nome_duplicado (mesmo espaço, sem diferenciar maiúsculas: inventário e chamados

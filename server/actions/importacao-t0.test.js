@@ -327,6 +327,17 @@ describe('interfaces.list e objetos.list (016)', () => {
     expect((await listarObjetos(token.paiA, { categorias: ['senha'] })).status).toBe(400);
     expect((await listarObjetos(token.paiA, { categorias: [] })).status).toBe(400);
   });
+
+  it('usuário local: o tipo sai como "type: password" (é o tipo de autenticação, não a senha); grupo sem membros, null', async () => {
+    await importar(CONFIG_T0);
+    const usuarios = await listarObjetos(token.filhaA, { categorias: ['usuario', 'grupo_usuario'] });
+    expect(usuarios.body).toEqual([
+      { nome: 'joao.silva', info: 'type: password', categoria: 'usuario' },
+      { nome: 'maria.ldap', info: 'type: ldap', categoria: 'usuario' },
+      { nome: 'VPN_USERS', info: 'set member joao.silva, maria.ldap', categoria: 'grupo_usuario' },
+      { nome: 'FSSO_GRUPO', info: null, categoria: 'grupo_usuario' },
+    ]);
+  });
 });
 
 describe('localidades.inventarioStatus (016)', () => {

@@ -3,14 +3,22 @@ import { exigirLocalidade } from '../acesso.js';
 import { decifrarLinha, decifrarLinhas, paraGravar } from '../campos-cifrados.js';
 import { HttpError } from '../http.js';
 import { enviarEmails, escapeHtml } from '../mailer.js';
-import { cidrToMask, lerFaixaDePorta, normalizarMac, separarPortas } from '../net.js';
+import { cidrToMask, normalizarMac, separarPortas } from '../net.js';
+import {
+  MAX_FAIXAS_POR_PROTOCOLO,
+  MAX_LINHAS_SERVICO,
+  PROTOCOLOS_COM_PORTAS,
+  portaDasLinhas,
+  problemasDasLinhas,
+  protocolosDasLinhas,
+  resumoDasLinhas,
+} from '../fortios/servico.js';
 import {
   buildObjetoScript,
   buildPolicyScript,
   CHAVE_PORTRANGE,
   cleanAlias,
   escapeFortiValue,
-  faixasDoServico,
   separarLista,
 } from '../fortios/script.js';
 import { emSegundoPlano } from '../segundo-plano.js';
@@ -122,7 +130,6 @@ const CATEGORIA_DO_TIPO = {
 
 /** Limites da fase 3: MACs por objeto (o FortiOS aceita bem mais; acima disso, melhor um grupo) e faixas de destino. */
 export const MAX_MACS = 50;
-export const MAX_FAIXAS_SERVICO = 16;
 const PROTOCOLOS_SERVICO = ['TCP', 'UDP', 'SCTP', 'ICMP', 'IP'];
 
 /* ------------------------------------------------------------------ */
@@ -393,8 +400,8 @@ function camposDoObjetoNoEmail(input, c) {
     case 'servico':
       return [
         campo(c.protocolo, input.protocolo),
-        input.portas ? campo(c.portas, input.portas) : '',
-        input.portaOrigem ? campo(c.portaOrigem, input.portaOrigem) : '',
+        // Ajuste da T0: as portas de todas as linhas, por protocolo, como no script (`TCP 2222 8443:1024-65535 · UDP 2222`).
+        input.linhas?.length ? campo(c.portas, resumoDasLinhas(input.linhas)) : '',
         input.icmpTipo ? campo(c.icmpTipo, input.icmpTipo) : '',
         input.protocoloNumero ? campo(c.protocoloNumero, input.protocoloNumero) : '',
       ].join('');
@@ -587,6 +594,18 @@ const objetoSchema = z
     protocolo: z.enum(PROTOCOLOS_SERVICO, { error: m('validacao.protocolo') }).nullish(),
     portas: linhaOpcional('portas', { max: 400 }),
     portaOrigem: linhaOpcional('portaOrigem', { max: 11 }),
+    // Ajuste da T0: serviço com vários protocolos, uma linha por protocolo/portas/origem. Sem `linhas`, o formato de
+    // antes (`protocolo` TCP/UDP/SCTP + `portas` + `portaOrigem`) vira uma linha.
+    linhas: z
+      .array(
+        z.object({
+          protocolo: z.enum(PROTOCOLOS_COM_PORTAS, { error: m('validacao.protocolo') }),
+          portas: linhaOpcional('portas', { max: 400 }),
+          portaOrigem: linhaOpcional('portaOrigem', { max: 11 }),
+        })
+      )
+      .max(MAX_LINHAS_SERVICO, { error: m('validacao.linhasMax', { max: MAX_LINHAS_SERVICO }) })
+      .nullish(),
     icmpTipo: numeroComoTexto('icmpTipo'),
     protocoloNumero: numeroComoTexto('protocoloNumero'),
     desc: linhaOpcional('descricao', { max: MAX_COMENTARIO_OBJETO }),
@@ -618,17 +637,20 @@ const objetoSchema = z
         erro('macs', m('validacao.macsMax', { max: MAX_MACS }));
     }
     if (v.formType === 'servico') {
-      if (!v.protocolo) return erro('protocolo', m('validacao.protocolo'));
-      if (CHAVE_PORTRANGE[v.protocolo]) {
-        const portas = separarPortas(v.portas);
-        const invalida = portas.find((p) => !lerFaixaDePorta(p, { min: 1 }));
-        if (!portas.length) erro('portas', m('validacao.portasObrigatorio'));
-        else if (invalida) erro('portas', m('validacao.portaInvalida', { valor: invalida.slice(0, 20) }));
-        else if (new Set(portas).size > MAX_FAIXAS_SERVICO) {
-          erro('portas', m('validacao.portasMax', { max: MAX_FAIXAS_SERVICO }));
+      const linhasServico = linhasDoPedido(v);
+      if (!v.protocolo && !linhasServico) return erro('protocolo', m('validacao.protocolo'));
+      if (linhasServico) {
+        for (const p of problemasDasLinhas(linhasServico)) {
+          const path = v.linhas?.length ? ['linhas', p.linha, p.campo] : [p.campo];
+          const mensagem = {
+            obrigatorio: () => m('validacao.portasObrigatorio'),
+            invalida: () => m('validacao.portaInvalida', { valor: p.valor.slice(0, 20) }),
+            origem: () => m('validacao.portaOrigem'),
+            repetida: () => m('validacao.portaRepetida', { valor: p.valor.slice(0, 20), protocolo: p.protocolo }),
+            max: () => m('validacao.portasMax', { max: MAX_FAIXAS_POR_PROTOCOLO, protocolo: p.protocolo }),
+          }[p.motivo]();
+          ctx.addIssue({ code: 'custom', path, message: mensagem });
         }
-        if (v.portaOrigem && !lerFaixaDePorta(v.portaOrigem, { min: 0 }))
-          erro('portaOrigem', m('validacao.portaOrigem'));
       }
       if (v.protocolo === 'ICMP' && v.icmpTipo && !ehByte(v.icmpTipo)) erro('icmpTipo', m('validacao.icmpTipo'));
       if (v.protocolo === 'IP' && !ehByte(v.protocoloNumero)) erro('protocoloNumero', m('validacao.protocoloNumero'));
@@ -637,27 +659,48 @@ const objetoSchema = z
   // Normalizado: o script, a tarefa e o inventário usam os mesmos valores. Campos de outro tipo ficam vazios.
   .transform((v) => {
     const servico = v.formType === 'servico';
-    const comPortas = servico && Boolean(CHAVE_PORTRANGE[v.protocolo]);
+    const linhasServico = servico ? linhasDoPedido(v) : null;
+    const comPortas = Boolean(linhasServico);
     return {
       ...v,
       membros: ['addressGroup', 'grupoServico'].includes(v.formType)
         ? [...new Set(separarLista(v.membros))].join(', ')
         : '',
       macs: v.formType === 'mac' ? [...new Set(separarLista(v.macs).map(normalizarMac))].join(', ') : '',
-      protocolo: servico ? v.protocolo : '',
-      portas: comPortas ? [...new Set(separarPortas(v.portas))].join(' ') : '',
-      portaOrigem: comPortas ? v.portaOrigem : '',
+      // Com portas: `protocolo` = os protocolos usados (`TCP`, `TCP/UDP`) e as linhas normalizadas (portas separadas por
+      // espaço); `portas`/`portaOrigem` soltos não são mais usados.
+      protocolo: comPortas ? protocolosDasLinhas(linhasServico) : servico ? v.protocolo : '',
+      linhas: comPortas
+        ? linhasServico.map((l) => ({
+            protocolo: l.protocolo,
+            portas: separarPortas(l.portas).join(' '),
+            portaOrigem: String(l.portaOrigem ?? '').trim(),
+          }))
+        : null,
+      portas: '',
+      portaOrigem: '',
       icmpTipo: servico && v.protocolo === 'ICMP' ? v.icmpTipo : '',
       protocoloNumero: servico && v.protocolo === 'IP' ? v.protocoloNumero : '',
     };
   });
 
 /**
- * `tasks.porta` de um pedido de serviço: as faixas (`destino:origem`, como no script) para TCP/UDP/SCTP, o tipo ICMP
- * (pode ser vazio) ou o número do protocolo IP.
+ * Linhas TCP/UDP/SCTP do pedido de serviço: `linhas` (ajuste da T0) ou, no formato antigo, `protocolo` + `portas` +
+ * `portaOrigem` como uma linha. ICMP e IP (ou nada): null.
+ */
+function linhasDoPedido(v) {
+  if (v.protocolo === 'ICMP' || v.protocolo === 'IP') return null;
+  if (v.linhas?.length) return v.linhas;
+  if (CHAVE_PORTRANGE[v.protocolo]) return [{ protocolo: v.protocolo, portas: v.portas, portaOrigem: v.portaOrigem }];
+  return null;
+}
+
+/**
+ * `tasks.porta` de um pedido de serviço: as faixas (`destino[:origem]`, como no script; com vários protocolos,
+ * `TCP 2222 · UDP 53`), o tipo ICMP (pode ser vazio) ou o número do protocolo IP.
  */
 function portaDoServico(input) {
-  if (CHAVE_PORTRANGE[input.protocolo]) return faixasDoServico(input.portas, input.portaOrigem);
+  if (input.linhas?.length) return portaDasLinhas(input.linhas);
   if (input.protocolo === 'ICMP') return input.icmpTipo;
   return input.protocoloNumero;
 }
@@ -675,7 +718,7 @@ function infoDoObjeto(input) {
       .map((mac) => `"${mac}"`)
       .join(' ')}`;
   if (formType === 'servico') {
-    if (CHAVE_PORTRANGE[protocolo]) return `${protocolo} ${portaDoServico(input)}`;
+    if (input.linhas?.length) return resumoDasLinhas(input.linhas);
     if (protocolo === 'ICMP') return input.icmpTipo ? `ICMP tipo ${input.icmpTipo}` : 'ICMP';
     return `IP ${input.protocoloNumero}`;
   }

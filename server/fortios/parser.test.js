@@ -324,6 +324,23 @@ describe('parseFortigateConfig: T0 (serviços, usuários, MAC, SD-WAN e nomes de
     expect(r.contagem).toMatchObject({ servicos: 6, gruposServico: 1 });
   });
 
+  it('serviço com TCP, UDP e SCTP juntos (com origem): todas as faixas de cada protocolo', () => {
+    const s = parseFortigateConfig(
+      cfg(
+        'config firewall service custom',
+        '    edit "APP_MULTI"',
+        '        set tcp-portrange 2222 8443:1024-65535',
+        '        set udp-portrange 2222',
+        '        set sctp-portrange 2905',
+        '    next',
+        'end'
+      )
+    );
+    expect(s.objetos).toEqual([
+      { nome: 'APP_MULTI', categoria: 'servico', info: 'TCP 2222 8443:1024-65535 · UDP 2222 · SCTP 2905' },
+    ]);
+  });
+
   it('serviço sem nada reconhecível: info null; nenhum serviço fixo no código', () => {
     const s = parseFortigateConfig(
       cfg('config firewall service custom', '    edit "PROXY"', '        set protocol HTTP', '    next', 'end')
