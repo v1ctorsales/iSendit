@@ -8,6 +8,7 @@ import {
   Inbox,
   Loader2,
   Lock,
+  PowerOff,
   RotateCw,
   Search,
   SearchX,
@@ -16,6 +17,7 @@ import {
 } from 'lucide-react';
 import { useAuth } from '@/contexts/AuthContext';
 import { PageContainer, PageHeader } from '@/components/layout/page-header';
+import { Badge } from '@/components/ui/badge';
 import { Button, buttonVariants } from '@/components/ui/button';
 import { Input } from '@/components/ui/input';
 import { Skeleton } from '@/components/ui/skeleton';
@@ -240,6 +242,25 @@ function Cadeado({ bloqueado }) {
   );
 }
 
+/**
+ * Selo "Criada desabilitada": regra pedida com `set status disable`, para ninguém achar que esqueceram de ativar.
+ * Só nas regras com `habilitada === false` (null = chamado antigo ou de objeto).
+ */
+function SeloDesabilitada({ task }) {
+  const { t } = useI18n();
+  if (task.type !== 'regrafw' || task.habilitada !== false) return null;
+  return (
+    <Badge
+      variant="outline"
+      className="shrink-0 gap-1 border-muted-foreground/30 px-1.5 py-0 text-[11px] font-normal text-muted-foreground"
+      title={t('tarefas.lista.criadaDesabilitadaAjuda')}
+    >
+      <PowerOff className="size-3" aria-hidden="true" />
+      {t('tarefas.lista.criadaDesabilitada')}
+    </Badge>
+  );
+}
+
 /** Ponto de "mensagem nova" na conversa (cor primária) + texto só para leitor de tela. */
 function PontoNaoLida({ naoLida }) {
   const { t } = useI18n();
@@ -300,6 +321,7 @@ function TasksTable({ tasks, isPai, onOpen, onPreview }) {
                     <PontoNaoLida naoLida={task.naoLida} />
                     <Cadeado bloqueado={task.bloqueado} />
                     <span className="truncate">{task.nome}</span>
+                    <SeloDesabilitada task={task} />
                   </span>
                 </TableCell>
                 <TableCell className="max-w-[12rem] truncate px-4 py-3" title={task.localidade}>
@@ -354,6 +376,7 @@ function TasksCards({ tasks, isPai, onOpen, onPreview }) {
                   <Numero numero={task.numero} className="shrink-0 text-sm" />
                   <Cadeado bloqueado={task.bloqueado} />
                   <span className="truncate">{task.nome || t('app.semNome')}</span>
+                  <SeloDesabilitada task={task} />
                   <PontoNaoLida naoLida={task.naoLida} />
                 </span>
                 <span className="block text-xs text-muted-foreground">

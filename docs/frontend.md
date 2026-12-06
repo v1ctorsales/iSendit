@@ -207,6 +207,11 @@ de rede sejam da Pai (o servidor decide pelo token).
   `religada`, `desbloqueada`) numa linha centralizada com o link; o automático para `aguardando_cliente` tem frase própria.
   Mudar o status para `concluido`/`cancelado` (ou sair de `concluido`) e criar objeto invalidam **todos** os detalhes e conversas
   em cache (os dependentes mudam); 409 `dependencia_pendente` faz o rollback otimista com o toast.
+- **Log e status da regra (019)** (`regras/enviar-regra-page.jsx`): na seção Ação, dois `Switch` com ajuda: "Registrar todo o
+  tráfego" (`logTodo`, desligado) e "Regra habilitada" (`habilitada`, ligado); o resumo do envio só cita o que foge do padrão
+  ("log de todas as sessões", "criada desabilitada"). Lista (`task-list.jsx`, `SeloDesabilitada`): selo "Criada desabilitada"
+  (`PowerOff`, contorno cinza) ao lado do nome das regras com `habilitada === false`. Detalhe: "Log" e "Status da regra" depois
+  do NAT (só quando o chamado tem os valores).
 - **Novo objeto sem sair da regra (T1 fase 3)** (`regras/novo-objeto-painel.jsx`, lógica pura em `regras/novo-objeto.js`,
   testada): botão **Novo objeto** (só ícone no celular, `aria-label` com o campo) ao lado de Endereço de origem, Endereço de
   destino e Serviço; "Criar novo objeto" na mensagem "Objeto não encontrado" e abaixo do campo (alcançável pelo teclado) abrem

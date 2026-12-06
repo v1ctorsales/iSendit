@@ -60,10 +60,10 @@ const LIMITE_MAXIMO = 50;
  */
 const COLUNAS_LISTA = {
   pai:
-    'id, numero, created_at, type, nome, localidade, status, empresa_origem, responsavel_usuario, ' +
+    'id, numero, created_at, type, nome, localidade, status, empresa_origem, responsavel_usuario, habilitada, ' +
     'ultima_msg_em, ultima_msg_papel, lida_pai_em',
   filha:
-    'id, numero, created_at, type, nome, localidade, status, responsavel_usuario, ' +
+    'id, numero, created_at, type, nome, localidade, status, responsavel_usuario, habilitada, ' +
     'ultima_msg_em, ultima_msg_papel, lida_filha_em',
 };
 
@@ -89,7 +89,7 @@ const COLUNAS_DETALHE_COMUNS =
   'id, numero, created_at, status, type, nome, descricao, observacao, localidade, empresa_origem, empresa_destino, ' +
   'autor_nome, responsavel_usuario, ' +
   'porta, nat, acao, interface_origem, interface_destino, objeto_origem, objeto_destino, user, grupo, ' +
-  'ip, mascara, mascara_cifrada, fqdn, membros, protocolo, perfis';
+  'ip, mascara, mascara_cifrada, fqdn, membros, protocolo, perfis, log_trafego, habilitada';
 const COLUNAS_DETALHE_SCRIPT = `${COLUNAS_DETALHE_COMUNS}, script, script_formato`;
 
 /** O usuário da sessão vê o script do chamado? Administradora: sempre; cliente: só o Admin. */
@@ -538,6 +538,10 @@ const regraSchema = z.object({
   localidade: chave('localidade'),
   nat: z.enum(['enable', 'disable'], { error: m('validacao.nat') }).default('disable'),
   perfis: perfisSchema,
+  // Log e status da regra: `logTodo` = registrar todas as sessões (`set logtraffic all`; padrão: só eventos de
+  // segurança, `utm`); `habilitada` = `set status enable` (padrão) ou `disable` (regra pedida desabilitada).
+  logTodo: z.boolean({ error: m('validacao.logTodo') }).default(false),
+  habilitada: z.boolean({ error: m('validacao.habilitada') }).default(true),
 });
 
 /** `tasks.perfis` decifrado (JSON) → objeto; vazio, null ou inválido = null. */
@@ -1256,6 +1260,9 @@ export const tasksActions = {
         acao: input.action === 'accept' ? 1 : 0,
         // T1: os perfis escolhidos (JSON, cifrado como as outras colunas da regra); null sem perfis.
         perfis: input.perfis ? JSON.stringify(input.perfis) : null,
+        // Log e status (019): `all` | `utm` e true/false. Null nos chamados antigos e nos de objeto.
+        log_trafego: input.logTodo ? 'all' : 'utm',
+        habilitada: input.habilitada,
         localidade: input.localidade,
         empresa_origem: filha.nome,
         empresa_destino: pai.nome,
@@ -1295,6 +1302,8 @@ export const tasksActions = {
         ${campo(c.acao, input.action === 'accept' ? e.aceitar : e.recusar)}
         ${campo(c.porta, input.porta)}
         ${campo(c.nat, natBinary === 1 ? e.natAtivado : e.natDesativado)}
+        ${campo(c.log, input.logTodo ? e.logTodo : e.logSeguranca)}
+        ${campo(c.statusRegra, input.habilitada ? e.habilitada : e.desabilitada)}
         ${perfisNoEmail(input.perfis, e)}
         ${campo(c.descricao, input.desc)}
         ${observacaoHtml(input.obs, e.observacao)}

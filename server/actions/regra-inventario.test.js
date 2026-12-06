@@ -344,3 +344,44 @@ describe('nomesForaDoInventario (unidade)', () => {
     ).toEqual([{ campo: 'objetodestino', nomes: ['MAC'] }]);
   });
 });
+
+describe('createRegra: log e status da regra', () => {
+  const linha = (taskId) =>
+    db()
+      .linhas('tasks')
+      .find((t) => t.id === taskId);
+
+  it.each([
+    ['padrão (sem os campos): eventos de segurança e habilitada', {}, 'utm', true],
+    ['log desligado, habilitada', { logTodo: false, habilitada: true }, 'utm', true],
+    ['log ligado, habilitada', { logTodo: true, habilitada: true }, 'all', true],
+    ['log desligado, desabilitada', { logTodo: false, habilitada: false }, 'utm', false],
+    ['log ligado, desabilitada', { logTodo: true, habilitada: false }, 'all', false],
+  ])('%s', async (_caso, extra, log, habilitada) => {
+    const r = await criar(extra);
+    expect(r.status, JSON.stringify(r.body)).toBe(200);
+    // Gravado em texto (não é sensível): log_trafego all|utm e habilitada true|false.
+    expect(linha(r.body.taskId)).toMatchObject({ log_trafego: log, habilitada });
+    const script = scriptDe(r.body.taskId);
+    expect(script).toContain(`    set logtraffic ${log}\n    set status ${habilitada ? 'enable' : 'disable'}`);
+    // get (Administradora e cliente) e list devolvem os dois.
+    const get = await chamar(tasks, { body: { type: 'get', taskId: r.body.taskId }, token: token.paiA });
+    expect(get.body.task).toMatchObject({ log_trafego: log, habilitada });
+    const lista = await chamar(tasks, { body: { type: 'list' }, token: token.filhaA });
+    expect(lista.body.tasks.find((t) => t.id === r.body.taskId)).toMatchObject({ habilitada });
+    // E-mail para a Administradora com o log e o status.
+    const html = emails.at(-1).html;
+    expect(html).toContain(log === 'all' ? 'Todas as sessões' : 'Eventos de segurança');
+    expect(html).toContain(habilitada ? 'Habilitada' : 'Desabilitada');
+  });
+
+  it.each([
+    ['logTodo texto', { logTodo: 'sim' }],
+    ['habilitada texto', { habilitada: 'disable' }],
+  ])('%s: 400, nada gravado', async (_caso, extra) => {
+    const antes = db().linhas('tasks').length;
+    const r = await criar(extra);
+    expect(r).toMatchObject({ status: 400, body: { code: 'validacao' } });
+    expect(db().linhas('tasks')).toHaveLength(antes);
+  });
+});

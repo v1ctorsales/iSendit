@@ -355,3 +355,12 @@ objetos.list: pendente { tarefaId, numero, status } em todo objeto de chamado n�
 "Vinculado à regra" (⚠ decisão da fase 3): a especificação fala em vínculo já no envio do objeto, mas a regra ainda não existe
 nesse momento. O vínculo é a dependência gravada quando a regra é enviada. Se a pessoa desistir da regra, o chamado do objeto
 fica sozinho, como qualquer outro chamado de objeto.
+
+## 28. Log e status da regra (migration 019)
+```
+Enviar regra → seção Ação: "Registrar todo o tráfego" (desligado) e "Regra habilitada" (ligado), com a ajuda de cada um
+  enviar → createRegra { ..., logTodo, habilitada } → script com set logtraffic all|utm e set status enable|disable (sempre,
+  depois de set nat e antes de set comment) → tasks.log_trafego / tasks.habilitada → e-mail com "Log" e "Status da regra"
+Lista: regra com habilitada = false → selo "Criada desabilitada" (tabela e cards)
+Detalhe: "Log: Todas as sessões | Eventos de segurança" e "Status da regra: Habilitada | Desabilitada" (antigos: sem os campos)
+```

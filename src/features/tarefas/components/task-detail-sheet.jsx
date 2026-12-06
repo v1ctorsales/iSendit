@@ -93,6 +93,9 @@ const ORDEM_REGRA = [
   'porta',
   'acao',
   'nat',
+  // Log e status da regra (019; null nos chamados antigos: não aparecem).
+  'log_trafego',
+  'habilitada',
   // T1: perfis de segurança (objeto `{ tipo, ... }` ou null).
   'perfis',
   'descricao',
@@ -185,6 +188,28 @@ function buildFields(task, i18n) {
       usados.add('nat');
       // NAT só faz sentido (e só entra no script) quando a ação é accept.
       if (isRegra && isAccept(task.acao) && !vazio(raw)) push('nat', rotulo('nat'), valor('nat', raw));
+      continue;
+    }
+    if (key === 'log_trafego') {
+      usados.add(key);
+      if (isRegra && (raw === 'all' || raw === 'utm')) {
+        push(
+          key,
+          t('tarefas.detalhe.log'),
+          t(raw === 'all' ? 'tarefas.detalhe.logTodo' : 'tarefas.detalhe.logSeguranca')
+        );
+      }
+      continue;
+    }
+    if (key === 'habilitada') {
+      usados.add(key);
+      if (isRegra && typeof raw === 'boolean') {
+        push(
+          key,
+          t('tarefas.detalhe.statusRegra'),
+          t(raw ? 'tarefas.detalhe.habilitada' : 'tarefas.detalhe.desabilitada')
+        );
+      }
       continue;
     }
     if (key === 'ip' && task.type === 'ip') {

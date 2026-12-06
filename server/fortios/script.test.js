@@ -79,8 +79,18 @@ describe('buildObjetoScriptHtml', () => {
 });
 
 describe('equivalência: texto novo === scriptToText(HTML legado)', () => {
+  // Ajuste de log e status: as linhas `set logtraffic` e `set status` são novas (sempre presentes, depois de `set nat`);
+  // fora elas, o texto é o do gerador legado.
+  const semLogEStatus = (script) =>
+    script
+      .split('\n')
+      .filter((l) => l !== '    set logtraffic utm' && l !== '    set status enable')
+      .join('\n');
+
   it.each(Object.entries(CASOS_REGRA))('regra: %s', (_nome, dto) => {
-    expect(buildPolicyScript(dto)).toBe(scriptToText(buildPolicyScriptHtml(dto)));
+    const script = buildPolicyScript(dto);
+    expect(script).toContain('    set logtraffic utm\n    set status enable');
+    expect(semLogEStatus(script)).toBe(scriptToText(buildPolicyScriptHtml(dto)));
   });
 
   it.each(Object.entries(CASOS_OBJETO))('objeto: %s', (_nome, dto) => {
@@ -102,6 +112,8 @@ describe('buildPolicyScript', () => {
           set schedule "always"
           set service "HTTPS"
           set nat "enable"
+          set logtraffic utm
+          set status enable
       next
       end"
     `);
@@ -166,6 +178,8 @@ describe('buildPolicyScript', () => {
           set groups "VPN_USERS" "FSSO Grupo"
           set users "joao.silva"
           set nat "disable"
+          set logtraffic utm
+          set status enable
       next
       end"
     `);
@@ -304,6 +318,42 @@ const CASOS_PERFIS = {
   'individual proxy': { tipo: 'individual', inspecao: 'proxy', ssl: 'SSL_CUSTOM', av: 'AV_PROXY', web: 'WF_PROXY' },
   'profile group': { tipo: 'grupo', grupo: 'PG_PADRAO' },
 };
+
+describe('buildPolicyScript (log e status da regra)', () => {
+  const base = CASOS_REGRA['accept com NAT'];
+  it.each([
+    ['log desligado, habilitada (padrão)', {}, 'utm', 'enable'],
+    ['log desligado, habilitada (explícito)', { logTodo: false, habilitada: true }, 'utm', 'enable'],
+    ['log ligado, habilitada', { logTodo: true, habilitada: true }, 'all', 'enable'],
+    ['log desligado, desabilitada', { logTodo: false, habilitada: false }, 'utm', 'disable'],
+    ['log ligado, desabilitada', { logTodo: true, habilitada: false }, 'all', 'disable'],
+  ])('%s', (_caso, extra, log, status) => {
+    const linhas = buildPolicyScript({ ...base, ...extra }).split('\n');
+    // As duas linhas sempre aparecem, uma vez cada, dentro do edit, depois de set nat e antes de set comment.
+    expect(linhas.filter((l) => l.includes('set logtraffic'))).toEqual([`    set logtraffic ${log}`]);
+    expect(linhas.filter((l) => l.includes('set status'))).toEqual([`    set status ${status}`]);
+    const i = linhas.indexOf(`    set logtraffic ${log}`);
+    expect(linhas[i - 1]).toMatch(/set nat/);
+    expect(linhas[i + 1]).toBe(`    set status ${status}`);
+    expect(linhas.indexOf('    edit 0')).toBeLessThan(i);
+    expect(linhas.indexOf('next')).toBeGreaterThan(i + 1);
+  });
+
+  it('deny também leva as duas linhas (sem set nat)', () => {
+    const script = buildPolicyScript({ ...CASOS_REGRA['deny não tem set nat'], logTodo: true, habilitada: false });
+    expect(script).toContain('    set action "deny"');
+    expect(script).toContain('    set logtraffic all\n    set status disable');
+  });
+
+  it('as quatro combinações (snapshot)', () => {
+    const combinacoes = [false, true].flatMap((logTodo) =>
+      [true, false].map((habilitada) => ({ logTodo, habilitada }))
+    );
+    expect(
+      Object.fromEntries(combinacoes.map((c) => [JSON.stringify(c), buildPolicyScript({ ...base, ...c })]))
+    ).toMatchSnapshot();
+  });
+});
 
 describe('buildPolicyScript (T1, perfis de segurança)', () => {
   it.each(Object.entries(CASOS_PERFIS))('%s', (_nome, perfis) => {

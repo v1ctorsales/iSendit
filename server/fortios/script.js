@@ -102,6 +102,8 @@ export function buildPolicyScript({
   nat,
   desc,
   perfis,
+  logTodo = false,
+  habilitada = true,
 }) {
   const accept = action === 'accept';
   return linhas(
@@ -120,6 +122,11 @@ export function buildPolicyScript({
     ...(accept ? linhasDePerfis(perfis) : []),
     // set nat só quando a ação é accept (contrato).
     accept && `${IND}set nat ${aspas(nat === 'enable' ? 'enable' : 'disable')}`,
+    // Ajuste de log e status: sempre explícitos, para o analista ver o que será aplicado. Ligado = todas as sessões
+    // (`all`); desligado = só eventos de segurança (`utm`, o padrão do FortiOS). As outras opções de log ficam com o
+    // padrão do firewall e não aparecem.
+    `${IND}set logtraffic ${logTodo ? 'all' : 'utm'}`,
+    `${IND}set status ${habilitada === false ? 'disable' : 'enable'}`,
     (desc ?? '').trim() !== '' && `${IND}set comment ${aspas(desc)}`,
     'next',
     'end'
@@ -184,7 +191,9 @@ export function buildObjetoScript({
     // Vários protocolos (ajuste da T0): um `*-portrange` por protocolo, com as linhas dele juntas (TCP, UDP, SCTP). Sem
     // `set protocol`: TCP/UDP/SCTP é o padrão. Sem `linhas`, o formato de um protocolo só (o de antes).
     const faixas = linhasServico?.length
-      ? entradasPorProtocolo(linhasServico).map(([p, entradas]) => `${IND}set ${CHAVE_PORTRANGE[p]} ${entradas.join(' ')}`)
+      ? entradasPorProtocolo(linhasServico).map(
+          ([p, entradas]) => `${IND}set ${CHAVE_PORTRANGE[p]} ${entradas.join(' ')}`
+        )
       : [chave && `${IND}set ${chave} ${faixasDoServico(portas, portaOrigem)}`];
     return linhas(
       'config firewall service custom',

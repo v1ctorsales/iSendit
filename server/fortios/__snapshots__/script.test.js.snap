@@ -135,6 +135,8 @@ exports[`buildPolicyScript (T1, perfis de segurança) > individual com alguns (s
     set application-list "APP_BLOQUEIO"
     set ips-sensor "IPS_SERVIDORES"
     set nat "enable"
+    set logtraffic utm
+    set status enable
     set comment "Com perfis"
 next
 end"
@@ -162,6 +164,8 @@ exports[`buildPolicyScript (T1, perfis de segurança) > individual com todos (fl
     set application-list "default"
     set ips-sensor "default"
     set nat "enable"
+    set logtraffic utm
+    set status enable
     set comment "Com perfis"
 next
 end"
@@ -186,6 +190,8 @@ exports[`buildPolicyScript (T1, perfis de segurança) > individual proxy 1`] = `
     set av-profile "AV_PROXY"
     set webfilter-profile "WF_PROXY"
     set nat "enable"
+    set logtraffic utm
+    set status enable
     set comment "Com perfis"
 next
 end"
@@ -208,9 +214,76 @@ exports[`buildPolicyScript (T1, perfis de segurança) > profile group 1`] = `
     set profile-type group
     set profile-group "PG_PADRAO"
     set nat "enable"
+    set logtraffic utm
+    set status enable
     set comment "Com perfis"
 next
 end"
+`;
+
+exports[`buildPolicyScript (log e status da regra) > as quatro combinações (snapshot) 1`] = `
+{
+  "{"logTodo":false,"habilitada":false}": "config firewall policy
+    edit 0
+    set name "FILIAL-RJ-PARA-ERP"
+    set srcintf "LAN"
+    set dstintf "WAN"
+    set action "accept"
+    set srcaddr "REDE_FILIAL_RJ"
+    set dstaddr "SRV_ERP"
+    set schedule "always"
+    set service "HTTPS"
+    set nat "enable"
+    set logtraffic utm
+    set status disable
+next
+end",
+  "{"logTodo":false,"habilitada":true}": "config firewall policy
+    edit 0
+    set name "FILIAL-RJ-PARA-ERP"
+    set srcintf "LAN"
+    set dstintf "WAN"
+    set action "accept"
+    set srcaddr "REDE_FILIAL_RJ"
+    set dstaddr "SRV_ERP"
+    set schedule "always"
+    set service "HTTPS"
+    set nat "enable"
+    set logtraffic utm
+    set status enable
+next
+end",
+  "{"logTodo":true,"habilitada":false}": "config firewall policy
+    edit 0
+    set name "FILIAL-RJ-PARA-ERP"
+    set srcintf "LAN"
+    set dstintf "WAN"
+    set action "accept"
+    set srcaddr "REDE_FILIAL_RJ"
+    set dstaddr "SRV_ERP"
+    set schedule "always"
+    set service "HTTPS"
+    set nat "enable"
+    set logtraffic all
+    set status disable
+next
+end",
+  "{"logTodo":true,"habilitada":true}": "config firewall policy
+    edit 0
+    set name "FILIAL-RJ-PARA-ERP"
+    set srcintf "LAN"
+    set dstintf "WAN"
+    set action "accept"
+    set srcaddr "REDE_FILIAL_RJ"
+    set dstaddr "SRV_ERP"
+    set schedule "always"
+    set service "HTTPS"
+    set nat "enable"
+    set logtraffic all
+    set status enable
+next
+end",
+}
 `;
 
 exports[`buildPolicyScriptHtml > accept com NAT 1`] = `

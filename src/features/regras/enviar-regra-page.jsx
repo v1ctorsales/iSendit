@@ -76,6 +76,9 @@ const INITIAL = {
   portasText: '',
   action: 'accept',
   nat: 'disable',
+  // Log e status da regra: desligado = só eventos de segurança (`set logtraffic utm`); habilitada = `set status enable`.
+  logTodo: false,
+  habilitada: true,
   nomeRegra: '',
   desc: '',
   obs: '',
@@ -335,6 +338,9 @@ export function EnviarRegraPage() {
             inspecao: form.perfis.inspecao,
           })
       : null,
+    // Só o que foge do padrão: log de todas as sessões e regra pedida desabilitada.
+    form.logTodo ? t('formularios.regra.resumoLogTodo') : null,
+    form.habilitada ? null : t('formularios.regra.resumoDesabilitada'),
   ]
     .filter(Boolean)
     .join(' · ');
@@ -363,6 +369,8 @@ export function EnviarRegraPage() {
       action: form.action,
       localidade: form.localidade,
       nat: form.nat,
+      logTodo: form.logTodo,
+      habilitada: form.habilitada,
       // T1: null sem perfis (seção desligada, Negar ou localidade que não aceita perfis).
       perfis: perfisValem ? perfisDoPayload(form.perfis, form.action) : null,
     };
@@ -662,6 +670,40 @@ export function EnviarRegraPage() {
                     </div>
                   </div>
                 )}
+              </div>
+
+              {/* Log e status: sempre explícitos no script (set logtraffic e set status). */}
+              <div className="grid gap-4 sm:grid-cols-2">
+                <div className="flex items-start gap-3">
+                  <Switch
+                    id="regra-log"
+                    className="mt-0.5"
+                    checked={form.logTodo}
+                    onCheckedChange={set('logTodo')}
+                    aria-describedby="regra-log-ajuda"
+                  />
+                  <div className="grid gap-1">
+                    <Label htmlFor="regra-log">{t('formularios.regra.logTodo')}</Label>
+                    <p id="regra-log-ajuda" className="text-xs text-muted-foreground">
+                      {t('formularios.regra.logTodoAjuda')}
+                    </p>
+                  </div>
+                </div>
+                <div className="flex items-start gap-3">
+                  <Switch
+                    id="regra-habilitada"
+                    className="mt-0.5"
+                    checked={form.habilitada}
+                    onCheckedChange={set('habilitada')}
+                    aria-describedby="regra-habilitada-ajuda"
+                  />
+                  <div className="grid gap-1">
+                    <Label htmlFor="regra-habilitada">{t('formularios.regra.habilitada')}</Label>
+                    <p id="regra-habilitada-ajuda" className="text-xs text-muted-foreground">
+                      {t('formularios.regra.habilitadaAjuda')}
+                    </p>
+                  </div>
+                </div>
               </div>
             </FormSection>
 
