@@ -1,57 +1,128 @@
+import { espacoDe } from './inventario.js';
+
 /**
- * Parser do config exportado do FortiGate (saída de `show ...` no console).
+ * Parser do config exportado do FortiGate (saída de `show ...` no console; comandos em src/config/fortigate.js).
  *
- * Um só método para as quatro seções (zone, interface, address, addrgrp), por linhas e profundidade:
+ * Um só método para todas as seções, por linhas e profundidade:
  * - a seção começa na linha que é exatamente `config <seção>` e termina no `end` do MESMO nível
  *   (sub-blocos `config ... end` aninhados são contados), nunca no primeiro "end" do texto (B13);
  * - só `edit`/`next`/`end`/`config` em linha própria contam como estrutura, e uma string entre aspas
  *   que atravessa linhas é tratada como uma linha só: "end"/"next" dentro de nomes ou comentários
  *   não cortam nada;
- * - nomes entre aspas aceitam `\"` e `\\`.
+ * - nomes entre aspas aceitam `\"` e `\\`;
+ * - se uma seção aparece mais de uma vez (vários VDOMs), todas são lidas;
+ * - só os `set` do próprio item contam (os de sub-blocos aninhados são ignorados), menos onde um sub-bloco é lido
+ *   de propósito (`config members` do SD-WAN).
+ *
+ * Seções lidas: system zone, system interface, system sdwan, firewall address/addrgrp, firewall service custom/group,
+ * user local/group e as linhas `set name "..."` soltas (saída de `show firewall policy | grep "set name"`).
+ *
+ * SEGURANÇA: de `user local` e `user group` só `type` e `member` são lidos (lista de permissão). Senhas (`passwd`),
+ * tokens, e-mails, telefones e qualquer outro campo nunca chegam ao retorno, e o texto original não fica em nenhuma
+ * propriedade. Nada do arquivo vai para log.
  *
  * Retorno:
- * - `interfaces`: nomes na ordem em que são gravados (zonas primeiro, depois as interfaces,
- *   com " (alias: X)" quando houver; membros de zona não entram). Sem repetidos.
- * - `objetos`: [{ nome, tipo: 'origem/destino', info }] (address e depois addrgrp). Sem nomes repetidos
- *   (vale o primeiro). Address sem subnet/iprange/mac/fqdn entra com info null; addrgrp sem membros
- *   não entra.
- * - `zonas`: só as zonas (informativo).
- *
- * Diferenças em relação ao parser da fase 1 (de propósito; ver parser.test.js):
- * - zone e addrgrp não são mais cortados por "end" dentro de nomes (ex.: "backend-srv");
- * - `edit` dentro de sub-blocos aninhados de uma interface não vira interface;
- * - se uma seção aparece mais de uma vez (vários VDOMs), todas são lidas;
- * - só os `set` do próprio item contam (os de sub-blocos aninhados são ignorados).
+ * - `interfaces`: [{ nome, tipo: 'interface' | 'zona' | 'sdwan', membros }]: zonas comuns, zonas SD-WAN e depois as
+ *   interfaces (com " (alias: X)" no nome quando houver). Membros de zona comum ou SD-WAN não entram como interface.
+ *   Sem nomes repetidos (vale o primeiro).
+ * - `objetos`: [{ nome, categoria, info }], únicos por espaço de nomes (`espacoDe`; vale o primeiro).
+ * - `regras`: nomes de regras de firewall (sem repetição exata).
+ * - `zonas`: só as zonas comuns (informativo).
+ * - `sdwan`: { habilitado, zonas }.
+ * - `contagem`: quantos de cada (números, nunca nomes).
  */
 export function parseFortigateConfig(texto) {
-  const linhas = linhasLogicas(
-    String(texto ?? '')
-      .replace(/\r\n/g, '\n')
-      .replace(/\r/g, '\n')
-  );
+  const linhas = linhasLogicas(normalizar(texto));
 
-  // 1. Zonas: os membros (set interface "a" "b") não viram interface.
+  // 1. Zonas comuns: os membros (set interface "a" "b") não viram interface.
   const zonas = [];
   const membrosDeZona = new Set();
   for (const { nome, sets } of itensDaSecao(linhas, 'config system zone')) {
-    zonas.push(nome);
-    for (const membro of valores(sets, 'interface')) membrosDeZona.add(membro);
+    const membros = valores(sets, 'interface');
+    zonas.push({ nome, tipo: 'zona', membros });
+    for (const m of membros) membrosDeZona.add(m);
   }
 
-  // 2. Interfaces, com o alias como sufixo do nome.
-  const nomesInterfaces = [];
+  // 2. SD-WAN (só com `set status enable` no nível da seção): zona → membros. Sem `set zone`, virtual-wan-link.
+  const sdwan = lerSdwan(linhas);
+  for (const z of sdwan.zonas) for (const m of z.membros) membrosDeZona.add(m);
+
+  // 3. Interfaces, com o alias como sufixo do nome.
+  const interfaces = [];
   for (const { nome, sets } of itensDaSecao(linhas, 'config system interface')) {
     if (membrosDeZona.has(nome)) continue;
     const alias = valores(sets, 'alias')[0];
-    nomesInterfaces.push(alias ? `${nome} (alias: ${alias})` : nome);
+    interfaces.push({ nome: alias ? `${nome} (alias: ${alias})` : nome, tipo: 'interface', membros: [] });
   }
 
-  // 3. Objetos: firewall address. `info` guarda o valor como veio no config (com as aspas).
-  const objetos = [];
+  const objetos = [...enderecos(linhas), ...servicos(linhas), ...usuarios(linhas)];
+  const unicosObjetos = unicos(objetos, (o) => `${espacoDe(o.categoria)}:${o.nome}`);
+  const todasInterfaces = unicos([...zonas, ...sdwan.zonas, ...interfaces], (i) => i.nome);
+  const regras = nomesDeRegras(linhas);
+
+  const porCategoria = (c) => unicosObjetos.filter((o) => o.categoria === c).length;
+  const porTipo = (tipo) => todasInterfaces.filter((i) => i.tipo === tipo).length;
+
+  return {
+    interfaces: todasInterfaces,
+    objetos: unicosObjetos,
+    regras,
+    zonas: unicos(
+      zonas.map((z) => z.nome),
+      (z) => z
+    ),
+    sdwan: { habilitado: sdwan.habilitado, zonas: sdwan.zonas.map((z) => z.nome) },
+    contagem: {
+      interfaces: porTipo('interface'),
+      zonas: porTipo('zona'),
+      sdwan: porTipo('sdwan'),
+      enderecos: porCategoria('endereco'),
+      gruposEndereco: porCategoria('grupo_endereco'),
+      servicos: porCategoria('servico'),
+      gruposServico: porCategoria('grupo_servico'),
+      usuarios: porCategoria('usuario'),
+      gruposUsuario: porCategoria('grupo_usuario'),
+      regras: regras.length,
+    },
+  };
+}
+
+/* ------------------------------------------------------------------ */
+/* Seções                                                              */
+/* ------------------------------------------------------------------ */
+
+function lerSdwan(linhas) {
+  const porZona = new Map();
+  let habilitado = false;
+  for (const secao of blocosDaSecao(linhas, 'config system sdwan')) {
+    if (ultimo(secao.sets, 'status')?.bruto !== 'enable') continue;
+    habilitado = true;
+    // Só o sub-bloco `config members`; `config zone`, `config health-check`, `config service` etc. ficam de fora.
+    for (const membros of secao.blocos.filter((b) => b.cabecalho === 'config members')) {
+      for (const { sets } of membros.itens) {
+        const iface = valores(sets, 'interface')[0];
+        if (!iface) continue;
+        const zona = valores(sets, 'zone')[0] || 'virtual-wan-link';
+        if (!porZona.has(zona)) porZona.set(zona, []);
+        if (!porZona.get(zona).includes(iface)) porZona.get(zona).push(iface);
+      }
+    }
+  }
+  return {
+    habilitado,
+    zonas: [...porZona].map(([nome, membros]) => ({ nome, tipo: 'sdwan', membros })),
+  };
+}
+
+/** firewall address (subnet, iprange, MAC, FQDN) e addrgrp. `info` guarda o valor como veio no config. */
+function enderecos(linhas) {
+  const saida = [];
   for (const { nome, sets } of itensDaSecao(linhas, 'config firewall address')) {
     const bruto = (chave) => ultimo(sets, chave)?.bruto;
     let info = null;
-    if (bruto('subnet')) {
+    if (bruto('type') === 'mac' && bruto('macaddr')) {
+      info = `set macaddr ${bruto('macaddr')}`;
+    } else if (bruto('subnet')) {
       info = `set subnet ${bruto('subnet')}`;
     } else if (bruto('start-ip')) {
       info = `set start-ip ${bruto('start-ip')}`;
@@ -61,26 +132,105 @@ export function parseFortigateConfig(texto) {
     } else if (bruto('fqdn')) {
       info = `set fqdn ${bruto('fqdn')}`;
     }
-    objetos.push({ nome, tipo: 'origem/destino', info });
+    saida.push({ nome, categoria: 'endereco', info });
   }
-
-  // 4. Objetos: firewall addrgrp (set member pode ocupar várias linhas). Sem membros = ignorado.
+  // set member pode ocupar várias linhas. Sem membros = ignorado.
   for (const { nome, sets } of itensDaSecao(linhas, 'config firewall addrgrp')) {
     const membros = valores(sets, 'member');
     if (membros.length === 0) continue;
-    objetos.push({ nome, tipo: 'origem/destino', info: `set member ${membros.join(', ')}` });
+    saida.push({ nome, categoria: 'grupo_endereco', info: `set member ${membros.join(', ')}` });
   }
+  return saida;
+}
 
-  return {
-    zonas: unicos(zonas, (z) => z),
-    interfaces: unicos([...zonas, ...nomesInterfaces], (n) => n),
-    objetos: unicos(objetos, (o) => o.nome),
-  };
+/** service custom e service group. Os serviços padrão (ALL, HTTP, HTTPS…) vêm no próprio `show`. */
+function servicos(linhas) {
+  const saida = [];
+  for (const { nome, sets } of itensDaSecao(linhas, 'config firewall service custom')) {
+    saida.push({ nome, categoria: 'servico', info: resumoDoServico(sets) });
+  }
+  for (const { nome, sets } of itensDaSecao(linhas, 'config firewall service group')) {
+    const membros = valores(sets, 'member');
+    saida.push({ nome, categoria: 'grupo_servico', info: membros.length ? `set member ${membros.join(', ')}` : null });
+  }
+  return saida;
+}
+
+/** `TCP 443`, `TCP 8443 9000-9100 · UDP 53`, `ICMP tipo 8`, `IP 47` ou null. */
+function resumoDoServico(sets) {
+  const protocolo = (valores(sets, 'protocol')[0] ?? '').toUpperCase();
+  const partes = [];
+  for (const [chave, rotulo] of [
+    ['tcp-portrange', 'TCP'],
+    ['udp-portrange', 'UDP'],
+    ['sctp-portrange', 'SCTP'],
+  ]) {
+    const faixas = valores(sets, chave);
+    if (faixas.length) partes.push(`${rotulo} ${faixas.join(' ')}`);
+  }
+  if (partes.length) return partes.join(' · ');
+  if (protocolo === 'ICMP' || protocolo === 'ICMP6') {
+    const tipo = valores(sets, 'icmptype')[0];
+    return tipo ? `${protocolo} tipo ${tipo}` : protocolo;
+  }
+  if (protocolo === 'IP') {
+    const numero = valores(sets, 'protocol-number')[0];
+    return numero ? `IP ${numero}` : 'IP';
+  }
+  return null;
+}
+
+/**
+ * user local e user group. LISTA DE PERMISSÃO: só `type` (usuário) e `member` (grupo) são lidos; o resto (passwd,
+ * two-factor, fortitoken, email-to, sms-phone, ppk-secret, ldap-server…) é descartado aqui.
+ */
+function usuarios(linhas) {
+  const saida = [];
+  for (const { nome, sets } of itensDaSecao(linhas, 'config user local')) {
+    const tipo = valores(sets, 'type')[0];
+    saida.push({ nome, categoria: 'usuario', info: tipo ? String(tipo) : null });
+  }
+  // Grupo sem membros entra (grupos de FSSO/RADIUS existem sem membros locais).
+  for (const { nome, sets } of itensDaSecao(linhas, 'config user group')) {
+    const membros = valores(sets, 'member');
+    saida.push({ nome, categoria: 'grupo_usuario', info: membros.length ? `set member ${membros.join(', ')}` : null });
+  }
+  return saida;
+}
+
+/**
+ * Nomes de regras: as linhas `set name "..."` de profundidade zero (fora de toda seção), que é a saída de
+ * `show firewall policy | grep "set name"`. As de dentro de seções (ex.: `config service` do SD-WAN) não contam.
+ */
+function nomesDeRegras(linhas) {
+  const nomes = [];
+  let profundidade = 0;
+  for (const linha of linhas) {
+    const t = linha.trim();
+    if (t === 'end') {
+      if (profundidade > 0) profundidade--;
+    } else if (ehConfig(t)) {
+      profundidade++;
+    } else if (profundidade === 0 && /^set\s+name(\s|$)/.test(t)) {
+      const nome = tokens(t.replace(/^set\s+name/, ''))[0];
+      if (nome) nomes.push(nome);
+    }
+  }
+  return unicos(nomes, (n) => n);
 }
 
 /* ------------------------------------------------------------------ */
 /* Leitura estrutural                                                  */
 /* ------------------------------------------------------------------ */
+
+/** CRLF/CR → LF; tira o `--More--` do paginador e os backspaces que o console usa para apagá-lo. */
+function normalizar(texto) {
+  return String(texto ?? '')
+    .replace(/\r\n/g, '\n')
+    .replace(/\r/g, '\n')
+    .replace(/--More--/g, '')
+    .replaceAll('\b', '');
+}
 
 /** Junta numa linha lógica as linhas físicas de uma string entre aspas que atravessa linhas. */
 function linhasLogicas(conteudo) {
@@ -112,58 +262,68 @@ const ehConfig = (t) => t === 'config' || t.startsWith('config ');
 const PALAVRAS_DE_COMANDO = /^(set|unset|edit|next|end|config|append|select|unselect|purge|rename)(\s|$)/;
 
 /**
- * Itens (`edit ... next`) de todas as ocorrências da seção `cabecalho`.
- * Cada item: { nome, sets: [{ chave, bruto, tokens }] } com só os `set` do próprio nível.
+ * Lê o corpo de um bloco `config ... end` a partir de `inicio` (a linha depois do cabeçalho), até o `end` do mesmo
+ * nível. Devolve { sets (os do próprio nível, fora de itens), itens: [{ nome, sets, blocos }], blocos, fim }, com
+ * `blocos` = sub-blocos `{ cabecalho, sets, itens, blocos }`. Os `set` de um sub-bloco nunca entram no item/bloco pai.
  */
-function itensDaSecao(linhas, cabecalho) {
-  const itens = [];
+function lerBloco(linhas, inicio) {
+  const bloco = { sets: [], itens: [], blocos: [] };
+  let item = null;
+  let setAtual = null;
+  let i = inicio;
+
+  for (; i < linhas.length; i++) {
+    const t = linhas[i].trim();
+
+    if (t === 'end') break; // fim do bloco
+    if (ehConfig(t)) {
+      const sub = lerBloco(linhas, i + 1);
+      (item ? item.blocos : bloco.blocos).push({ cabecalho: t, sets: sub.sets, itens: sub.itens, blocos: sub.blocos });
+      i = sub.fim;
+      setAtual = null;
+      continue;
+    }
+
+    if (t.startsWith('edit ') || t === 'edit') {
+      if (item) bloco.itens.push(item);
+      item = { nome: tokens(t.slice(4))[0] ?? '', sets: [], blocos: [] };
+      setAtual = null;
+    } else if (t === 'next') {
+      if (item) bloco.itens.push(item);
+      item = null;
+      setAtual = null;
+    } else if (t.startsWith('set ')) {
+      const resto = t.slice(4).trim();
+      const espaco = resto.search(/\s/);
+      const chave = (espaco === -1 ? resto : resto.slice(0, espaco)).toLowerCase();
+      setAtual = { chave, bruto: espaco === -1 ? '' : resto.slice(espaco).trim() };
+      (item ? item.sets : bloco.sets).push(setAtual);
+    } else if (setAtual && t !== '' && !PALAVRAS_DE_COMANDO.test(t)) {
+      // Continuação do set anterior (ex.: set member em várias linhas).
+      setAtual.bruto = `${setAtual.bruto} ${t}`.trim();
+    } else {
+      setAtual = null;
+    }
+  }
+  if (item) bloco.itens.push(item);
+  bloco.itens = bloco.itens.filter((it) => it.nome !== '');
+  return { ...bloco, fim: i };
+}
+
+/** Todas as ocorrências da seção `cabecalho` (vários VDOMs), lidas por `lerBloco`. */
+function blocosDaSecao(linhas, cabecalho) {
+  const blocos = [];
   for (let i = 0; i < linhas.length; i++) {
     if (linhas[i].trim() !== cabecalho) continue;
-
-    let profundidade = 0; // relativa ao corpo da seção
-    let item = null;
-    let setAtual = null;
-
-    for (i = i + 1; i < linhas.length; i++) {
-      const t = linhas[i].trim();
-
-      if (t === 'end') {
-        if (profundidade === 0) break; // fim da seção
-        profundidade--;
-        continue;
-      }
-      if (ehConfig(t)) {
-        profundidade++;
-        setAtual = null;
-        continue;
-      }
-      if (profundidade > 0) continue; // sub-bloco aninhado: ignorado
-
-      if (t.startsWith('edit ') || t === 'edit') {
-        if (item) itens.push(item);
-        item = { nome: tokens(t.slice(4))[0] ?? '', sets: [] };
-        setAtual = null;
-      } else if (t === 'next') {
-        if (item) itens.push(item);
-        item = null;
-        setAtual = null;
-      } else if (item && t.startsWith('set ')) {
-        const resto = t.slice(4).trim();
-        const espaco = resto.search(/\s/);
-        const chave = (espaco === -1 ? resto : resto.slice(0, espaco)).toLowerCase();
-        setAtual = { chave, bruto: espaco === -1 ? '' : resto.slice(espaco).trim() };
-        item.sets.push(setAtual);
-      } else if (item && setAtual && t !== '' && !PALAVRAS_DE_COMANDO.test(t)) {
-        // Continuação do set anterior (ex.: set member em várias linhas).
-        setAtual.bruto = `${setAtual.bruto} ${t}`.trim();
-      } else {
-        setAtual = null;
-      }
-    }
-    if (item) itens.push(item);
+    const bloco = lerBloco(linhas, i + 1);
+    blocos.push(bloco);
+    i = bloco.fim;
   }
-  return itens.filter((it) => it.nome !== '');
+  return blocos;
 }
+
+/** Itens (`edit ... next`) de todas as ocorrências da seção. */
+const itensDaSecao = (linhas, cabecalho) => blocosDaSecao(linhas, cabecalho).flatMap((b) => b.itens);
 
 /** Divide `"a b" c "d\"e"` em ['a b', 'c', 'd"e']. */
 function tokens(texto) {

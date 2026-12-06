@@ -1,0 +1,210 @@
+FW01 # config system console
+
+FW01 (console) # set output standard
+
+FW01 (console) # end
+
+FW01 # show system zone
+config system zone
+    edit "ZONA_LAN"
+        set interface "port3" "port4"
+    next
+end
+
+FW01 # show system interface
+config system interface
+    edit "port1"
+        set vdom "root"
+        set ip 203.0.113.10 255.255.255.248
+        set allowaccess ping https ssh
+        set type physical
+        set alias "INTERNET_A"
+        set role wan
+    next
+    edit "port2"
+        set vdom "root"
+        set type physical
+        set role wan
+    next
+    edit "port3"
+        set vdom "root"
+        set ip 10.10.0.1 255.255.255.0
+        set type physical
+    next
+    edit "port4"
+        set vdom "root"
+        set type physical
+    next
+    edit "port5"
+        set vdom "root"
+        set ip 10.20.0.1 255.255.255.0
+        set type physical
+        set alias "DMZ"
+        config ipv6
+            set ip6-address 2001:db8::1/64
+        end
+    next
+    edit "ssl.root"
+        set vdom "root"
+        set type tunnel
+        set alias "SSL VPN interface"
+    next
+end
+
+FW01 # show system sdwan
+config system sdwan
+    set status enable
+    config zone
+        edit "virtual-wan-link"
+        next
+        edit "SDWAN-INET"
+        next
+    end
+    config members
+        edit 1
+            set interface "port1"
+            set gateway 203.0.113.9
+        next
+        edit 2
+            set interface "port2"
+            set zone "SDWAN-INET"
+            set gateway 198.51.100.1
+        next
+    end
+    config health-check
+        edit "Google"
+            set server "8.8.8.8"
+            set members 1 2
+        next
+    end
+    config service
+        edit 1
+            set name "SDWAN_REGRA_NAO_E_POLICY"
+            set dst "all"
+            set priority-members 1
+        next
+    end
+end
+
+FW01 # show firewall address
+config firewall address
+    edit "all"
+        set uuid 11111111-1111-1111-1111-111111111111
+    next
+    edit "REDE_LAN"
+        set subnet 10.10.0.0 255.255.255.0
+    next
+    edit "SRV_WEB"
+        set subnet 10.20.0.10 255.255.255.255
+        set comment "servidor web"
+    next
+    edit "DNS"
+        set subnet 10.20.0.53 255.255.255.255
+    next
+    edit "SITE_EXEMPLO"
+        set type fqdn
+        set fqdn "www.example.com"
+    next
+    edit "IMPRESSORAS"
+        set type mac
+        set macaddr "00:11:22:33:44:55" "00:11:22:33:44:66"
+        set comment "impressoras do andar 2"
+    next
+    edit "NOTEBOOK_TI"
+        set type mac
+        set macaddr "aa:bb:cc:dd:ee:ff"
+    next
+    edit "REDE_LAN"
+        set subnet 10.99.0.0 255.255.0.0
+    next
+end
+
+FW01 # show firewall addrgrp
+config firewall addrgrp
+    edit "GRP_SERVIDORES"
+        set member "SRV_WEB" "DNS"
+    next
+end
+
+FW01 # show firewall service custom
+config firewall service custom
+    edit "ALL"
+        set category "General"
+        set protocol IP
+    next
+    edit "HTTPS"
+        set category "Web Access"
+        set tcp-portrange 443
+    next
+    edit "DNS"
+        set category "Network Services"
+        set tcp-portrange 53
+        set udp-portrange 53
+    next
+    edit "PING"
+        set category "Network Services"
+        set protocol ICMP
+        set icmptype 8
+        unset icmpcode
+    next
+    edit "GRE"
+        set category "Tunneling"
+        set protocol IP
+        set protocol-number 47
+    next
+    edit "APP_8443"
+        set tcp-portrange 8443 9000-9100
+        set udp-portrange 5000
+        set comment "aplicação interna"
+    next
+end
+
+FW01 # show firewall service group
+config firewall service group
+    edit "Web Access"
+        set member "HTTPS" "DNS"
+    next
+end
+
+FW01 # show user local
+config user local
+    edit "joao.silva"
+        set type password
+        set passwd-time 2026-01-10 10:00:00
+        set passwd ENC SH2c3VwZXJzZWNyZXRhLXNlbmhhLWRvLWpvYW8=
+        set two-factor fortitoken
+        set fortitoken "FTKMOB0000000001"
+        set email-to "joao@example.com"
+        set sms-phone "+5511999990000"
+    next
+    edit "maria.ldap"
+        set type ldap
+        set ldap-server "LDAP_CORP"
+    next
+end
+
+FW01 # show user group
+config user group
+    edit "VPN_USERS"
+        set member "joao.silva" "maria.ldap"
+    next
+    edit "FSSO_GRUPO"
+        set group-type fsso-service
+    next
+end
+
+FW01 # show firewall policy | grep "set name"
+        set name "LAN_PARA_INTERNET"
+        set name "DMZ_WEB"
+--More--
+        set name "Regra \"com aspas\""
+        set name "DMZ_WEB"
+        set name
+
+FW01 # config system console
+
+FW01 (console) # set output more
+
+FW01 (console) # end
+
+FW01 #

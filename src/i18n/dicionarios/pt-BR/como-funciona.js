@@ -23,13 +23,13 @@ export default {
       paragrafos: [
         'Para uma regra: localidade, interfaces de origem e destino, objetos, usuários e grupos, portas e serviços, ação (permitir ou negar), NAT, nome, descrição e uma observação para quem vai aplicar.',
         'Para um objeto: endereço IP ou subnet, FQDN, ou grupo com membros que já existem na localidade.',
-        'Interfaces e objetos aparecem num autocomplete com o que foi importado. As interfaces any e virtual-wan-link estão sempre disponíveis.',
+        'Interfaces, objetos, serviços, usuários e grupos aparecem num autocomplete com o que foi importado; só entra o que existe no firewall. A interface any está sempre disponível.',
       ],
     },
     {
       quem: 'iSendIt',
       paragrafos: [
-        'O pedido vira uma tarefa aberta e um bloco de CLI do FortiOS, sempre no mesmo formato: portas em maiúsculas, NAT só quando a ação é permitir, a descrição como comentário da regra.',
+        'O pedido vira uma tarefa aberta e um bloco de CLI do FortiOS, sempre no mesmo formato: serviços com o nome exato do firewall, NAT só quando a ação é permitir, a descrição como comentário da regra.',
         'A administradora recebe um e-mail com o script e os detalhes do pedido.',
       ],
     },
@@ -64,17 +64,22 @@ export default {
   ],
   importacao: {
     titulo: 'O que é importado do FortiGate',
-    descricao: 'A importação lê um arquivo de texto com a saída do console. Nada é instalado no firewall.',
+    descricao:
+      'A importação lê um arquivo de texto com a saída do console. Nada é instalado no firewall, e o arquivo não é guardado.',
     importado: 'Importado',
     naoImportado: 'Ainda não importado',
     itensImportados: [
-      'Zonas (as interfaces que fazem parte de uma zona não viram interfaces separadas)',
+      'Zonas e zonas SD-WAN (as interfaces que fazem parte de uma zona não viram interfaces separadas)',
       'Interfaces, com o alias',
       'Objetos firewall address: subnet, intervalo de IP, FQDN e MAC',
       'Grupos de objetos (firewall addrgrp) e seus membros',
+      'Serviços (firewall service custom), inclusive os padrão, e grupos de serviço',
+      'Usuários locais e grupos de usuário: só o nome, o tipo e os membros',
+      'Os nomes das regras de firewall',
     ],
     itensNaoImportados: [
-      'Serviços customizados e grupos de serviço (portas e serviços são digitados no pedido)',
+      'Senhas e outras credenciais dos usuários (nunca são lidas nem guardadas)',
+      'As regras completas (só os nomes)',
       'Objetos IPv6 (address6 e addrgrp6)',
       'VDOMs: importe um arquivo por localidade',
     ],

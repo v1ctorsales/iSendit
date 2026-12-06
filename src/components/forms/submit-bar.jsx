@@ -12,8 +12,17 @@ import { cn } from '@/lib/utils';
  * - missing: lista do que falta; quando houver, aparece no lugar do resumo.
  * - width: mesma largura máxima do PageContainer da página.
  * O botão não fica desabilitado por campo faltando: o clique mostra os erros nos campos.
+ * - disabled: bloqueia o envio por um motivo que não é de campo (ex.: localidade com o inventário desatualizado, T0).
  */
-export function SubmitBar({ summary, missing = [], submitting = false, label, form, width = 'max-w-5xl' }) {
+export function SubmitBar({
+  summary,
+  missing = [],
+  submitting = false,
+  disabled = false,
+  label,
+  form,
+  width = 'max-w-5xl',
+}) {
   const { t } = useI18n();
   const hasMissing = missing.length > 0;
   return (
@@ -29,7 +38,7 @@ export function SubmitBar({ summary, missing = [], submitting = false, label, fo
             <span className="line-clamp-2 break-words">{summary}</span>
           )}
         </p>
-        <Button type="submit" form={form} size="lg" disabled={submitting} className="shrink-0">
+        <Button type="submit" form={form} size="lg" disabled={submitting || disabled} className="shrink-0">
           {submitting ? <Loader2 className="animate-spin" aria-hidden="true" /> : <Send aria-hidden="true" />}
           {submitting ? t('formularios.enviando') : (label ?? t('formularios.enviar'))}
         </Button>

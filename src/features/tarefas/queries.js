@@ -4,6 +4,7 @@ import { useAuth } from '@/contexts/AuthContext';
 import { traduzirAgora } from '@/i18n/nucleo';
 import { api } from '@/lib/api';
 import { chaves } from '@/lib/query-keys';
+import { useDebouncedValue } from '@/hooks/use-debounced-value';
 
 /**
  * Leituras de tarefas (POST /api/tasks). O servidor escolhe recebidas (Pai) ou enviadas (Filha) pelo
@@ -136,4 +137,34 @@ export function usePrefetchTarefa() {
     },
     [uuid, queryClient]
   );
+}
+
+/**
+ * O nome está livre na localidade? (T0 fase 2, `tasks/verificarNome`, só a Filha). Pergunta 300 ms depois da última
+ * tecla. `espaco`: 'regra' (a fase 3 usa 'endereco' e 'servico'). Devolve `{ verificando, livre, motivo }`
+ * (`livre` undefined enquanto não há resposta para o nome atual; erro = não bloqueia, o servidor confere no envio).
+ */
+export function useVerificarNome({ localidade, espaco, nome }) {
+  const { uuid } = useAuth();
+  const atual = String(nome ?? '').trim();
+  const debounced = useDebouncedValue(atual, 300);
+  const pronto = Boolean(uuid && localidade && debounced) && debounced === atual;
+  const q = useQuery({
+    queryKey: chaves.nomes(uuid, localidade, espaco, debounced),
+    queryFn: ({ signal }) =>
+      api(
+        'tasks',
+        'verificarNome',
+        { localidade, espaco, nome: debounced },
+        { fallback: 'app.erros.verificarNome', signal }
+      ),
+    enabled: pronto,
+    staleTime: 30_000,
+    retry: false,
+  });
+  return {
+    verificando: Boolean(atual && localidade) && (!pronto || q.isFetching),
+    livre: pronto && q.data ? q.data.livre : undefined,
+    motivo: pronto && q.data ? q.data.motivo : undefined,
+  };
 }

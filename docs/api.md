@@ -18,8 +18,8 @@ api/
                    listClientes | createCliente | updateCliente | resendConvite | deleteCliente | validateConvite | acceptConvite
                    listUsuarios | createUsuario | updateUsuario | resendConviteUsuario | deleteUsuario | updateMeusDados | changePassword
   tasks.js         list | get | createRegra | createObjeto | updateStatus | delete | mensagens | enviarMensagem | marcarLida
-                   responsaveis | setResponsavel (015)
-  localidades.js   list | create | update | rename | delete | import
+                   responsaveis | setResponsavel (015) | verificarNome (T0 fase 2)
+  localidades.js   list | create | update | rename | delete | import | inventarioStatus (T0)
   interfaces.js    list | create | rename | delete
   objetos.js       list
 server/
@@ -99,7 +99,7 @@ Um token de um tipo nunca é aceito no lugar do outro (assinaturas e `purpose` d
 
 ### Códigos (`code`) usados
 
-`sem_responsavel` 422 · `responsavel_invalido` 400 · `status_nao_permitido` 422 · `conta_inativa` 403 (com `motivo`) · `limite_cadastros` 429 · `perfil` 403 · `limite_usuarios` 422 · `dono_imutavel` 400 · `proprio_perfil` 400 · `remover_a_si` 400 · `senha_atual_incorreta` 400 ·
+`inventario_desatualizado` 409 · `nome_duplicado` 409 (com `motivo`; regra e, desde a T0 fase 3, objeto) · `objeto_inexistente` 400 (com `campos`; regra e membros de grupo) · `sem_responsavel` 422 · `responsavel_invalido` 400 · `status_nao_permitido` 422 · `conta_inativa` 403 (com `motivo`) · `limite_cadastros` 429 · `perfil` 403 · `limite_usuarios` 422 · `dono_imutavel` 400 · `proprio_perfil` 400 · `remover_a_si` 400 · `senha_atual_incorreta` 400 ·
 `limite_mensagens` 429 · `email_em_uso` 409 · `email_bloqueado` 400 · `ja_ativo` 400 · `aguarde_reenvio` 429 (com `segundos`) · `limite_convites` 429 · `convite_invalido` 400 ·
 `metodo` 405 · `content_type` 415 · `json_invalido` 400 · `acao_desconhecida` 400 · `validacao` 400 · `filha_invalida` 400 · `sem_token` 401 · `sessao_invalida` 401 · `papel` 403 · `sem_pai` 403 · `login_invalido` 401 · `reset_invalido` 400 · `nao_encontrada` 404 · `duplicado` 409 · `arquivo_grande` 413 · `vazio` 400 · `configuracao` 500 · `interno` 500.
 
@@ -172,7 +172,7 @@ sendo o tenant (`sessao.sub`). Cada empresa tem um **proprietário** (`dono`, se
 | Perfil | Pode (ações com `perfis: ['admin', 'analista']`) |
 |---|---|
 | **Admin** | tudo (o padrão de toda ação) |
-| **Analista** | `tasks`: list, get, mensagens, enviarMensagem, marcarLida, updateStatus (**só na Administradora**, 014), createRegra, createObjeto; `localidades`/`interfaces`/`objetos`: list; `account`: me, updatePreferencias, updateMeusDados, changePassword |
+| **Analista** | `tasks`: list, get, mensagens, enviarMensagem, marcarLida, updateStatus (**só na Administradora**, 014), createRegra, createObjeto, verificarNome (T0); `localidades`: list, inventarioStatus; `interfaces`/`objetos`: list; `account`: me, updatePreferencias, updateMeusDados, changePassword |
 
 `perfis` pode ser por papel (014): `{ pai: ['admin', 'analista'], filha: ['admin'] }` (`perfisDaAcao` em `server/http.js`;
 papel ausente = só admin). Hoje só o `tasks.updateStatus` usa. No cliente, o script do chamado e a mudança de status são do
@@ -227,9 +227,10 @@ usuário ativo → "você já tem uma conta" (tag `ja_tem_conta`, 1 por hora, `u
 | `type` | Papéis | Entrada | Saída |
 |---|---|---|---|
 | `list` | pai, filha | `{ status?, busca?, cursor?, limite? }` | `{ tasks, nextCursor, counts? }` (detalhes abaixo). Sem tarefas: `tasks: []` (B3). |
-| `get` | pai, filha | `{ taskId }` | `{ task }` com as colunas do detalhe e `autorNome` (012: quem abriu, `null` nas antigas). Recebem também `script` e `script_formato`: a Pai (Admin e Analista) e, desde a 014, o **Admin do cliente** (`veScript`, `colunasDoDetalhe(sessao)`); o Analista do cliente não recebe nenhum dos dois. O cliente nunca recebe `autor` nem os uuids. De outra empresa (inclusive outro cliente da mesma Pai): 404. |
-| `createRegra` | filha | (404 se a localidade não for da Filha; nada é gravado nem enviado) `{ nomeRegra, porta, interfaceOrigem, interfaceDestino, objetoorigem, objetodestino, objetouser?, objetogrupo?, desc?, obs?, action: accept\|deny, localidade, nat?: enable\|disable }` (listas como `"a,b"`) | `{ message, taskId }` |
-| `createObjeto` | filha | (404 se a localidade não for da Filha, antes do 409) `{ formType: ip\|fqdn\|addressGroup, nomeObj, localidade, ip?, masc?, fqdn?, membros?, desc?, obs? }`. `ip` + `masc` (`/0`-`/32`) obrigatórios só para `ip`; `fqdn` para `fqdn`; `membros` (`"a, b"`) para `addressGroup`. | `{ message, taskId }`; 409 se já existe objeto com o nome na localidade |
+| `get` | pai, filha | `{ taskId }` | `{ task }` com as colunas do detalhe (T0 fase 3: também `protocolo`, decifrado) e `autorNome` (012: quem abriu, `null` nas antigas). Recebem também `script` e `script_formato`: a Pai (Admin e Analista) e, desde a 014, o **Admin do cliente** (`veScript`, `colunasDoDetalhe(sessao)`); o Analista do cliente não recebe nenhum dos dois. O cliente nunca recebe `autor` nem os uuids. De outra empresa (inclusive outro cliente da mesma Pai): 404. |
+| `createRegra` | filha | (404 se a localidade não for da Filha; nada é gravado nem enviado) `{ nomeRegra, porta, interfaceOrigem, interfaceDestino, objetoorigem, objetodestino, objetouser?, objetogrupo?, desc?, obs?, action: accept\|deny, localidade, nat?: enable\|disable }` (listas como `"a,b"`; `porta` = nomes de serviço) | `{ message, taskId }`. T0 fase 2 (abaixo): 409 `inventario_desatualizado`, 409 `nome_duplicado` (`motivo`), 400 `objeto_inexistente` (`campos`) |
+| `verificarNome` (T0) | filha (admin, analista) | `{ localidade, espaco: 'regra' \| 'endereco' \| 'servico', nome }` (`endereco`/`servico` desde a fase 3) | `{ livre: true }` ou `{ livre: false, motivo: 'firewall' \| 'chamado' }` (nunca nomes). Localidade de outra Filha ou inexistente: 404 |
+| `createObjeto` | filha | (404 se a localidade não for da Filha, antes do 409) `{ formType: ip\|fqdn\|mac\|addressGroup\|servico\|grupoServico, nomeObj, localidade, ip?, masc?, fqdn?, membros?, macs?, protocolo?, portas?, portaOrigem?, icmpTipo?, protocoloNumero?, desc?, obs? }`. Campos de cada tipo em "Objetos (T0 fase 3)" abaixo. | `{ message, taskId, numero }`; 409 `nome_duplicado` (`motivo`); 400 `objeto_inexistente` (membros de grupo) |
 | `updateStatus` | pai (admin, analista), filha (**só admin**, 014) | `{ taskId, status: aberto\|em_andamento\|aguardando_cliente\|concluido\|cancelado, comentario? }` (`comentario` até 4000, várias linhas; **obrigatório** para a Pai em `aguardando_cliente`) | `{ message, task: { id, status }, mudou, evento }` via `mudar_status_chamado` (014; uma transação: status, evento na linha do tempo com o comentário cifrado e `autor_papel` de quem mudou e, em `cancelado`, a remoção dos objetos da tarefa, que estão na empresa da Pai). Mesmo status + comentário = só o comentário entra (`mudou: false`). Pai: 404 se o chamado não for dela (S2). Cliente: só os chamados que a empresa dele abriu (senão 404), nunca `aguardando_cliente` (**422** `status_nao_permitido`, nada muda), comentário opcional; Analista do cliente = 403 `perfil`. Aviso: Pai mudou → o cliente (como antes); cliente mudou ou comentou → os usuários da Pai com `email_mensagens` ("{cliente} mudou o chamado #N para {status}", sem o comentário), 1 a cada 10 min por chamado, **cancelar força**. |
 | `delete` | pai | `{ taskId }` | `{ message }`; 404 se não for da Pai. O front não usa. As mensagens saem junto (`on delete cascade`). |
 | `mensagens` | pai, filha | `{ taskId, antesDe? }` | `{ eventos, maisAntigos }`: os 100 eventos mais recentes (antes do id `antesDe`), em ordem crescente. Evento: `{ id, created_at, tipo: 'mensagem'\|'status', autorPapel, autorNome, texto, statusAnterior, statusNovo, automatico, meu, meuUsuario }` (nunca o uuid do autor nem o id do usuário; `meu` = minha empresa, `meuUsuario` = fui eu; `autorNome` = o nome gravado na hora, 012). 404 se o chamado não for da empresa (Pai: destino; Filha: origem). |
@@ -237,6 +238,62 @@ usuário ativo → "você já tem uma conta" (tag `ja_tem_conta`, 1 por hora, `u
 | `marcarLida` | pai, filha | `{ taskId }` | `{ ok: true }`: grava `lida_<papel>_em` (o ponto de "mensagem nova" some). |
 | `responsaveis` (015) | pai (admin, analista), filha (**só admin**) | (nada) | `[{ id, nome, perfil, voce }]`: quem **eu** posso escolher. Administradora: os usuários **ativos** dela, de qualquer perfil; cliente: os **Admins ativos** dele. "Você" primeiro, depois por nome. Nunca o e-mail. |
 | `setResponsavel` (015) | pai (admin, analista), filha (**só admin**) | `{ taskId, responsavelId: uuid \| null }` | `{ mudou, responsavel: { id, nome, lado, voce } \| null, evento, message }` via `definir_responsavel_chamado` (uma transação: `tasks.responsavel_usuario` + evento `tipo: 'responsavel'` com o nome da hora). Cada lado escolhe **só entre os seus** (Administradora: usuário ativo dela; cliente: Admin ativo dele); outro = **400** `responsavel_invalido`. Qualquer lado troca ou tira o atual, mesmo que seja do outro lado. `null` = sem responsável. O mesmo de antes = `mudou: false`, sem evento. Chamado de outra empresa (ou de outro cliente) = 404; Analista do cliente = 403 `perfil`. E-mail para quem foi definido (abaixo). |
+
+### Regra só com o que existe no firewall (T0 fase 2)
+
+`server/regra-inventario.js`. Antes de gravar, `createRegra` carrega de uma vez as interfaces e os objetos da localidade (decifrados) e
+o nome, em paralelo com o acesso (o 404 de localidade vem primeiro). Nesta ordem:
+
+1. **409 `inventario_desatualizado`**: a localidade não tem nenhum serviço (`servico`/`grupo_servico`): foi importada antes da 016.
+   Decidido pelo Victor em 06/12: bloquear até reimportar, sem transição.
+2. **409 `nome_duplicado`** com `motivo`, sem diferenciar maiúsculas (`trim` + minúsculas):
+   - `firewall` ("Já existe uma regra com este nome neste firewall."): está em `localidades.regras_nomes` (decifrada e comparada em
+     memória) ou é o `nome` de um chamado `regrafw` **concluído depois da última importação** da mesma localidade e Administradora
+     (`created_at > importado_em`; sem importação, qualquer concluído): já aplicado, mas ainda fora da lista importada.
+     Concluídos anteriores à importação valem pela lista. Decisão do Victor em 06/12;
+   - `chamado` ("Já existe um chamado em aberto pedindo uma regra com este nome."): chamado `regrafw` `aberto`, `em_andamento` ou
+     `aguardando_cliente`. Cancelados não contam. A consulta a `tasks` é no banco (`ilike` com `%`, `_` e `\` escapados).
+3. **400 `objeto_inexistente`** com `campos: [{ campo, nomes }]` (só nomes que o próprio usuário enviou) e a mensagem
+   "Não encontrado no inventário desta localidade: {itens}.". Comparação **exata** (o FortiOS diferencia maiúsculas):
+
+| Campo | Aceita |
+|---|---|
+| `interfaceOrigem`/`interfaceDestino` | interfaces da localidade (`interface`, `zona`, `sdwan`), comparadas sem o alias, + `any` (`virtual-wan-link` só se cadastrada/importada) |
+| `objetoorigem` | `endereco` e `grupo_endereco` (MAC permitido) |
+| `objetodestino` | idem, **sem MAC** (`set macaddr`) |
+| `porta` | `servico` e `grupo_servico` (obrigatório) |
+| `objetouser` | `usuario` |
+| `objetogrupo` | `grupo_usuario` |
+
+Objetos de chamados ainda abertos (`origem = 'tarefa'`) já estão no inventário e valem. O formato do payload e do script não muda
+(o campo `porta` carrega nomes de serviço, exatamente como importados: `set service "Web-8443"`). Corrida entre dois envios simultâneos
+com o mesmo nome: aceita nesta entrega (`docs/problemas-e-plano.md`).
+
+### Objetos (T0 fase 3): MAC, serviço e grupo de serviços
+
+`createObjeto` aceita seis tipos (`formType` = `tasks.type`). Todo campo que vai para o script passa por `texto(..., { linha:
+true })` (quebra de linha ou caractere de controle = 400) e todo valor entre aspas por `escapeFortiValue`. O schema normaliza
+(MACs, portas, membros sem repetição) e o script, a tarefa e o inventário usam os mesmos valores. Ordem dos erros: 400 de
+validação → 404 de acesso → 409 `nome_duplicado` → 400 `objeto_inexistente`.
+
+| `formType` | Campos | Gravado na tarefa | Script |
+|---|---|---|---|
+| `ip`, `fqdn` | como antes | como antes | como antes |
+| `mac` | `macs` (`"a, b"`; `aa:bb:cc:dd:ee:ff` ou `AA-BB-CC-DD-EE-FF`, normalizado para minúsculas com `:`; 1 a **50**, sem repetição) | `membros` = os MACs (`, `) | `config firewall address` / `set type mac` / `set macaddr "a" "b"` |
+| `addressGroup` | `membros` (endereços e grupos de endereço **do inventário**, comparação exata; 400 `objeto_inexistente` com `campos: [{ campo: 'membros', nomes }]`, conferência nova na fase 3) | `membros` | `config firewall addrgrp` |
+| `servico` | `protocolo` (`TCP`\|`UDP`\|`SCTP`\|`ICMP`\|`IP`). TCP/UDP/SCTP: `portas` (porta ou faixa `1000-2000`, 1 a 65535, início ≤ fim, até **16**, separadas por espaço ou vírgula) e `portaOrigem` opcional (0 a 65535, uma porta ou faixa, vale para todas). ICMP: `icmpTipo` opcional (0 a 255). IP: `protocoloNumero` obrigatório (0 a 255) | `protocolo` e `porta` (cifrados): as faixas como no script (`8443:1024-2000 9000-9100:1024-2000`), o tipo ICMP (pode ser vazio) ou o número do protocolo | `config firewall service custom` / `set tcp-portrange 8443:1024-2000 …` (`udp-`/`sctp-portrange`); ICMP: `set protocol ICMP` + `set icmptype N`; IP: `set protocol IP` + `set protocol-number N`. Portas sem aspas (números validados) |
+| `grupoServico` | `membros` (serviços e grupos de serviço do inventário, exato; 400 `objeto_inexistente`) | `membros` | `config firewall service group` / `set member "a" "b"` |
+
+Um grupo não pode conter a si mesmo (400 `validacao`, "Um grupo não pode conter a si mesmo."). `set comment` só com `desc`.
+O formato das linhas é o dos tipos antigos (`edit`/`set` com 4 espaços, `next`/`end` na coluna 0); snapshots em
+`server/fortios/__snapshots__/script.test.js.snap` (`buildObjetoScript (T0 fase 3)`).
+
+**Nome de objeto único (7b)** (`situacaoDoNomeObjeto`, `server/regra-inventario.js`): espaço `endereco` (`ip`, `fqdn`, `mac`,
+`addressGroup`) ou `servico` (`servico`, `grupoServico`). Duplicado, **sem diferenciar maiúsculas** (`trim` + minúsculas), se o
+nome está no inventário da localidade no mesmo espaço (decifrado e comparado em memória: o `nome_hash` é exato) ou é o `nome` de
+um chamado do mesmo espaço na localidade com status `aberto`, `em_andamento` ou `aguardando_cliente`. 409 `nome_duplicado`,
+"Já existe um objeto com este nome neste firewall.", com `motivo`: `firewall` (importado) ou `chamado` (objeto de chamado não
+concluído). Cancelados não contam. Antes da fase 3, o código era `duplicado` e a comparação era exata pelo hash.
 
 ### Responsável pelo chamado (migration 015)
 
@@ -300,7 +357,7 @@ usuário ativo → "você já tem uma conta" (tag `ja_tem_conta`, 1 por hora, `u
 
 - Filha e Pai lidas **do banco numa consulta só** (`in('uuid', [sub, pai])`); o destino nunca vem do body (S4). Filha sem
   Pai: 403. Se a Pai do banco não for a do token (o vínculo mudou depois do login): 401 `sessao_invalida`, e o front pede login de novo.
-- `createObjeto` checa a duplicidade do nome em paralelo com a busca das empresas.
+- `createObjeto` carrega o inventário da localidade e confere o nome (7b) em paralelo com a busca das empresas.
 - `status = 'aberto'`, `autor` = e-mail do **usuário** logado (012), `autor_usuario`/`autor_nome` = ele.
 - **Script em texto puro** (`server/fortios/script.js`), gravado com `script_formato = 'texto'`. É o mesmo texto que o admin
   copiava antes (teste de equivalência contra o gerador HTML legado), com estas diferenças de propósito:
@@ -309,12 +366,15 @@ usuário ativo → "você já tem uma conta" (tag `ja_tem_conta`, 1 por hora, `u
   - o script de addrgrp não começa mais com uma linha em branco.
 - **Validação dos campos que vão para o script** (400 com mensagem): sem quebra de linha nem caractere de controle
   (`"O nome da regra não pode ter quebra de linha nem caracteres de controle."`). A observação pode ter várias linhas (só vai para o e-mail e a tarefa).
-- Limites do FortiOS 7.x: nome de policy até **35** caracteres; nome de address/addrgrp até **79**; comentário de address até **255**
+- Limites do FortiOS 7.x: nome de policy até **35** caracteres; nome de address/addrgrp/service/service group até **79**; comentário de objeto até **255**
   (o de policy aceita 1023; aqui fica em 1000). O front limita os campos de nome (`maxLength`).
 - Regra: `nat` e `acao` gravados como 1/0; `desc` opcional (B8); interfaces sem o sufixo de alias.
 - Objeto: `mascara` (smallint) só para IP, `null` nos outros tipos (B9). `membros` gravado normalizado (`a, b`).
 - **Objeto no inventário (B14):** entra em `objetos` da Pai já na abertura (para aparecer no autocomplete), com
-  `origem = 'tarefa'` e `tarefa_id`. O `info` segue o formato do import (`set member a, b`, `set fqdn "x"`, `set subnet ip máscara`).
+  `origem = 'tarefa'`, `tarefa_id` e a `categoria` do tipo (T0 fase 3: `ip`/`fqdn`/`mac` = `endereco`, `addressGroup` =
+  `grupo_endereco`, `servico` = `servico`, `grupoServico` = `grupo_servico`; o `nome_hash` usa o espaço da categoria). O
+  `info` segue o formato do import (`set member a, b`, `set fqdn "x"`, `set subnet ip máscara`, `set macaddr "a" "b"`,
+  `TCP 8443 9000-9100`, `ICMP tipo 8`, `IP 47`).
   - `updateStatus` para `cancelado` apaga os objetos com aquele `tarefa_id` (da mesma Pai).
   - Voltar de `cancelado` para outro status **não recria** o objeto. Ele volta com o próximo import (se foi aplicado no firewall) ou com uma nova tarefa.
   - O import mantém os objetos de tarefas `aberto`/`em_andamento` e apaga os de tarefas concluídas ou canceladas (o import é a verdade do firewall).
@@ -331,7 +391,8 @@ usuário ativo → "você já tem uma conta" (tag `ja_tem_conta`, 1 por hora, `u
 | `update` | pai | `{ nome, novoNome, filha: uuid }` (`novoNome` = `nome` para trocar só a Filha) | `{ message, nome, filha, filhaAnterior, interfaces, objetos, tarefas }`. Nome e Filha numa transação (`atualizar_localidade`); se o nome muda, interfaces, objetos e tarefas acompanham (como o `rename`). 404 se a localidade não é da Pai; 409 se `novoNome` existe; 400 `filha_invalida`. Em qualquer erro **nada muda** (nem o nome, nem a Filha). Filha: 403. |
 | `rename` | pai | `{ oldName, newName }` | `{ message, interfaces, objetos, tarefas }` (quantas linhas mudaram); 409 se `newName` existe; 404 se `oldName` não existe |
 | `delete` | pai | `{ nome }` | `{ success, message, localidades, interfaces, objetos }` |
-| `import` | pai | `{ localidade, conteudo }` (texto do arquivo, até 4 MB) | `{ success, message, interfaces: string[], objetos: string[], objetosDeTarefaMantidos }` |
+| `import` | pai | `{ localidade, conteudo }` (texto do arquivo, até 4 MB) | `{ success, message, contagem: { interfaces, zonas, sdwan, enderecos, gruposEndereco, servicos, gruposServico, usuarios, gruposUsuario, regras }, importadoEm, objetosDeTarefaMantidos }` (T0: **só números**; nomes, inclusive de usuário, não voltam) |
+| `inventarioStatus` (T0) | pai, filha (admin, analista) | `{ localidade }` | `{ importadoEm, temServicos, temRegrasNomes }` (para o aviso da fase 2 no formulário de regra). Filha: só a localidade dela (`exigirLocalidade`); de outra Filha, de outra Pai ou inexistente: 404 |
 
 - `rename` chama `renomear_localidade` (uma transação): a localidade, as interfaces, os objetos e as tarefas recebidas pela Pai
   passam para o nome novo (B7). Interfaces/objetos órfãos que já tinham o nome novo (de renomes do código antigo) são apagados antes.
@@ -340,14 +401,38 @@ usuário ativo → "você já tem uma conta" (tag `ja_tem_conta`, 1 por hora, `u
 
 `import`:
 - 413 acima de 4 MB (o corpo de uma função na Vercel aceita 4,5 MB). O front confere antes de enviar.
-- `parseFortigateConfig` (ver abaixo). Nada reconhecível: 400, e nada é apagado.
-- **Uma ida ao banco, numa transação** (`importar_config_cifrado` desde a 010; antes `importar_config`, B12): confere que a localidade é da empresa logada (404 se não: S3),
-  apaga interfaces e objetos de import, mantém os objetos de tarefas abertas, insere tudo com `jsonb_array_elements`.
-  Se qualquer passo falhar, nada muda (testado ao vivo: um erro depois dos deletes deixou a localidade intacta).
+- `parseFortigateConfig` (ver abaixo). Nada reconhecível (sem interface, objeto nem nome de regra): 400 `vazio`, e nada é apagado.
+- **Uma ida ao banco, numa transação** (`importar_config_t0` desde a T0, migration 016; antes `importar_config_cifrado` (010) e
+  `importar_config`, B12): confere que a localidade é da empresa logada (404 se não: S3), apaga interfaces e objetos de import, mantém
+  os objetos de tarefas ainda não concluídas (`aberto`, `em_andamento`, `aguardando_cliente`), insere tudo com `jsonb_array_elements`
+  e grava `regras_nomes` e `importado_em` na localidade. Se qualquer passo falhar, nada muda.
+- O que é gravado (T0): interfaces com `tipo` (`interface | zona | sdwan`) e, nas zonas, `membros` (JSON cifrado: o arquivo não é
+  guardado, então a relação zona → membros fica gravada aqui); objetos com `categoria` (`endereco | grupo_endereco | servico |
+  grupo_servico | usuario | grupo_usuario`), nome e info cifrados e o `nome_hash` **por espaço de nomes** (`docs/cripto.md`);
+  `localidades.regras_nomes` (JSON cifrado; null sem nomes) e `importado_em`. O conteúdo do arquivo nunca vai para log.
 
-### Parser (`server/fortios/parser.js`, B13)
+### Parser (`server/fortios/parser.js`, B13 e T0)
 
-Um método só para `config system zone`, `config system interface`, `config firewall address` e `config firewall addrgrp`:
+Lê (T0) `config system zone`, `config system interface`, `config system sdwan`, `config firewall address`/`addrgrp`,
+`config firewall service custom`/`group`, `config user local`/`group` e as linhas `set name "..."` soltas (saída de
+`show firewall policy | grep "set name"`). Retorno: `{ interfaces: [{ nome, tipo, membros }], objetos: [{ nome, categoria, info }],
+regras, zonas, sdwan: { habilitado, zonas }, contagem }`.
+
+- **SD-WAN:** só com `set status enable` no nível da seção. Do sub-bloco `config members`, `set interface` e `set zone` (sem `set zone`
+  = `virtual-wan-link`, que o `show` omite). Cada zona SD-WAN vira `{ tipo: 'sdwan', membros }`; o resto do SD-WAN (`config zone`,
+  `health-check`, `service`) é ignorado. Membros de zona comum ou SD-WAN não entram como interface. Ordem: zonas, zonas SD-WAN,
+  interfaces.
+- **Endereços:** MAC (`set type mac`, um ou vários `set macaddr`) → `info = set macaddr "…" "…"`.
+- **Serviços:** `info` curto (`TCP 443`, `TCP 8443 9000-9100 · UDP 53`, `ICMP tipo 8`, `IP 47`, ou null). Os padrão (ALL, HTTPS…)
+  vêm do próprio `show`: nenhuma lista fixa no código. Grupo: `set member a, b`.
+- **Usuários:** lista de **permissão**: só `type` (usuário) e `member` (grupo; grupo sem membros entra). `passwd`, tokens, e-mail,
+  telefone e qualquer outro campo nunca chegam ao retorno.
+- **Nomes de regras:** só `set name` de profundidade zero (fora de toda seção); linha do prompt, `--More--` e backspaces ignorados;
+  sem repetição exata.
+- Unicidade por **espaço de nomes**: address + addrgrp, service + service group, user, user group (um address e um service `DNS`
+  entram os dois; dois address iguais: vale o primeiro).
+
+Um método só para todas as seções:
 a seção começa na linha que é exatamente o cabeçalho e termina no `end` do mesmo nível (sub-blocos aninhados são contados).
 Só `edit`/`next`/`end`/`config` em linha própria contam como estrutura, e uma string entre aspas que atravessa linhas é uma linha só:
 "end"/"next" em nomes (`backend-srv`) ou comentários não cortam nada. Nomes aceitam `\"` e `\\`. Interfaces e objetos são
@@ -358,14 +443,16 @@ deduplicados por nome (vale o primeiro). Diferenças em relação à fase 1, tod
 - `edit` dentro de sub-blocos de uma interface não vira interface, e só os `set` do próprio item contam;
 - seções repetidas (vários VDOMs) são todas lidas.
 
-O snapshot do config de exemplo da fase 1 não mudou.
+O snapshot do config de exemplo da fase 1 mudou na T0 só pelo formato do retorno (interfaces como objetos, `categoria` no lugar de
+`tipo`, `regras`/`sdwan`/`contagem`) e pelo serviço `HTTPS` que o arquivo já tinha e antes era descartado; os nomes e os `info` são os
+mesmos. Fixture da T0: `server/fortios/__fixtures__/config-t0.txt`.
 
 ## `POST /api/interfaces`
 
 | `type` | Papéis | Entrada | Saída |
 |---|---|---|---|
-| `list` | pai, filha | `{ localidade }` | `[{ nome, created_at }]` de `empresaDona` (sem `any`/`virtual-wan-link`; o front acrescenta). Filha: 404 se a localidade não for dela. |
-| `create` | pai | `{ localidade, nome }` | `{ success, message }`; 409 se já existe na localidade |
+| `list` | pai, filha | `{ localidade }` | `[{ nome, tipo: 'interface' \| 'zona' \| 'sdwan', membros: string[] }]` de `empresaDona`, na ordem gravada (zonas primeiro), `membros` decifrados (`[]` nas interfaces comuns; T0) (sem `any`; o front acrescenta). Filha: 404 se a localidade não for dela. |
+| `create` | pai | `{ localidade, nome }` | `{ success, message }` (`tipo` `interface`, o padrão da 016); 409 se já existe na localidade |
 | `rename` | pai | `{ localidade, oldName, newName }` | `{ message }`; 409 duplicado, 404 se não existe |
 | `delete` | pai | `{ localidade, nome }` | `{ success, message }` |
 
@@ -373,7 +460,7 @@ O snapshot do config de exemplo da fase 1 não mudou.
 
 | `type` | Papéis | Entrada | Saída |
 |---|---|---|---|
-| `list` | pai, filha | `{ localidade }` | `[{ nome, info }]` de `empresaDona` (autocomplete). Filha: 404 se a localidade não for dela. |
+| `list` | pai, filha | `{ localidade, categorias? }` (`categorias`: lista de `endereco \| grupo_endereco \| servico \| grupo_servico \| usuario \| grupo_usuario`, 1 a 6; outro valor = 400) | `[{ nome, info, categoria }]` de `empresaDona` (autocomplete; linhas anteriores à 016 = `endereco`). Filha: 404 se a localidade não for dela. |
 
 ---
 
@@ -403,7 +490,8 @@ o que fica legível, chaves e script: `docs/cripto.md`.
 - Toda escrita cifrada confere antes (uma vez por instância) a impressão das chaves em `cripto_chaves`: não confere ou não existe =
   500 `configuracao` e nada é gravado. Leituras não dependem disso.
 - Valor que não decifra: 500 `interno` com `requestId` (log `[cripto] falha ao decifrar <tabela>.<coluna> id=<id> kid=<kid>`, sem valor).
-- Duplicidade de objeto (`createObjeto`) e o upsert do import são pelo `nome_hash`; o e-mail (login, esqueci a senha, e-mail em uso) pelo
+- O upsert do import é pelo `nome_hash`; a duplicidade de objeto (`createObjeto`, T0 fase 3) decifra os nomes da localidade e compara
+  sem diferenciar maiúsculas. O e-mail (login, esqueci a senha, e-mail em uso) pelo
   `email_hash`. Linhas legadas (antes do backfill) continuam legíveis e são achadas pelo texto puro.
 - `createCliente` chama `criar_cliente_cifrado` (o servidor confere antes as linhas legadas sem diferenciar maiúsculas); `localidades.import`
   dá hash aos objetos legados da localidade (`garantirObjetosCifrados`) e chama `importar_config_cifrado`.
@@ -425,7 +513,20 @@ teste**) em `vitest.config.mjs`:
   texto puro, hash faltando, valor que não decifra e impressão diferente, `rotacionar` v1 → v2, `reindexar`, `decifrar-tudo`,
   `registrar-chaves` (nunca sobrescreve), `criar-administradora`.
 - `fortios/script.test.js`: snapshots do gerador HTML legado (congelado), **equivalência** `buildPolicyScript(dto) === scriptToText(HTML legado)` em todos os casos, escape (S8).
-- `fortios/parser.test.js`: snapshot do config de exemplo (inalterado desde a fase 1) e os casos do B13 (`backend-srv`, "end"/"next" em nomes e comentários de várias linhas, aspas escapadas, `set member` em várias linhas, iprange, seções ausentes, address6, sub-blocos, VDOMs, CRLF).
+- `fortios/parser.test.js`: snapshot do config de exemplo e do `config-t0.txt` (T0: serviços, usuários sem nenhuma credencial no
+  retorno, MAC, SD-WAN ligado/desligado/sem `set zone`, nomes de regras, espaços de nomes) e os casos do B13 (`backend-srv`, "end"/"next" em nomes e comentários de várias linhas, aspas escapadas, `set member` em várias linhas, iprange, seções ausentes, address6, sub-blocos, VDOMs, CRLF).
+- `actions/importacao-t0.test.js` (T0): import grava categorias, tipos e membros cifrados (varredura: nada sensível em texto puro,
+  nenhuma credencial nem decifrando), objetos de tarefa mantidos, `regras_nomes` cifrado, Filha 403, outra empresa 404,
+  `interfaces.list`/`objetos.list` (filtro de categorias) e `inventarioStatus`.
+- `actions/regra-inventario.test.js` (T0 fase 2): regra só com o inventário, nome de regra único, `verificarNome` (`regra`).
+- `actions/objetos-t0.test.js` (T0 fase 3): MAC (normalização, `membros` cifrado, inventário `endereco`, ciclo com a importação do
+  mesmo MAC), serviço (TCP com origem, UDP, SCTP, ICMP com e sem tipo, IP; `protocolo`/`porta` cifrados; `get` decifra; cancelar
+  tira do inventário; usado numa regra), grupos com membro inexistente ou de outra categoria (400), grupo contendo a si mesmo,
+  nome repetido por espaço (caixa diferente = 409, outro espaço aceita, chamado aberto 409 e cancelado libera), validação (MAC,
+  portas, faixas, protocolo, ICMP, IP, quebra de linha em cada campo) e mensagens em inglês.
+- `fortios/script.test.js`, bloco `buildObjetoScript (T0 fase 3)`: snapshots de MAC (um e vários), serviço TCP/UDP com origem/SCTP/
+  ICMP com e sem tipo/IP, grupo de serviços e o escape de `"` e `\` em nome, membros e comentário.
+- `src/lib/net.test.js`: MAC e portas, com o front e o servidor dando o mesmo resultado.
 - `auth.test.js`: sessão x reset, expiração, reset morre após troca de senha.
 - `http.test.js`: 405, 415, 400, 401, 403, 409, 500 sem vazar detalhe, `no-store`.
 - `segundo-plano.test.js`: com `waitUntil` a resposta não espera o e-mail; sem ele, espera.

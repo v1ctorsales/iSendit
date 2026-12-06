@@ -3,6 +3,8 @@ import path from 'node:path';
 import { describe, expect, it } from 'vitest';
 import { parseFortigateConfig } from './parser.js';
 
+const nomes = (r) => r.interfaces.map((i) => i.nome);
+
 /*
  * Config de exemplo com: zona (membros não viram interface), interface com alias e sub-bloco
  * "config ipv6", address subnet/fqdn/iprange/mac/sem info e addrgrp de várias linhas e sem membros.
@@ -12,6 +14,27 @@ const exemplo = fs
   .readFileSync(path.join(__dirname, '__fixtures__', 'config-exemplo.txt'), 'utf8')
   .replace(/\r\n/g, '\n');
 
+/** Retorno de um arquivo sem nada reconhecível. */
+const VAZIO = {
+  interfaces: [],
+  objetos: [],
+  regras: [],
+  zonas: [],
+  sdwan: { habilitado: false, zonas: [] },
+  contagem: {
+    interfaces: 0,
+    zonas: 0,
+    sdwan: 0,
+    enderecos: 0,
+    gruposEndereco: 0,
+    servicos: 0,
+    gruposServico: 0,
+    usuarios: 0,
+    gruposUsuario: 0,
+    regras: 0,
+  },
+};
+
 describe('parseFortigateConfig', () => {
   const resultado = parseFortigateConfig(exemplo);
 
@@ -20,12 +43,12 @@ describe('parseFortigateConfig', () => {
   });
 
   it('zonas entram primeiro e os membros de zona não viram interface', () => {
-    expect(resultado.interfaces.slice(0, 2)).toEqual(['ZONA_LAN', 'ZONA_DMZ']);
-    for (const membro of ['port3', 'port4', 'port5']) expect(resultado.interfaces).not.toContain(membro);
+    expect(nomes(resultado).slice(0, 2)).toEqual(['ZONA_LAN', 'ZONA_DMZ']);
+    for (const membro of ['port3', 'port4', 'port5']) expect(nomes(resultado)).not.toContain(membro);
   });
 
   it('alias vira sufixo no nome', () => {
-    expect(resultado.interfaces).toContain('port1 (alias: WAN1)');
+    expect(nomes(resultado)).toContain('port1 (alias: WAN1)');
   });
 
   it('addrgrp de várias linhas junta os membros; grupo sem membros é ignorado', () => {
@@ -39,7 +62,7 @@ describe('parseFortigateConfig', () => {
   });
 
   it('texto sem nada reconhecível', () => {
-    expect(parseFortigateConfig('qualquer coisa')).toEqual({ zonas: [], interfaces: [], objetos: [] });
+    expect(parseFortigateConfig('qualquer coisa')).toEqual(VAZIO);
   });
 });
 
@@ -60,8 +83,8 @@ describe('parseFortigateConfig: fase 2 (B13 e robustez)', () => {
       )
     );
     expect(r.objetos).toEqual([
-      { nome: 'GRP_APP', tipo: 'origem/destino', info: 'set member backend-srv, frontend' },
-      { nome: 'GRP_DEPOIS', tipo: 'origem/destino', info: 'set member db' },
+      { nome: 'GRP_APP', categoria: 'grupo_endereco', info: 'set member backend-srv, frontend' },
+      { nome: 'GRP_DEPOIS', categoria: 'grupo_endereco', info: 'set member db' },
     ]);
   });
 
@@ -88,7 +111,7 @@ describe('parseFortigateConfig: fase 2 (B13 e robustez)', () => {
       )
     );
     expect(r.zonas).toEqual(['backend', 'weekend']);
-    expect(r.interfaces).toEqual(['backend', 'weekend', 'port9']);
+    expect(nomes(r)).toEqual(['backend', 'weekend', 'port9']);
   });
 
   it('comentário de várias linhas com "end" e "next" sozinhos numa linha', () => {
@@ -129,7 +152,7 @@ describe('parseFortigateConfig: fase 2 (B13 e robustez)', () => {
         'end'
       )
     );
-    expect(r.objetos[0]).toEqual({ nome: 'SRV "A"', tipo: 'origem/destino', info: 'set fqdn "a.com"' });
+    expect(r.objetos[0]).toEqual({ nome: 'SRV "A"', categoria: 'endereco', info: 'set fqdn "a.com"' });
     expect(r.objetos[1].info).toBe(String.raw`set member SRV "A", x\y`);
   });
 
@@ -169,12 +192,16 @@ describe('parseFortigateConfig: fase 2 (B13 e robustez)', () => {
       cfg('config firewall addrgrp', '    edit "G"', '        set member "a"', '    next', 'end')
     );
     expect(soAddrgrp).toEqual({
-      zonas: [],
-      interfaces: [],
-      objetos: [{ nome: 'G', tipo: 'origem/destino', info: 'set member a' }],
+      ...VAZIO,
+      objetos: [{ nome: 'G', categoria: 'grupo_endereco', info: 'set member a' }],
+      contagem: { ...VAZIO.contagem, gruposEndereco: 1 },
     });
     const soInterface = parseFortigateConfig(cfg('config system interface', '    edit "port1"', '    next', 'end'));
-    expect(soInterface).toEqual({ zonas: [], interfaces: ['port1'], objetos: [] });
+    expect(soInterface).toEqual({
+      ...VAZIO,
+      interfaces: [{ nome: 'port1', tipo: 'interface', membros: [] }],
+      contagem: { ...VAZIO.contagem, interfaces: 1 },
+    });
   });
 
   it('address6 e addrgrp6 não se confundem com address e addrgrp', () => {
@@ -213,7 +240,7 @@ describe('parseFortigateConfig: fase 2 (B13 e robustez)', () => {
         'end'
       )
     );
-    expect(r.interfaces).toEqual(['port1 (alias: WAN)', 'port2']);
+    expect(nomes(r)).toEqual(['port1 (alias: WAN)', 'port2']);
   });
 
   it('deduplica interfaces e objetos por nome (vale o primeiro) e lê seções repetidas (VDOMs)', () => {
@@ -244,7 +271,7 @@ describe('parseFortigateConfig: fase 2 (B13 e robustez)', () => {
         'end'
       )
     );
-    expect(r.interfaces).toEqual(['port1', 'port2']);
+    expect(nomes(r)).toEqual(['port1', 'port2']);
     expect(r.objetos.map((o) => [o.nome, o.info])).toEqual([
       ['A', 'set subnet 10.0.0.1 255.255.255.255'],
       ['B', 'set fqdn "b.com"'],
@@ -263,6 +290,213 @@ describe('parseFortigateConfig: fase 2 (B13 e robustez)', () => {
     );
     const lf = parseFortigateConfig(texto);
     expect(parseFortigateConfig(texto.replace(/\n/g, '\r\n'))).toEqual(lf);
-    expect(lf.objetos).toEqual([{ nome: 'backend-pool', tipo: 'origem/destino', info: 'set member backend-srv' }]);
+    expect(lf.objetos).toEqual([{ nome: 'backend-pool', categoria: 'grupo_endereco', info: 'set member backend-srv' }]);
+  });
+});
+
+describe('parseFortigateConfig: T0 (serviços, usuários, MAC, SD-WAN e nomes de regras)', () => {
+  const t0 = fs.readFileSync(path.join(__dirname, '__fixtures__', 'config-t0.txt'), 'utf8').replace(/\r\n/g, '\n');
+  const r = parseFortigateConfig(t0);
+  const objeto = (categoria, nome) => r.objetos.find((o) => o.categoria === categoria && o.nome === nome);
+  const cfg = (...linhas) => linhas.join('\n');
+
+  it('saída completa', () => {
+    expect(r).toMatchSnapshot();
+  });
+
+  it('serviços e grupos de serviço com info; os padrão (ALL, HTTPS) entram porque vêm do arquivo', () => {
+    expect(objeto('servico', 'ALL').info).toBe('IP');
+    expect(objeto('servico', 'HTTPS').info).toBe('TCP 443');
+    expect(objeto('servico', 'DNS').info).toBe('TCP 53 · UDP 53');
+    expect(objeto('servico', 'PING').info).toBe('ICMP tipo 8');
+    expect(objeto('servico', 'GRE').info).toBe('IP 47');
+    expect(objeto('servico', 'APP_8443').info).toBe('TCP 8443 9000-9100 · UDP 5000');
+    expect(objeto('grupo_servico', 'Web Access').info).toBe('set member HTTPS, DNS');
+    expect(r.contagem).toMatchObject({ servicos: 6, gruposServico: 1 });
+  });
+
+  it('serviço sem nada reconhecível: info null; nenhum serviço fixo no código', () => {
+    const s = parseFortigateConfig(
+      cfg('config firewall service custom', '    edit "PROXY"', '        set protocol HTTP', '    next', 'end')
+    );
+    expect(s.objetos).toEqual([{ nome: 'PROXY', categoria: 'servico', info: null }]);
+    expect(parseFortigateConfig(cfg('config firewall address', '    edit "A"', '    next', 'end')).objetos).toEqual([
+      { nome: 'A', categoria: 'endereco', info: null },
+    ]);
+  });
+
+  it('usuários e grupos importados sem nenhuma credencial', () => {
+    expect(objeto('usuario', 'joao.silva')).toEqual({ nome: 'joao.silva', categoria: 'usuario', info: 'password' });
+    expect(objeto('usuario', 'maria.ldap').info).toBe('ldap');
+    expect(objeto('grupo_usuario', 'VPN_USERS').info).toBe('set member joao.silva, maria.ldap');
+    // Grupo sem membros locais (FSSO/RADIUS) entra.
+    expect(objeto('grupo_usuario', 'FSSO_GRUPO')).toEqual({
+      nome: 'FSSO_GRUPO',
+      categoria: 'grupo_usuario',
+      info: null,
+    });
+    const json = JSON.stringify(r);
+    for (const proibido of [
+      'ENC',
+      'passwd',
+      'SH2c3VwZXJzZWNyZXRhLXNlbmhhLWRvLWpvYW8=',
+      'fortitoken',
+      'FTKMOB',
+      'joao@example.com',
+      '+5511999990000',
+      'LDAP_CORP',
+      'fsso-service',
+    ]) {
+      expect(json).not.toContain(proibido);
+    }
+  });
+
+  it('MAC: categoria endereco, um ou vários MACs', () => {
+    expect(objeto('endereco', 'IMPRESSORAS').info).toBe('set macaddr "00:11:22:33:44:55" "00:11:22:33:44:66"');
+    expect(objeto('endereco', 'NOTEBOOK_TI').info).toBe('set macaddr "aa:bb:cc:dd:ee:ff"');
+  });
+
+  it('SD-WAN habilitado: membros saem da lista, a zona entra com tipo sdwan; sem set zone = virtual-wan-link', () => {
+    expect(r.sdwan).toEqual({ habilitado: true, zonas: ['virtual-wan-link', 'SDWAN-INET'] });
+    expect(r.interfaces.filter((i) => i.tipo !== 'interface')).toEqual([
+      { nome: 'ZONA_LAN', tipo: 'zona', membros: ['port3', 'port4'] },
+      { nome: 'virtual-wan-link', tipo: 'sdwan', membros: ['port1'] },
+      { nome: 'SDWAN-INET', tipo: 'sdwan', membros: ['port2'] },
+    ]);
+    expect(nomes(r)).toEqual([
+      'ZONA_LAN',
+      'virtual-wan-link',
+      'SDWAN-INET',
+      'port5 (alias: DMZ)',
+      'ssl.root (alias: SSL VPN interface)',
+    ]);
+    expect(r.contagem).toMatchObject({ interfaces: 2, zonas: 1, sdwan: 2 });
+  });
+
+  it('SD-WAN desabilitado ou ausente: nenhuma zona SD-WAN e nenhum membro removido', () => {
+    const interfaces = cfg(
+      'config system interface',
+      '    edit "wan1"',
+      '    next',
+      '    edit "wan2"',
+      '    next',
+      'end'
+    );
+    const sdwan = (status) =>
+      cfg(
+        'config system sdwan',
+        ...(status ? [`    set status ${status}`] : []),
+        '    config members',
+        '        edit 1',
+        '            set interface "wan1"',
+        '        next',
+        '        edit 2',
+        '            set interface "wan2"',
+        '            set zone "INET"',
+        '        next',
+        '    end',
+        'end',
+        interfaces
+      );
+    for (const texto of [sdwan('disable'), sdwan(null), interfaces]) {
+      const x = parseFortigateConfig(texto);
+      expect(x.sdwan).toEqual({ habilitado: false, zonas: [] });
+      expect(x.interfaces).toEqual([
+        { nome: 'wan1', tipo: 'interface', membros: [] },
+        { nome: 'wan2', tipo: 'interface', membros: [] },
+      ]);
+    }
+    const ligado = parseFortigateConfig(sdwan('enable'));
+    expect(nomes(ligado)).toEqual(['virtual-wan-link', 'INET']);
+  });
+
+  it('SD-WAN: status dentro de um sub-bloco não liga a seção', () => {
+    const x = parseFortigateConfig(
+      cfg(
+        'config system sdwan',
+        '    config health-check',
+        '        edit "h"',
+        '            set status enable',
+        '        next',
+        '    end',
+        '    config members',
+        '        edit 1',
+        '            set interface "wan1"',
+        '        next',
+        '    end',
+        'end'
+      )
+    );
+    expect(x.sdwan.habilitado).toBe(false);
+  });
+
+  it('nomes de regras: só os do grep; set name do SD-WAN fora; prompt e --More-- ignorados; aspas escapadas', () => {
+    expect(r.regras).toEqual(['LAN_PARA_INTERNET', 'DMZ_WEB', 'Regra "com aspas"']);
+    expect(r.regras).not.toContain('SDWAN_REGRA_NAO_E_POLICY');
+    expect(r.contagem.regras).toBe(3);
+  });
+
+  it('nomes de regras: set name dentro de config firewall policy (show completo) não conta', () => {
+    const x = parseFortigateConfig(
+      cfg(
+        'config firewall policy',
+        '    edit 1',
+        '        set name "DENTRO"',
+        '    next',
+        'end',
+        '    set name "SOLTO"'
+      )
+    );
+    expect(x.regras).toEqual(['SOLTO']);
+  });
+
+  it('nomes de regras: --More-- apagado com backspaces na mesma linha', () => {
+    const x = parseFortigateConfig(`    set name "A"
+--More--${''.repeat(8)}        set name "B"
+`);
+    expect(x.regras).toEqual(['A', 'B']);
+  });
+
+  it('address e service com o mesmo nome entram os dois; dois address iguais: vale o primeiro', () => {
+    expect(objeto('endereco', 'DNS').info).toBe('set subnet 10.20.0.53 255.255.255.255');
+    expect(objeto('servico', 'DNS').info).toBe('TCP 53 · UDP 53');
+    expect(r.objetos.filter((o) => o.nome === 'REDE_LAN')).toEqual([
+      { nome: 'REDE_LAN', categoria: 'endereco', info: 'set subnet 10.10.0.0 255.255.255.0' },
+    ]);
+  });
+
+  it('address e addrgrp dividem o espaço de nomes (vale o primeiro); usuário e grupo de usuário não', () => {
+    const x = parseFortigateConfig(
+      cfg(
+        'config firewall address',
+        '    edit "X"',
+        '        set fqdn "x.com"',
+        '    next',
+        'end',
+        'config firewall addrgrp',
+        '    edit "X"',
+        '        set member "a"',
+        '    next',
+        'end',
+        'config user local',
+        '    edit "Y"',
+        '        set type password',
+        '    next',
+        'end',
+        'config user group',
+        '    edit "Y"',
+        '    next',
+        'end'
+      )
+    );
+    expect(x.objetos.map((o) => [o.categoria, o.nome])).toEqual([
+      ['endereco', 'X'],
+      ['usuario', 'Y'],
+      ['grupo_usuario', 'Y'],
+    ]);
+  });
+
+  it('CRLF dá o mesmo resultado', () => {
+    expect(parseFortigateConfig(t0.replace(/\n/g, '\r\n'))).toEqual(r);
   });
 });

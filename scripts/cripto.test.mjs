@@ -252,6 +252,58 @@ describe('tarefa_mensagens (migration 011)', () => {
   });
 });
 
+describe('inventário T0 (migration 016)', () => {
+  const cif = (tabela, coluna, valor) => cripto.cifrar(valor, { tabela, coluna });
+
+  it('verificar, backfill, rotacionar, reindexar e decifrar-tudo cobrem membros, regras_nomes e objetos por espaço', async () => {
+    db.tabelas.interfaces = [
+      { id: 50, nome: 'ZONA', tipo: 'zona', membros: cif('interfaces', 'membros', '["port1","port2"]') },
+      { id: 51, nome: 'port3', tipo: 'interface', membros: null },
+    ];
+    db.tabelas.localidades = [
+      { id: 60, nome: 'M', empresa: PAI, regras_nomes: cif('localidades', 'regras_nomes', '["REGRA_SECRETA"]') },
+    ];
+    db.tabelas.objetos.push(
+      cifrarLinha('objetos', {
+        id: 12,
+        nome: 'DNS',
+        info: 'TCP 53',
+        categoria: 'servico',
+        localidade: 'M',
+        empresa: PAI,
+      })
+    );
+    const v = await verificar({ supabase: db, cripto });
+    expect(v.tabelas.interfaces.colunas.membros).toMatchObject({ textoPuro: 0, falhas: 0, cifrados: { v1: 1 } });
+    expect(v.tabelas.localidades.colunas.regras_nomes).toMatchObject({ textoPuro: 0, cifrados: { v1: 1 } });
+    expect(v.tabelas.tasks.colunas.protocolo).toMatchObject({ textoPuro: 0 });
+    // O hash do serviço é o do espaço "servico": não acusa diferença.
+    expect(v.tabelas.objetos.hashDiferente).toBe(0);
+    expect(JSON.stringify(v)).not.toContain('REGRA_SECRETA');
+
+    const b = await backfill({ supabase: db, cripto, aplicar: true });
+    expect(b.interfaces).toMatchObject({ linhas: 2, linhasAlteradas: 0 });
+    expect(b.localidades).toMatchObject({ linhas: 1, linhasAlteradas: 0 });
+
+    const comV2 = criarCripto({ ...cripto.config, ativa: 'v2' });
+    const r = await rotacionar({ supabase: db, cripto: comV2, aplicar: true });
+    expect([r.interfaces.linhasAlteradas, r.localidades.linhasAlteradas]).toEqual([1, 1]);
+    expect(decifrarLinha('localidades', db.linhas('localidades')[0]).regras_nomes).toBe('["REGRA_SECRETA"]');
+
+    // Troca da chave de índice: o serviço ganha o hash novo NO ESPAÇO dele.
+    const nova = criarCripto({ ...cripto.config, indice: randomBytes(32), indiceAnterior: cripto.config.indice });
+    await registrarChaves({ supabase: db, cripto: nova, aplicar: true, trocarIndice: true });
+    await reindexar({ supabase: db, cripto: nova, aplicar: true });
+    const dns = db.linhas('objetos').find((o) => o.id === 12);
+    expect(dns.nome_hash).toBe(nova.indiceObjeto(PAI, 'servico:DNS'));
+    expect((await verificar({ supabase: db, cripto: nova })).tabelas.objetos.hashDiferente).toBe(0);
+
+    const d = await decifrarTudo({ supabase: db, cripto: comV2 });
+    expect(d.interfaces.colunas).toEqual({ membros: 1 });
+    expect(d.localidades.colunas).toEqual({ regras_nomes: 1 });
+  });
+});
+
 describe('rotação, reindexação e reversão', () => {
   it('rotacionar leva tudo de v1 para v2 e continua decifrando', async () => {
     await backfill({ supabase: db, cripto, aplicar: true });

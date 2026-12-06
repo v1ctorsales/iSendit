@@ -32,6 +32,7 @@ import { assinarConvite, assinarReset } from '../auth.js';
 import { cifrarLinha } from '../campos-cifrados.js';
 import { esquecerConferencia } from '../cripto.js';
 import { perfisDaAcao } from '../http.js';
+import { inventariosDeRegra } from '../test/inventario-regra.js';
 import { chamar } from '../test/chamar.js';
 import { claro, linhasCriptoChaves, textoPuroNoBanco } from '../test/cripto-banco.js';
 import { proprietariosDe, tokenDe, usuario } from '../test/usuarios.js';
@@ -112,8 +113,8 @@ beforeEach(() => {
       { id: 10, nome: 'MATRIZ', empresa: PAI_A, filha_uuid: FILHA_A },
       { id: 11, nome: 'MATRIZ', empresa: PAI_B, filha_uuid: FILHA_B },
     ],
-    interfaces: [{ id: 20, nome: 'port1', localidade: 'MATRIZ', empresa: PAI_A }],
-    objetos: [],
+    // T0 fase 2: a regra só com o que existe no inventário (port1, all, HTTPS e SSH nas duas MATRIZ).
+    ...inventariosDeRegra([PAI_A, 'MATRIZ'], [PAI_B, 'MATRIZ']),
     tasks: [
       {
         id: 1,
@@ -160,8 +161,18 @@ const novoUsuario = {
 describe('perfis por ação', () => {
   // Ações autenticadas que o Analista pode chamar; todo o resto autenticado é só de Admin (padrão).
   const ANALISTA = {
-    tasks: ['list', 'get', 'mensagens', 'enviarMensagem', 'marcarLida', 'updateStatus', 'createRegra', 'createObjeto'],
-    localidades: ['list'],
+    tasks: [
+      'list',
+      'get',
+      'mensagens',
+      'enviarMensagem',
+      'marcarLida',
+      'updateStatus',
+      'createRegra',
+      'createObjeto',
+      'verificarNome',
+    ],
+    localidades: ['list', 'inventarioStatus'],
     interfaces: ['list'],
     objetos: ['list'],
     account: ['me', 'updatePreferencias', 'updateMeusDados', 'changePassword'],

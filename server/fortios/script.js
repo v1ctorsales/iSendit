@@ -8,6 +8,8 @@
  * - itens vazios de lista ("a,,b") são descartados em vez de virar `""`;
  * - o script de address group não começa mais com uma linha em branco.
  * Quebras de linha e caracteres de controle nunca chegam aqui: a validação (zod) recusa com 400.
+ *
+ * T0 fase 3: MAC, serviço e grupo de serviços seguem o mesmo formato (edit/set com 4 espaços, next/end na coluna 0).
  */
 
 const IND = '    ';
@@ -78,9 +80,84 @@ export function buildPolicyScript({
   );
 }
 
-/** Script de objeto: `ip` (address subnet), `fqdn` (address fqdn) ou `addressGroup` (addrgrp). */
-export function buildObjetoScript({ formType, nomeObj, ip, masc, fqdn, membros, desc }) {
+/** Protocolos de `firewall service custom` com faixa de portas, e a chave do FortiOS de cada um. */
+export const CHAVE_PORTRANGE = Object.freeze({ TCP: 'tcp-portrange', UDP: 'udp-portrange', SCTP: 'sctp-portrange' });
+
+/**
+ * Faixas de destino com a de origem (`destino:origem`, a mesma origem em todas), como vão para o `*-portrange`:
+ * `faixasDoServico('8443 9000-9100', '1024-2000')` → `'8443:1024-2000 9000-9100:1024-2000'`. As portas já vêm
+ * validadas (números e faixas): não vão entre aspas.
+ */
+export function faixasDoServico(portas, portaOrigem) {
+  const origem = String(portaOrigem ?? '').trim();
+  return String(portas ?? '')
+    .split(/\s+/)
+    .filter(Boolean)
+    .map((p) => (origem ? `${p}:${origem}` : p))
+    .join(' ');
+}
+
+/**
+ * Script de objeto: `ip` (address subnet), `fqdn` (address fqdn), `mac` (address type mac), `addressGroup` (addrgrp),
+ * `servico` (service custom) ou `grupoServico` (service group). Os campos já vêm validados e normalizados pelo schema
+ * (MACs em minúsculas, portas como números e faixas, protocolo da lista).
+ */
+export function buildObjetoScript({
+  formType,
+  nomeObj,
+  ip,
+  masc,
+  fqdn,
+  membros,
+  macs,
+  protocolo,
+  portas,
+  portaOrigem,
+  icmpTipo,
+  protocoloNumero,
+  desc,
+}) {
   const comentario = (desc ?? '').trim() !== '' && `${IND}set comment ${aspas(desc)}`;
+
+  if (formType === 'mac') {
+    return linhas(
+      'config firewall address',
+      `${IND}edit ${aspas(nomeObj)}`,
+      `${IND}set type mac`,
+      `${IND}set macaddr ${varios(macs)}`,
+      comentario,
+      'next',
+      'end'
+    );
+  }
+
+  if (formType === 'servico') {
+    const chave = CHAVE_PORTRANGE[protocolo];
+    const icmp = String(icmpTipo ?? '').trim();
+    return linhas(
+      'config firewall service custom',
+      `${IND}edit ${aspas(nomeObj)}`,
+      chave && `${IND}set ${chave} ${faixasDoServico(portas, portaOrigem)}`,
+      protocolo === 'ICMP' && `${IND}set protocol ICMP`,
+      protocolo === 'ICMP' && icmp !== '' && `${IND}set icmptype ${icmp}`,
+      protocolo === 'IP' && `${IND}set protocol IP`,
+      protocolo === 'IP' && `${IND}set protocol-number ${String(protocoloNumero).trim()}`,
+      comentario,
+      'next',
+      'end'
+    );
+  }
+
+  if (formType === 'grupoServico') {
+    return linhas(
+      'config firewall service group',
+      `${IND}edit ${aspas(nomeObj)}`,
+      `${IND}set member ${varios(membros)}`,
+      comentario,
+      'next',
+      'end'
+    );
+  }
 
   if (formType === 'fqdn') {
     return linhas(

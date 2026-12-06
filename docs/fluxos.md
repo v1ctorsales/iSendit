@@ -240,3 +240,52 @@ Sem responsável, o status não muda: Select desabilitado com "Defina um respons
 servidor, updateStatus = 422 sem_responsavel (só comentar continua livre).
 Rebaixar o Admin do cliente para Analista: sai de responsável dos chamados do cliente. Remover o usuário: FK set null.
 ```
+
+## 22. Importação do FortiGate (T0, migration 016)
+```
+Configurações > Clientes > localidade > Importar config  ("Última importação: …" de inventarioStatus)
+  cliente roda no console: show system zone/interface/sdwan, firewall address/addrgrp, service custom/group,
+  user local/group e show firewall policy | grep "set name" (src/config/fortigate.js) → .txt
+  → POST /api/localidades {type:'import', localidade, conteudo}
+    → parseFortigateConfig: zonas (+ membros), SD-WAN habilitado (membros saem da lista; sem set zone = virtual-wan-link),
+       interfaces, endereços (MAC), addrgrp, serviços (info curto), grupos de serviço, usuários e grupos (só type/member:
+       nenhuma senha), nomes de regras (set name de profundidade zero)
+    → cifrarLinha: nome/info dos objetos (nome_hash por espaço de nomes), membros das zonas e regras_nomes (JSON cifrado)
+    → importar_config_t0 (uma transação; mantém objetos de tarefas não concluídas; importado_em = now())
+  ← { contagem, importadoEm, objetosDeTarefaMantidos } (só números) → quadro por categoria; aviso âmbar sem serviços ou
+     sem nomes de regras; invalida interfaces, objetos e inventário da localidade
+Seção Interfaces: zona e zona SD-WAN com selo (InterfaceBadge) e os membros no tooltip. O arquivo não é guardado.
+```
+
+## 23. Cliente abre uma regra só com o que existe no firewall (T0 fase 2)
+```
+Enviar regra → localidade → interfaces (any + as da localidade, zonas com selo e membros), objetos (inventário, 5 min;
+  volta ao focar a janela) e inventarioStatus
+  temServicos = false → aviso "precisa ser reimportada" e envio desabilitado (a Administradora vê o aviso com "Importar"
+  no painel da localidade)
+  campos restritos (ChipsInput allowFreeText=false): endereço origem/destino (destino sem MAC), serviço, usuários, grupos;
+  digitar filtra sem diferenciar maiúsculas, entra o nome do inventário; o que não existe fica no campo com o aviso
+  endereço/serviço não encontrado → "Abrir Enviar objeto" em aba nova (/objetos?localidade=&tipo=ip|servico&nome=)
+  nome (35, contador) → 300 ms → POST /api/tasks {type:'verificarNome', localidade, espaco:'regra', nome}
+     → { livre } | { livre: false, motivo: firewall | chamado } → mensagem no campo e envio bloqueado
+  enviar → POST {type:'createRegra', …} → 409 inventario_desatualizado | 409 nome_duplicado | 400 objeto_inexistente | 200
+```
+
+## 24. Cliente pede um objeto: MAC, serviço ou grupo de serviços (T0 fase 3)
+```
+Enviar objeto (/objetos?localidade=&tipo=&nome= pré-preenche; o link "Abrir Enviar objeto" da regra manda tipo=ip|servico)
+  tipo em dois grupos: Endereços (IP/Subnet, FQDN, MAC, Grupo) | Serviços (Serviço, Grupo); trocar mantém nome, localidade,
+  comentário e observação (trocar entre os dois grupos limpa os membros)
+  nome (79, contador) → 300 ms → POST /api/tasks {type:'verificarNome', localidade, espaco:'endereco'|'servico', nome}
+     → { livre } | { livre: false, motivo } → "Já existe um objeto com este nome neste firewall." e envio bloqueado
+  MAC: chips (aa:bb:… ou AA-BB-…, normalizados), até 50
+  Serviço: protocolo TCP|UDP|SCTP|ICMP|IP; portas de destino (até 16) + origem opcional | tipo ICMP | número do protocolo
+  Grupo de serviços / de endereços: ChipsInput restrito ao inventário (useObjetos; servico+grupo_servico | endereco+grupo_endereco)
+  enviar → POST {type:'createObjeto', formType: mac|servico|grupoServico|…, …}
+    → 400 validação → 404 localidade → 409 nome_duplicado (mesmo espaço, sem diferenciar maiúsculas: inventário e chamados
+      não concluídos) → 400 objeto_inexistente (membro fora do inventário)
+    → script (address type mac | service custom | service group) → tasks (protocolo/porta/membros cifrados)
+    → objetos (origem 'tarefa', categoria do tipo) → e-mail para a Administradora (tipo no assunto, campos do tipo)
+  ← "Chamado #N enviado!"; invalida tarefas, objetos da localidade e as verificações de nome
+Cancelar o chamado tira o objeto do inventário (tarefa_id); a próxima importação substitui o de um chamado aplicado.
+```

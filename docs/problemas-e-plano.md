@@ -46,6 +46,7 @@ Cada item aponta arquivo:linha. A severidade considera produção com vários te
 | B19 | ✅ **Resolvido (backend fases 2 e 3):** `tasks.list` com keyset (`cursor`), `limite` (20/50), filtro por `status`, `busca` e contagens por status; no front, `useInfiniteQuery` com "Carregar mais", chips pelas contagens do servidor e busca com debounce. ~~Só as 10 últimas tarefas, sem paginação, filtro ou busca.~~ | `getTasks*.js` |
 | B20 | `ShootingStars.css` aplica `body{overflow:hidden}` global (compensado com `!important`). | `ShootingStars.css:1` |
 | B21 | Labels de ResetPassword apontam para ids errados. Ids duplicados nas abas do Form. | |
+| B22 | Nome de regra único (T0 fase 2): a checagem (`situacaoDoNomeRegra`) e o insert não são uma transação nem há índice único. Dois envios simultâneos com o mesmo nome na mesma localidade podem passar os dois. Aceito nesta entrega (raro: o formulário já avisa em tempo real). Correção futura: função SQL com `for update` na localidade, ou índice único parcial por `(empresa_destino_uuid, localidade, lower(nome))` nos chamados abertos de regra. O mesmo vale para o nome de objeto (T0 fase 3, `situacaoDoNomeObjeto`): a correção seria o índice por `(empresa_destino_uuid, localidade, espaço, lower(nome))`. | `server/regra-inventario.js`, `server/actions/tasks.js` |
 
 ## 🟡 Responsividade e UX
 - Nenhum breakpoint efetivo (media query vazia). Larguras fixas de 490-600px. A sidebar fixa ocupa 20% sem compensar o conteúdo. As tabelas não rolam nem viram cards. Os modais têm 600px.

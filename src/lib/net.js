@@ -1,5 +1,6 @@
 /**
- * Validação de endereços usada nos formulários (só no cliente; o backend ainda não valida).
+ * Validação de endereços, MACs e portas usada nos formulários. O servidor valida de novo (server/net.js e o schema de
+ * createObjeto); os testes conferem que as regras de MAC e porta são as mesmas.
  */
 
 const OCTET = '(?:25[0-5]|2[0-4]\\d|1\\d\\d|[1-9]?\\d)';
@@ -12,7 +13,9 @@ export function isIPv4(value) {
 
 /** true para um prefixo de máscara de 0 a 32 (número ou string, com ou sem "/"). */
 export function isPrefix(value) {
-  const text = String(value ?? '').trim().replace(/^\//, '');
+  const text = String(value ?? '')
+    .trim()
+    .replace(/^\//, '');
   if (!/^\d{1,2}$/.test(text)) return false;
   const n = Number(text);
   return n >= 0 && n <= 32;
@@ -57,3 +60,32 @@ export function isFqdn(value) {
   if (!text || text.length > 253) return false;
   return text.split('.').every((label) => LABEL_RE.test(label));
 }
+
+/**
+ * MAC → `aa:bb:cc:dd:ee:ff` (minúsculas, com `:`) ou null. Aceita `:` ou `-` (o mesmo em todo o endereço). Espelha
+ * `normalizarMac` de server/net.js (o servidor confere de novo).
+ */
+export function normalizarMac(value) {
+  const text = String(value ?? '').trim();
+  if (!/^[0-9a-f]{2}([:-])[0-9a-f]{2}(\1[0-9a-f]{2}){4}$/i.test(text)) return null;
+  return text.toLowerCase().replace(/-/g, ':');
+}
+
+/** Porta ou faixa (`443`, `1000-2000`) válida? `min` = 1 no destino, 0 na origem; até 65535; início ≤ fim. */
+export function isFaixaDePorta(value, { min = 1 } = {}) {
+  const r = /^(\d{1,5})(?:-(\d{1,5}))?$/.exec(String(value ?? '').trim());
+  if (!r) return false;
+  const inicio = Number(r[1]);
+  const fim = r[2] === undefined ? inicio : Number(r[2]);
+  return inicio >= min && fim <= 65535 && inicio <= fim;
+}
+
+/** "443 8443, 9000-9100" → ['443', '8443', '9000-9100'] (espaço, vírgula ou ponto e vírgula separam). */
+export function separarPortas(value) {
+  return String(value ?? '')
+    .split(/[\s,;]+/)
+    .filter(Boolean);
+}
+
+/** Número de 0 a 255 (tipo ICMP, número do protocolo IP). */
+export const isByte = (value) => /^\d{1,3}$/.test(String(value ?? '').trim()) && Number(value) <= 255;

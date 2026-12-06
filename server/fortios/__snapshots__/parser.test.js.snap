@@ -2,64 +2,278 @@
 
 exports[`parseFortigateConfig > saída completa 1`] = `
 {
+  "contagem": {
+    "enderecos": 6,
+    "gruposEndereco": 3,
+    "gruposServico": 0,
+    "gruposUsuario": 0,
+    "interfaces": 4,
+    "regras": 0,
+    "sdwan": 0,
+    "servicos": 1,
+    "usuarios": 0,
+    "zonas": 2,
+  },
   "interfaces": [
-    "ZONA_LAN",
-    "ZONA_DMZ",
-    "port1 (alias: WAN1)",
-    "port2 (alias: WAN2)",
-    "LAN",
-    "ssl.root (alias: SSL VPN interface)",
+    {
+      "membros": [
+        "port3",
+        "port4",
+      ],
+      "nome": "ZONA_LAN",
+      "tipo": "zona",
+    },
+    {
+      "membros": [
+        "port5",
+      ],
+      "nome": "ZONA_DMZ",
+      "tipo": "zona",
+    },
+    {
+      "membros": [],
+      "nome": "port1 (alias: WAN1)",
+      "tipo": "interface",
+    },
+    {
+      "membros": [],
+      "nome": "port2 (alias: WAN2)",
+      "tipo": "interface",
+    },
+    {
+      "membros": [],
+      "nome": "LAN",
+      "tipo": "interface",
+    },
+    {
+      "membros": [],
+      "nome": "ssl.root (alias: SSL VPN interface)",
+      "tipo": "interface",
+    },
   ],
   "objetos": [
     {
+      "categoria": "endereco",
       "info": "set subnet 10.20.0.15 255.255.255.255",
       "nome": "SRV_ERP",
-      "tipo": "origem/destino",
     },
     {
+      "categoria": "endereco",
       "info": "set subnet 10.30.0.0 255.255.255.0",
       "nome": "REDE_FILIAL_RJ",
-      "tipo": "origem/destino",
     },
     {
+      "categoria": "endereco",
       "info": "set fqdn "portal.exemplo.com.br"",
       "nome": "SITE_PORTAL",
-      "tipo": "origem/destino",
     },
     {
+      "categoria": "endereco",
       "info": "set start-ip 10.20.0.100 set end-ip 10.20.0.200",
       "nome": "FAIXA_DHCP",
-      "tipo": "origem/destino",
     },
     {
+      "categoria": "endereco",
       "info": "set macaddr "aa:bb:cc:dd:ee:ff"",
       "nome": "NOTEBOOK_TI",
-      "tipo": "origem/destino",
     },
     {
+      "categoria": "endereco",
       "info": null,
       "nome": "SEM_INFO",
-      "tipo": "origem/destino",
     },
     {
+      "categoria": "grupo_endereco",
       "info": "set member SRV_ERP, SITE_PORTAL",
       "nome": "GRP_SERVIDORES",
-      "tipo": "origem/destino",
     },
     {
+      "categoria": "grupo_endereco",
       "info": "set member REDE_FILIAL_RJ, FAIXA_DHCP, SRV_ERP, NOTEBOOK_TI",
       "nome": "GRP_GRANDE",
-      "tipo": "origem/destino",
     },
     {
+      "categoria": "grupo_endereco",
       "info": "set member SRV_ERP",
       "nome": "GRP_DEPOIS_DO_VAZIO",
-      "tipo": "origem/destino",
+    },
+    {
+      "categoria": "servico",
+      "info": "TCP 443",
+      "nome": "HTTPS",
     },
   ],
+  "regras": [],
+  "sdwan": {
+    "habilitado": false,
+    "zonas": [],
+  },
   "zonas": [
     "ZONA_LAN",
     "ZONA_DMZ",
+  ],
+}
+`;
+
+exports[`parseFortigateConfig: T0 (serviços, usuários, MAC, SD-WAN e nomes de regras) > saída completa 1`] = `
+{
+  "contagem": {
+    "enderecos": 7,
+    "gruposEndereco": 1,
+    "gruposServico": 1,
+    "gruposUsuario": 2,
+    "interfaces": 2,
+    "regras": 3,
+    "sdwan": 2,
+    "servicos": 6,
+    "usuarios": 2,
+    "zonas": 1,
+  },
+  "interfaces": [
+    {
+      "membros": [
+        "port3",
+        "port4",
+      ],
+      "nome": "ZONA_LAN",
+      "tipo": "zona",
+    },
+    {
+      "membros": [
+        "port1",
+      ],
+      "nome": "virtual-wan-link",
+      "tipo": "sdwan",
+    },
+    {
+      "membros": [
+        "port2",
+      ],
+      "nome": "SDWAN-INET",
+      "tipo": "sdwan",
+    },
+    {
+      "membros": [],
+      "nome": "port5 (alias: DMZ)",
+      "tipo": "interface",
+    },
+    {
+      "membros": [],
+      "nome": "ssl.root (alias: SSL VPN interface)",
+      "tipo": "interface",
+    },
+  ],
+  "objetos": [
+    {
+      "categoria": "endereco",
+      "info": null,
+      "nome": "all",
+    },
+    {
+      "categoria": "endereco",
+      "info": "set subnet 10.10.0.0 255.255.255.0",
+      "nome": "REDE_LAN",
+    },
+    {
+      "categoria": "endereco",
+      "info": "set subnet 10.20.0.10 255.255.255.255",
+      "nome": "SRV_WEB",
+    },
+    {
+      "categoria": "endereco",
+      "info": "set subnet 10.20.0.53 255.255.255.255",
+      "nome": "DNS",
+    },
+    {
+      "categoria": "endereco",
+      "info": "set fqdn "www.example.com"",
+      "nome": "SITE_EXEMPLO",
+    },
+    {
+      "categoria": "endereco",
+      "info": "set macaddr "00:11:22:33:44:55" "00:11:22:33:44:66"",
+      "nome": "IMPRESSORAS",
+    },
+    {
+      "categoria": "endereco",
+      "info": "set macaddr "aa:bb:cc:dd:ee:ff"",
+      "nome": "NOTEBOOK_TI",
+    },
+    {
+      "categoria": "grupo_endereco",
+      "info": "set member SRV_WEB, DNS",
+      "nome": "GRP_SERVIDORES",
+    },
+    {
+      "categoria": "servico",
+      "info": "IP",
+      "nome": "ALL",
+    },
+    {
+      "categoria": "servico",
+      "info": "TCP 443",
+      "nome": "HTTPS",
+    },
+    {
+      "categoria": "servico",
+      "info": "TCP 53 · UDP 53",
+      "nome": "DNS",
+    },
+    {
+      "categoria": "servico",
+      "info": "ICMP tipo 8",
+      "nome": "PING",
+    },
+    {
+      "categoria": "servico",
+      "info": "IP 47",
+      "nome": "GRE",
+    },
+    {
+      "categoria": "servico",
+      "info": "TCP 8443 9000-9100 · UDP 5000",
+      "nome": "APP_8443",
+    },
+    {
+      "categoria": "grupo_servico",
+      "info": "set member HTTPS, DNS",
+      "nome": "Web Access",
+    },
+    {
+      "categoria": "usuario",
+      "info": "password",
+      "nome": "joao.silva",
+    },
+    {
+      "categoria": "usuario",
+      "info": "ldap",
+      "nome": "maria.ldap",
+    },
+    {
+      "categoria": "grupo_usuario",
+      "info": "set member joao.silva, maria.ldap",
+      "nome": "VPN_USERS",
+    },
+    {
+      "categoria": "grupo_usuario",
+      "info": null,
+      "nome": "FSSO_GRUPO",
+    },
+  ],
+  "regras": [
+    "LAN_PARA_INTERNET",
+    "DMZ_WEB",
+    "Regra "com aspas"",
+  ],
+  "sdwan": {
+    "habilitado": true,
+    "zonas": [
+      "virtual-wan-link",
+      "SDWAN-INET",
+    ],
+  },
+  "zonas": [
+    "ZONA_LAN",
   ],
 }
 `;

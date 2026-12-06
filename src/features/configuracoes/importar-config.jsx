@@ -1,11 +1,12 @@
 import { useId, useState } from 'react';
-import { AlertTriangle, CheckCircle2, ChevronDown, FileText, Loader2, Upload, X } from 'lucide-react';
+import { AlertTriangle, CheckCircle2, FileText, Loader2, ShieldCheck, Upload, X } from 'lucide-react';
 import { toast } from 'sonner';
 import { Accordion, AccordionContent, AccordionItem, AccordionTrigger } from '@/components/ui/accordion';
 import { Button } from '@/components/ui/button';
-import { Collapsible, CollapsibleContent, CollapsibleTrigger } from '@/components/ui/collapsible';
 import { ScriptBlock } from '@/features/tarefas/components/script-block';
-import { IMPORT_MAX_BYTES, useImportarConfig } from '@/features/rede/mutations';
+import { useInventarioStatus } from '@/features/rede/hooks';
+import { CONTAGEM_IMPORT, IMPORT_MAX_BYTES, useImportarConfig } from '@/features/rede/mutations';
+import { AvisoAmbar } from './aviso-ambar';
 import { useI18n } from '@/i18n';
 import { cn } from '@/lib/utils';
 import { SCRIPT_EXPORTACAO } from '@/config/fortigate';
@@ -45,35 +46,32 @@ function ComoExportar({ defaultOpen = false }) {
   );
 }
 
-function ListaResumo({ titulo, itens }) {
-  const [open, setOpen] = useState(false);
+/** Data e hora da importação no idioma da tela. */
+const formatoData = { dateStyle: 'short', timeStyle: 'short' };
+
+/** Quantos itens de cada categoria vieram do arquivo (só números: nomes de usuário não voltam do servidor). */
+function ResumoImportacao({ contagem }) {
+  const { t, formatarNumero } = useI18n();
   return (
-    <Collapsible open={open} onOpenChange={setOpen} className="rounded-lg border">
-      <CollapsibleTrigger
-        disabled={itens.length === 0}
-        className="flex w-full items-center justify-between gap-3 rounded-lg px-3 py-2.5 text-left text-sm outline-none hover:bg-muted/50 focus-visible:ring-[3px] focus-visible:ring-ring/50 disabled:cursor-default disabled:hover:bg-transparent"
-      >
-        <span>
-          <span className="text-lg font-semibold tabular-nums">{itens.length}</span>{' '}
-          <span className="text-muted-foreground">{titulo}</span>
-        </span>
-        {itens.length > 0 && (
-          <ChevronDown
-            className={cn('size-4 text-muted-foreground transition-transform', open && 'rotate-180')}
-            aria-hidden="true"
-          />
-        )}
-      </CollapsibleTrigger>
-      <CollapsibleContent className="overflow-hidden data-[state=closed]:animate-collapsible-up data-[state=open]:animate-collapsible-down">
-        <ul className="max-h-48 overflow-y-auto border-t px-3 py-2 font-mono text-xs">
-          {itens.map((nome, i) => (
-            <li key={`${nome}-${i}`} className="py-0.5 break-all">
-              {nome}
-            </li>
-          ))}
-        </ul>
-      </CollapsibleContent>
-    </Collapsible>
+    <dl className="grid grid-cols-2 gap-2 sm:grid-cols-3">
+      {CONTAGEM_IMPORT.map((chave) => (
+        <div key={chave} className="rounded-lg border px-3 py-2">
+          <dt className="text-xs text-muted-foreground">{t(`configuracoes.importar.categorias.${chave}`)}</dt>
+          <dd className="text-lg font-semibold tabular-nums">{formatarNumero(contagem[chave] ?? 0)}</dd>
+        </div>
+      ))}
+    </dl>
+  );
+}
+
+/** Senhas não são lidas e o arquivo não é guardado. */
+function AvisoPrivacidade() {
+  const { t } = useI18n();
+  return (
+    <p className="flex items-start gap-2 text-xs text-muted-foreground">
+      <ShieldCheck className="mt-0.5 size-4 shrink-0 text-success" aria-hidden="true" />
+      {t('configuracoes.importar.privacidade')}
+    </p>
   );
 }
 
@@ -83,7 +81,8 @@ function ListaResumo({ titulo, itens }) {
  * Quem usa monta com `key={localidade}`: outra localidade começa do zero.
  */
 export function ImportarConfig({ localidade }) {
-  const { t, formatarNumero } = useI18n();
+  const { t, formatarNumero, formatarData } = useI18n();
+  const inventario = useInventarioStatus(localidade);
   const inputId = useId();
   const [file, setFile] = useState(null);
   const [fileError, setFileError] = useState('');
@@ -156,8 +155,16 @@ export function ImportarConfig({ localidade }) {
           <CheckCircle2 className="mt-0.5 size-4 shrink-0 text-success" aria-hidden="true" />
           <p>{t('configuracoes.importar.importado', { arquivo: file?.name ?? '', localidade })}</p>
         </div>
-        <ListaResumo titulo={t('configuracoes.importar.resumoInterfaces')} itens={result.interfaces} />
-        <ListaResumo titulo={t('configuracoes.importar.resumoObjetos')} itens={result.objetos} />
+        {result.importadoEm && (
+          <p className="text-sm text-muted-foreground">
+            {t('configuracoes.importar.ultimaImportacao', { data: formatarData(result.importadoEm, formatoData) })}
+          </p>
+        )}
+        <ResumoImportacao contagem={result.contagem} />
+        {/* Todo FortiGate tem serviços; zero nomes de regras pode ser legítimo (firewall novo), por isso só avisa. */}
+        {(result.contagem.servicos === 0 || result.contagem.regras === 0) && (
+          <AvisoAmbar>{t('configuracoes.importar.confiraComandos')}</AvisoAmbar>
+        )}
         {result.objetosDeTarefaMantidos > 0 && (
           <p className="rounded-lg border px-3 py-2.5 text-sm text-muted-foreground">
             {t('configuracoes.importar.mantidos', { n: result.objetosDeTarefaMantidos })}
@@ -171,8 +178,17 @@ export function ImportarConfig({ localidade }) {
     );
   }
 
+  const importadoEm = inventario.data?.importadoEm;
+
   return (
     <div className="grid gap-4">
+      {inventario.data && (
+        <p className="text-sm text-muted-foreground">
+          {importadoEm
+            ? t('configuracoes.importar.ultimaImportacao', { data: formatarData(importadoEm, formatoData) })
+            : t('configuracoes.importar.nuncaImportado')}
+        </p>
+      )}
       <div
         role="note"
         className="flex items-start gap-2 rounded-lg border border-destructive/40 bg-destructive/10 px-3 py-2.5 text-sm text-foreground"
@@ -252,6 +268,8 @@ export function ImportarConfig({ localidade }) {
           {error}
         </p>
       )}
+
+      <AvisoPrivacidade />
 
       <Button type="button" onClick={submit} disabled={!file || importing} className="h-11 justify-self-start sm:h-10">
         {importing ? <Loader2 className="animate-spin" aria-hidden="true" /> : <Upload aria-hidden="true" />}

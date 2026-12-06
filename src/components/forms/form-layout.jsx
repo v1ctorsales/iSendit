@@ -55,7 +55,7 @@ export function FormField({ id, label, required, help, error, labelFor = true, c
         </p>
       )}
       {error && (
-        <p id={`${id}-erro`} className="text-xs font-medium text-destructive">
+        <p id={`${id}-erro`} aria-live="polite" className="text-xs font-medium text-destructive">
           {error}
         </p>
       )}

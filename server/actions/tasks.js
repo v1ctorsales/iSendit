@@ -1,15 +1,35 @@
 import { z } from 'zod';
 import { exigirLocalidade } from '../acesso.js';
 import { decifrarLinha, decifrarLinhas, paraGravar } from '../campos-cifrados.js';
-import { indiceObjeto } from '../cripto.js';
 import { HttpError } from '../http.js';
 import { enviarEmails, escapeHtml } from '../mailer.js';
-import { cidrToMask } from '../net.js';
-import { buildObjetoScript, buildPolicyScript, cleanAlias, escapeFortiValue, separarLista } from '../fortios/script.js';
+import { cidrToMask, lerFaixaDePorta, normalizarMac, separarPortas } from '../net.js';
+import {
+  buildObjetoScript,
+  buildPolicyScript,
+  CHAVE_PORTRANGE,
+  cleanAlias,
+  escapeFortiValue,
+  faixasDoServico,
+  separarLista,
+} from '../fortios/script.js';
 import { emSegundoPlano } from '../segundo-plano.js';
 import { env } from '../env.js';
 import { bloco, idiomaValido, m } from '../i18n.js';
 import { falhaNoBanco, supabase } from '../supabase.js';
+import {
+  carregarInventario,
+  carregarObjetos,
+  conferirMembros,
+  conferirRegra,
+  espacoDoTipo,
+  ESPACOS_DE_NOME,
+  exigirInventarioAtual,
+  exigirNomeLivre,
+  situacaoDoNomeObjeto,
+  situacaoDoNomeRegra,
+  VERIFICADORES_DE_NOME,
+} from '../regra-inventario.js';
 import { chave, CONTROLE, STATUS, taskId, texto, textoLivre, textoOpcional } from '../validar.js';
 
 /* ------------------------------------------------------------------ */
@@ -53,7 +73,7 @@ const COLUNAS_DETALHE_COMUNS =
   'id, numero, created_at, status, type, nome, descricao, observacao, localidade, empresa_origem, empresa_destino, ' +
   'autor_nome, responsavel_usuario, ' +
   'porta, nat, acao, interface_origem, interface_destino, objeto_origem, objeto_destino, user, grupo, ' +
-  'ip, mascara, mascara_cifrada, fqdn, membros';
+  'ip, mascara, mascara_cifrada, fqdn, membros, protocolo';
 const COLUNAS_DETALHE_SCRIPT = `${COLUNAS_DETALHE_COMUNS}, script, script_formato`;
 
 /** O usuário da sessão vê o script do chamado? Administradora: sempre; cliente: só o Admin. */
@@ -79,7 +99,23 @@ const MAX_NOME_POLICY = 35;
 const MAX_NOME_OBJETO = 79;
 const MAX_COMENTARIO_OBJETO = 255;
 
-const TIPO_OBJETO_LABEL = { fqdn: 'FQDN', addressGroup: 'Address Group', ip: 'IP' };
+/** Tipos de objeto (`formType` = `tasks.type`). T0 fase 3: `mac`, `servico` e `grupoServico`. */
+const TIPOS_OBJETO = ['ip', 'fqdn', 'mac', 'addressGroup', 'servico', 'grupoServico'];
+
+/** Categoria do objeto no inventário da localidade (016), por tipo de chamado. */
+const CATEGORIA_DO_TIPO = {
+  ip: 'endereco',
+  fqdn: 'endereco',
+  mac: 'endereco',
+  addressGroup: 'grupo_endereco',
+  servico: 'servico',
+  grupoServico: 'grupo_servico',
+};
+
+/** Limites da fase 3: MACs por objeto (o FortiOS aceita bem mais; acima disso, melhor um grupo) e faixas de destino. */
+export const MAX_MACS = 50;
+export const MAX_FAIXAS_SERVICO = 16;
+const PROTOCOLOS_SERVICO = ['TCP', 'UDP', 'SCTP', 'ICMP', 'IP'];
 
 /* ------------------------------------------------------------------ */
 /* Paginação (keyset em created_at desc, id desc)                      */
@@ -334,6 +370,31 @@ const observacaoHtml = (obs, rotulo) =>
 
 const campo = (rotulo, valor) => `<p><strong>${escapeHtml(rotulo)}:</strong> "${escapeHtml(valor)}"</p>`;
 
+/** Campos de cada tipo de objeto no e-mail de chamado novo (`c` = rótulos no idioma do destinatário). */
+function camposDoObjetoNoEmail(input, c) {
+  switch (input.formType) {
+    case 'ip':
+      return `${campo(c.ip, input.ip)}${campo(c.mascara, input.masc)}`;
+    case 'fqdn':
+      return campo(c.fqdn, input.fqdn);
+    case 'mac':
+      return campo(c.macs, input.macs);
+    case 'addressGroup':
+    case 'grupoServico':
+      return campo(c.membros, input.membros);
+    case 'servico':
+      return [
+        campo(c.protocolo, input.protocolo),
+        input.portas ? campo(c.portas, input.portas) : '',
+        input.portaOrigem ? campo(c.portaOrigem, input.portaOrigem) : '',
+        input.icmpTipo ? campo(c.icmpTipo, input.icmpTipo) : '',
+        input.protocoloNumero ? campo(c.protocoloNumero, input.protocoloNumero) : '',
+      ].join('');
+    default:
+      return '';
+  }
+}
+
 /** Textos do e-mail de chamado novo, no idioma de cada destinatário (usuário da Administradora; null = pt-BR). */
 const textosDoEmail = (idioma) => bloco(idiomaValido(idioma), 'email.tarefa');
 const comTipo = (modelo, tipo) => modelo.replace('{tipo}', tipo);
@@ -363,14 +424,27 @@ const regraSchema = z.object({
 
 const IPV4 = /^(25[0-5]|2[0-4]\d|1\d\d|[1-9]?\d)(\.(25[0-5]|2[0-4]\d|1\d\d|[1-9]?\d)){3}$/;
 
+/** Número de 0 a 255 (tipo ICMP, número do protocolo IP), como texto; números no JSON também valem. */
+const numeroComoTexto = (rotulo) =>
+  z.preprocess((v) => (typeof v === 'number' ? String(v) : v), linhaOpcional(rotulo, { max: 3 }));
+const ehByte = (v) => /^\d{1,3}$/.test(v) && Number(v) <= 255;
+
 const objetoSchema = z
   .object({
-    formType: z.enum(['ip', 'fqdn', 'addressGroup'], { error: m('validacao.tipoObjeto') }),
+    formType: z.enum(TIPOS_OBJETO, { error: m('validacao.tipoObjeto') }),
     nomeObj: linha('nomeObjeto', { max: MAX_NOME_OBJETO }),
     ip: textoOpcional('ip', { max: 15 }),
     masc: textoOpcional('mascara', { max: 3 }),
     fqdn: linhaOpcional('fqdn', { max: 255 }),
     membros: linhaOpcional('membros', { max: 4000 }),
+    // T0 fase 3: MAC ("aa:bb:..., AA-BB-..."), serviço (protocolo, portas de destino, porta de origem, tipo ICMP,
+    // número do protocolo IP).
+    macs: linhaOpcional('macs', { max: 4000 }),
+    protocolo: z.enum(PROTOCOLOS_SERVICO, { error: m('validacao.protocolo') }).nullish(),
+    portas: linhaOpcional('portas', { max: 400 }),
+    portaOrigem: linhaOpcional('portaOrigem', { max: 11 }),
+    icmpTipo: numeroComoTexto('icmpTipo'),
+    protocoloNumero: numeroComoTexto('protocoloNumero'),
     desc: linhaOpcional('descricao', { max: MAX_COMENTARIO_OBJETO }),
     obs: textoOpcional('observacao', { max: 4000 }),
     localidade: chave('localidade'),
@@ -382,15 +456,85 @@ const objetoSchema = z
       if (!/^\/(3[0-2]|[12]?\d)$/.test(v.masc)) erro('masc', m('validacao.mascara'));
     }
     if (v.formType === 'fqdn' && !v.fqdn) erro('fqdn', m('validacao.fqdn'));
-    if (v.formType === 'addressGroup' && separarLista(v.membros).length === 0) {
+    if ((v.formType === 'addressGroup' || v.formType === 'grupoServico') && separarLista(v.membros).length === 0) {
       erro('membros', m('validacao.membros'));
     }
+    if (v.formType === 'addressGroup' || v.formType === 'grupoServico') {
+      // O FortiOS recusa um grupo dentro dele mesmo (o nome é comparado sem diferenciar maiúsculas, como a unicidade).
+      const proprio = v.nomeObj.toLowerCase();
+      if (separarLista(v.membros).some((n) => n.toLowerCase() === proprio))
+        erro('membros', m('validacao.membroProprio'));
+    }
+    if (v.formType === 'mac') {
+      const macs = separarLista(v.macs);
+      const invalido = macs.find((mac) => !normalizarMac(mac));
+      if (!macs.length) erro('macs', m('validacao.macsObrigatorio'));
+      else if (invalido) erro('macs', m('validacao.mac', { valor: invalido.slice(0, 40) }));
+      else if (new Set(macs.map(normalizarMac)).size > MAX_MACS)
+        erro('macs', m('validacao.macsMax', { max: MAX_MACS }));
+    }
+    if (v.formType === 'servico') {
+      if (!v.protocolo) return erro('protocolo', m('validacao.protocolo'));
+      if (CHAVE_PORTRANGE[v.protocolo]) {
+        const portas = separarPortas(v.portas);
+        const invalida = portas.find((p) => !lerFaixaDePorta(p, { min: 1 }));
+        if (!portas.length) erro('portas', m('validacao.portasObrigatorio'));
+        else if (invalida) erro('portas', m('validacao.portaInvalida', { valor: invalida.slice(0, 20) }));
+        else if (new Set(portas).size > MAX_FAIXAS_SERVICO) {
+          erro('portas', m('validacao.portasMax', { max: MAX_FAIXAS_SERVICO }));
+        }
+        if (v.portaOrigem && !lerFaixaDePorta(v.portaOrigem, { min: 0 }))
+          erro('portaOrigem', m('validacao.portaOrigem'));
+      }
+      if (v.protocolo === 'ICMP' && v.icmpTipo && !ehByte(v.icmpTipo)) erro('icmpTipo', m('validacao.icmpTipo'));
+      if (v.protocolo === 'IP' && !ehByte(v.protocoloNumero)) erro('protocoloNumero', m('validacao.protocoloNumero'));
+    }
+  })
+  // Normalizado: o script, a tarefa e o inventário usam os mesmos valores. Campos de outro tipo ficam vazios.
+  .transform((v) => {
+    const servico = v.formType === 'servico';
+    const comPortas = servico && Boolean(CHAVE_PORTRANGE[v.protocolo]);
+    return {
+      ...v,
+      membros: ['addressGroup', 'grupoServico'].includes(v.formType)
+        ? [...new Set(separarLista(v.membros))].join(', ')
+        : '',
+      macs: v.formType === 'mac' ? [...new Set(separarLista(v.macs).map(normalizarMac))].join(', ') : '',
+      protocolo: servico ? v.protocolo : '',
+      portas: comPortas ? [...new Set(separarPortas(v.portas))].join(' ') : '',
+      portaOrigem: comPortas ? v.portaOrigem : '',
+      icmpTipo: servico && v.protocolo === 'ICMP' ? v.icmpTipo : '',
+      protocoloNumero: servico && v.protocolo === 'IP' ? v.protocoloNumero : '',
+    };
   });
 
-/** `info` do objeto no inventário, no mesmo formato do import (B14: `set member a, b`, sem aspas extras). */
-function infoDoObjeto({ formType, ip, masc, fqdn, membros }) {
+/**
+ * `tasks.porta` de um pedido de serviço: as faixas (`destino:origem`, como no script) para TCP/UDP/SCTP, o tipo ICMP
+ * (pode ser vazio) ou o número do protocolo IP.
+ */
+function portaDoServico(input) {
+  if (CHAVE_PORTRANGE[input.protocolo]) return faixasDoServico(input.portas, input.portaOrigem);
+  if (input.protocolo === 'ICMP') return input.icmpTipo;
+  return input.protocoloNumero;
+}
+
+/**
+ * `info` do objeto no inventário, no mesmo formato do import (B14: `set member a, b`, sem aspas extras; T0: MAC
+ * `set macaddr "a" "b"` e o resumo curto do serviço, `TCP 8443 9000-9100`, `ICMP tipo 8`, `IP 47`).
+ */
+function infoDoObjeto(input) {
+  const { formType, ip, masc, fqdn, membros, macs, protocolo } = input;
   if (formType === 'ip') return `set subnet ${ip} ${cidrToMask(masc)}`;
   if (formType === 'fqdn') return `set fqdn "${escapeFortiValue(fqdn)}"`;
+  if (formType === 'mac')
+    return `set macaddr ${separarLista(macs)
+      .map((mac) => `"${mac}"`)
+      .join(' ')}`;
+  if (formType === 'servico') {
+    if (CHAVE_PORTRANGE[protocolo]) return `${protocolo} ${portaDoServico(input)}`;
+    if (protocolo === 'ICMP') return input.icmpTipo ? `ICMP tipo ${input.icmpTipo}` : 'ICMP';
+    return `IP ${input.protocoloNumero}`;
+  }
   return `set member ${separarLista(membros).join(', ')}`;
 }
 
@@ -719,12 +863,45 @@ export const tasksActions = {
     },
   },
 
+  /**
+   * O nome está livre na localidade (T0)? Tempo real nos formulários. `{ livre, motivo? }`, nunca nomes.
+   * `espaco`: 'regra' (fase 2), 'endereco' ou 'servico' (fase 3, Enviar objeto).
+   */
+  verificarNome: {
+    papeis: ['filha'],
+    perfis: ['admin', 'analista'],
+    schema: z.object({
+      localidade: chave('localidade'),
+      espaco: z.enum(ESPACOS_DE_NOME, { error: m('validacao.espacoNome') }),
+      nome: texto('nome', { max: MAX_NOME_OBJETO }),
+    }),
+    run: async ({ input, sessao }) => {
+      await exigirLocalidade(sessao, input.localidade);
+      const situacao = await VERIFICADORES_DE_NOME[input.espaco]({
+        empresa: sessao.pai,
+        localidade: input.localidade,
+        nome: input.nome,
+      });
+      return situacao.livre ? { livre: true } : { livre: false, motivo: situacao.motivo };
+    },
+  },
+
   createRegra: {
     papeis: ['filha'],
     perfis: ['admin', 'analista'],
     schema: regraSchema,
     run: async ({ input, sessao, t }) => {
-      const [{ filha, pai }, , autorEmail] = await filhaEPaiComAcesso(sessao, input.localidade);
+      // T0 fase 2: o inventário e o nome em paralelo com o acesso; os erros saem na ordem da lista (o 404 de
+      // acesso vem antes de qualquer coisa sobre a localidade).
+      const [{ filha, pai }, , autorEmail, inventario, situacaoNome] = await filhaEPaiComAcesso(
+        sessao,
+        input.localidade,
+        carregarInventario(sessao.pai, input.localidade),
+        situacaoDoNomeRegra({ empresa: sessao.pai, localidade: input.localidade, nome: input.nomeRegra })
+      );
+      exigirInventarioAtual(inventario); // 409 inventario_desatualizado
+      exigirNomeLivre(situacaoNome); // 409 nome_duplicado
+      conferirRegra(input, inventario); // 400 objeto_inexistente
       const interfaceOrigem = cleanAlias(input.interfaceOrigem);
       const interfaceDestino = cleanAlias(input.interfaceDestino);
       const natBinary = input.nat === 'enable' ? 1 : 0;
@@ -805,28 +982,26 @@ export const tasksActions = {
     run: async ({ input, sessao, t }) => {
       const { formType, nomeObj, localidade } = input;
       const ehIp = formType === 'ip';
+      const espaco = espacoDoTipo(formType);
 
-      // Empresas, acesso à localidade e duplicidade em paralelo. A duplicidade usa a Pai do token; filhaEPai
-      // confere que é a mesma do banco (senão 401), então o resultado vale. O 404 de acesso vem antes do 409:
-      // sem acesso, a Filha nunca descobre que o objeto existe numa localidade de outra Filha.
-      // O nome do objeto é cifrado: a busca é pelo índice cego (`nome_hash`) e, para linhas legadas ainda sem hash,
-      // pelo nome em texto puro.
-      const duplicado = async () => {
-        if (!sessao.pai) return false;
-        const base = () =>
-          supabase.from('objetos').select('id').eq('empresa', sessao.pai).eq('localidade', localidade).limit(1);
-        const [porHash, legado] = await Promise.all([
-          base().eq('nome_hash', indiceObjeto(sessao.pai, nomeObj)),
-          base().eq('nome', nomeObj).is('nome_hash', null),
-        ]);
-        const error = porHash.error || legado.error;
-        if (error) throw falhaNoBanco('Erro ao verificar objeto duplicado', error);
-        return Boolean(porHash.data?.length || legado.data?.length);
-      };
-      const [{ filha, pai }, , autorEmail, jaExiste] = await filhaEPaiComAcesso(sessao, localidade, duplicado());
-      if (jaExiste) throw new HttpError(409, 'tarefas.objetoDuplicado', 'duplicado');
+      // Empresas, acesso à localidade, inventário e nome em paralelo; os erros saem na ordem da lista. O inventário usa
+      // a Pai do token; filhaEPai confere que é a mesma do banco (senão 401), então o resultado vale. O 404 de acesso
+      // vem antes do 409: sem acesso, a Filha nunca descobre que o objeto existe numa localidade de outra Filha.
+      const objetos = sessao.pai ? carregarObjetos(sessao.pai, localidade) : Promise.resolve([]);
+      const [{ filha, pai }, , autorEmail, inventario, situacaoNome] = await filhaEPaiComAcesso(
+        sessao,
+        localidade,
+        objetos,
+        // 7b: nome único no espaço (endereço ou serviço), sem diferenciar maiúsculas, no inventário e nos chamados.
+        objetos.then((lista) =>
+          situacaoDoNomeObjeto({ empresa: sessao.pai, localidade, nome: nomeObj, espaco, objetos: lista })
+        )
+      );
+      exigirNomeLivre(situacaoNome, espaco); // 409 nome_duplicado
+      conferirMembros(input, inventario); // 400 objeto_inexistente (grupos)
 
       const script = buildObjetoScript(input);
+      const servico = formType === 'servico';
 
       const linhaObjeto = await paraGravar(supabase, 'tasks', {
         status: 'aberto',
@@ -841,7 +1016,10 @@ export const tasksActions = {
         observacao: input.obs,
         type: formType,
         fqdn: formType === 'fqdn' ? input.fqdn : '',
-        membros: formType === 'addressGroup' ? separarLista(input.membros).join(', ') : '',
+        // Grupos: os nomes; MAC (T0 fase 3): os MACs. Sempre separados por ", ".
+        membros: formType === 'mac' ? input.macs : input.membros,
+        // Serviço (T0 fase 3): protocolo e portas/tipo ICMP/número do protocolo, cifrados (CAMPOS).
+        ...(servico ? { protocolo: input.protocolo, porta: portaDoServico(input) } : {}),
         localidade,
         empresa_origem: filha.nome,
         empresa_destino: pai.nome,
@@ -855,11 +1033,12 @@ export const tasksActions = {
 
       // O objeto entra no inventário já na abertura (para aparecer no autocomplete), marcado como
       // de tarefa (B14): o import o mantém enquanto a tarefa estiver aberta/em andamento, e cancelar
-      // a tarefa o remove.
+      // a tarefa o remove. A categoria (016) define o espaço de nomes do `nome_hash`.
       const { error: erroObjeto } = await supabase.from('objetos').insert([
         await paraGravar(supabase, 'objetos', {
           nome: nomeObj,
           ...(formType === 'addressGroup' ? { tipo: 'origem/destino' } : {}),
+          categoria: CATEGORIA_DO_TIPO[formType],
           info: infoDoObjeto(input),
           localidade,
           empresa: pai.uuid,
@@ -873,13 +1052,13 @@ export const tasksActions = {
         );
       }
 
-      const label = TIPO_OBJETO_LABEL[formType];
       await avisarPai({
         type: 'createObjeto',
         paiUuid: pai.uuid,
         montar: (idioma) => {
           const e = textosDoEmail(idioma);
           const c = e.campos;
+          const label = e.tipos[formType];
           return {
             subject: comNumero(comTipo(e.assuntoObjeto, label), tarefa.numero),
             html: `
@@ -890,9 +1069,7 @@ export const tasksActions = {
                     ${observacaoHtml(input.obs, e.observacao)}
                     ${campo(c.localidade, localidade)}
                     ${campo(c.nomeObjeto, nomeObj)}
-                    ${formType === 'fqdn' ? campo(c.fqdn, input.fqdn) : ''}
-                    ${formType === 'addressGroup' ? campo(c.membros, separarLista(input.membros).join(', ')) : ''}
-                    ${ehIp ? `${campo(c.ip, input.ip)}${campo(c.mascara, input.masc)}` : ''}
+                    ${camposDoObjetoNoEmail(input, c)}
                     ${campo(c.descricao, input.desc)}
                     <hr />
                     <p>${escapeHtml(e.rodape)}</p>`,

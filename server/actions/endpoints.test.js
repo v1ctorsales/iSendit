@@ -34,15 +34,28 @@ import { proprietariosDe, tokenDe } from '../test/usuarios.js';
 import { cifrarLinha } from '../campos-cifrados.js';
 import { esquecerConferencia } from '../cripto.js';
 import { buildObjetoScript, buildPolicyScript } from '../fortios/script.js';
+import { garantirInventarioDeRegra } from '../test/inventario-regra.js';
 import { chamar } from '../test/chamar.js';
 import { claro, linhasCriptoChaves, textoPuroNoBanco } from '../test/cripto-banco.js';
 import account from '../../api/account.js';
-import tasks from '../../api/tasks.js';
+import tasksHandler from '../../api/tasks.js';
 import localidades from '../../api/localidades.js';
 import interfaces from '../../api/interfaces.js';
 import objetos from '../../api/objetos.js';
 
 const db = () => banco.atual;
+
+/**
+ * T0 fase 2: createRegra só aceita o que existe no inventário. Os testes daqui abrem regras com port1/any, `all`,
+ * SRV_A e HTTPS: o inventário de regra entra na localidade da Pai da sessão só na hora (sem mexer nas contagens
+ * dos outros testes). Os casos da validação em si estão em regra-inventario.test.js.
+ */
+const tasks = async (req, res) => {
+  if (req.body?.type === 'createRegra' && req.body.localidade === 'MATRIZ') {
+    for (const pai of [PAI_A, PAI_B]) garantirInventarioDeRegra(db(), pai, 'MATRIZ');
+  }
+  return tasksHandler(req, res);
+};
 const hash = (s) => bcrypt.hashSync(s, 4);
 
 // uuids válidos: o zod de `filhas` (localidades) aceita só uuid.
@@ -169,8 +182,10 @@ describe('autenticação e papéis', () => {
     expect((await chamar(handler, { body, token: token.filhaA })).status).toBe(403);
   });
 
-  it('Pai recebe 403 ao criar tarefa', async () => {
+  it('Pai recebe 403 ao criar tarefa e ao verificar nome (T0 fase 2)', async () => {
     expect((await chamar(tasks, { body: { type: 'createRegra', ...regra }, token: token.paiA })).status).toBe(403);
+    const verificar = { type: 'verificarNome', localidade: 'MATRIZ', espaco: 'regra', nome: 'R1' };
+    expect((await chamar(tasks, { body: verificar, token: token.paiA })).status).toBe(403);
   });
 });
 
@@ -235,7 +250,7 @@ describe('isolamento entre Pais (uuid de outra empresa no body é ignorado)', ()
       token: token.paiA,
     });
     expect(r.status).toBe(200);
-    expect(r.body).toMatchObject({ success: true, interfaces: ['ZONA_NOVA'], objetos: [] });
+    expect(r.body).toMatchObject({ success: true, contagem: { zonas: 1, interfaces: 0, enderecos: 0 } });
     const ifs = db().linhas('interfaces');
     expect(ifs.filter((i) => i.empresa === PAI_A).map((i) => i.nome)).toEqual(['ZONA_NOVA']);
     expect(ifs.filter((i) => i.empresa === PAI_B).map((i) => i.nome)).toEqual(['port9']);
@@ -770,7 +785,8 @@ describe('objetos criados por tarefa (B14)', () => {
         type: 'createObjeto',
         formType: 'addressGroup',
         nomeObj,
-        membros: 'SRV_A, ,  OUTRO ',
+        // Só membros do inventário (T0 fase 3: o servidor confere); vazios e repetidos saem.
+        membros: 'SRV_A, ,  SRV_A ',
         localidade: 'MATRIZ',
       },
       token: token.filhaA,
@@ -782,14 +798,15 @@ describe('objetos criados por tarefa (B14)', () => {
     const objeto = claro('objetos', db().linhas('objetos').at(-1));
     expect(objeto).toMatchObject({
       nome: 'GRP_NOVO',
-      info: 'set member SRV_A, OUTRO',
+      info: 'set member SRV_A',
       origem: 'tarefa',
       tarefa_id: r.body.taskId,
       empresa: PAI_A,
     });
     expect(claro('tasks', db().linhas('tasks').at(-1))).toMatchObject({
-      membros: 'SRV_A, OUTRO',
+      membros: 'SRV_A',
       script_formato: 'texto',
+      type: 'addressGroup',
     });
   });
 
@@ -905,7 +922,7 @@ describe('localidades: renomear, excluir e importar numa transação (B7, B12)',
     expect(r).toMatchObject({ status: 409, body: { code: 'duplicado' } });
   });
 
-  it('import chama importar_config_cifrado uma vez e mantém só os objetos de tarefas abertas', async () => {
+  it('import chama importar_config_t0 uma vez e mantém só os objetos de tarefas abertas', async () => {
     const aberta = await chamar(tasks, {
       body: {
         type: 'createObjeto',
@@ -943,9 +960,12 @@ describe('localidades: renomear, excluir e importar numa transação (B7, B12)',
       body: { type: 'import', localidade: 'MATRIZ', conteudo },
       token: token.paiA,
     });
-    expect(r).toMatchObject({ status: 200, body: { objetos: ['GRP'], objetosDeTarefaMantidos: 1 } });
-    expect(db().log.filter((l) => l.rpc === 'importar_config_cifrado')).toHaveLength(1);
-    expect(db().log.filter((l) => l.rpc === 'importar_config')).toEqual([]);
+    expect(r).toMatchObject({
+      status: 200,
+      body: { contagem: { gruposEndereco: 1 }, objetosDeTarefaMantidos: 1 },
+    });
+    expect(db().log.filter((l) => l.rpc === 'importar_config_t0')).toHaveLength(1);
+    expect(db().log.filter((l) => ['importar_config', 'importar_config_cifrado'].includes(l.rpc))).toEqual([]);
     // Fora a função: só a leitura dos objetos legados da localidade e a cifragem do único legado (SRV_A, id 30).
     expect(
       db()
@@ -1086,7 +1106,8 @@ describe('idiomas (X-Idioma, idioma da empresa e e-mails)', () => {
 
     emails.length = 0;
     linhaUsuario(PAI_A).idioma = null;
-    await chamar(tasks, { body: { type: 'createRegra', ...regra }, token: token.filhaA, headers: en });
+    // Outro nome: o primeiro chamado (R1) ainda está aberto (T0 fase 2: nome repetido = 409).
+    await chamar(tasks, { body: { type: 'createRegra', ...regra, nomeRegra: 'R2' }, token: token.filhaA, headers: en });
     expect(emails[0].subject).toBe('#2 [ISENDIT] Nova solicitação de regra de Firewall criada');
   });
 
@@ -1219,7 +1240,10 @@ describe('localidades: uma Filha por localidade (008)', () => {
         localidade: 'FILIAL-A2',
       };
       expect(await chamar(tasks, { body, token: token.filhaA })).toMatchObject({ status: 404 });
-      expect(await chamar(tasks, { body, token: tokenA2 })).toMatchObject({ status: 409, body: { code: 'duplicado' } });
+      expect(await chamar(tasks, { body, token: tokenA2 })).toMatchObject({
+        status: 409,
+        body: { code: 'nome_duplicado' },
+      });
     });
   });
 
@@ -1277,7 +1301,8 @@ describe('localidades: uma Filha por localidade (008)', () => {
       });
       const deA = await chamar(tasks, { body: { type: 'createRegra', ...regra }, token: token.filhaA });
       expect(deA).toMatchObject({ status: 404, body: { code: 'nao_encontrada' } });
-      expect((await chamar(tasks, { body: { type: 'createRegra', ...regra }, token: tokenA2 })).status).toBe(200);
+      const deA2 = { type: 'createRegra', ...regra, nomeRegra: 'R2' };
+      expect((await chamar(tasks, { body: deA2, token: tokenA2 })).status).toBe(200);
       const lista = await chamar(tasks, { body: { type: 'list' }, token: token.filhaA });
       expect(lista.body.tasks.filter((t) => t.localidade === 'MATRIZ').length).toBeGreaterThanOrEqual(2);
       expect(await listar(token.filhaA)).toEqual([]);
@@ -1398,8 +1423,22 @@ describe('campos cifrados (010)', () => {
     desc: 'DESC-SECRETA',
     obs: 'OBS-REGRA-SECRETA',
   };
+  // T0 fase 2: os nomes "secretos" da regra existem no inventário (cifrados, como o import grava).
+  const inventarioSecreto = () =>
+    db().tabelas.objetos.push(
+      ...[
+        ['ORIGEM-SECRETA', 'endereco'],
+        ['DESTINO-SECRETO', 'endereco'],
+        ['PORTA-SECRETA', 'servico'],
+        ['USER-SECRETO', 'usuario'],
+        ['GRUPO-SECRETO', 'grupo_usuario'],
+      ].map(([nome, categoria], i) =>
+        cifrarLinha('objetos', { id: 8000 + i, nome, info: null, categoria, localidade: 'MATRIZ', empresa: PAI_A })
+      )
+    );
 
   it('varredura: regra, objetos e import não deixam texto puro nas colunas cifradas', async () => {
+    inventarioSecreto();
     expect((await chamar(tasks, { body: { type: 'createRegra', ...regraSecreta }, token: token.filhaA })).status).toBe(
       200
     );
@@ -1486,6 +1525,7 @@ describe('campos cifrados (010)', () => {
     // O proprietário do cliente é Admin: desde a 014 recebe o mesmo script.
     expect(filha.body.task.script).toBe(pai.body.task.script);
 
+    inventarioSecreto();
     const rr = await chamar(tasks, { body: { type: 'createRegra', ...regraSecreta }, token: token.filhaA });
     const regraLida = (await get(rr.body.taskId)).body.task;
     expect(regraLida).toMatchObject({
@@ -1527,7 +1567,9 @@ describe('campos cifrados (010)', () => {
       script: 'config firewall address',
     });
     expect((await get(1)).body.task.script).toBe('SCRIPT-A');
-    expect(await listarObjetos()).toEqual([{ nome: 'SRV_A', info: 'set subnet 10.0.0.1 255.255.255.255' }]);
+    expect(await listarObjetos()).toEqual([
+      { nome: 'SRV_A', info: 'set subnet 10.0.0.1 255.255.255.255', categoria: 'endereco' },
+    ]);
     const me = await chamar(account, { body: { type: 'me' }, token: token.filhaA });
     expect(me.body).toMatchObject({ email: 'a@filha', pai: { email: 'a@pai' } });
     const login = await chamar(account, { body: { type: 'login', username: 'a@filha', password: SENHA } });
@@ -1581,13 +1623,13 @@ describe('campos cifrados (010)', () => {
       });
     expect((await criar('CIFRADO')).status).toBe(200);
     const antes = db().linhas('tasks').length;
-    expect(await criar('CIFRADO')).toMatchObject({ status: 409, body: { code: 'duplicado' } });
-    expect(await criar('SRV_A')).toMatchObject({ status: 409, body: { code: 'duplicado' } });
-    // Maiúsculas importam no FortiOS: outro nome.
-    expect((await criar('cifrado')).status).toBe(200);
+    expect(await criar('CIFRADO')).toMatchObject({ status: 409, body: { code: 'nome_duplicado' } });
+    expect(await criar('SRV_A')).toMatchObject({ status: 409, body: { code: 'nome_duplicado' } });
+    // T0 fase 3 (7b): o FortiOS recusa a duplicata sem diferenciar maiúsculas.
+    expect(await criar('cifrado')).toMatchObject({ status: 409, body: { code: 'nome_duplicado' } });
     // Localidade de outra Filha (sem acesso): 404, nunca 409.
     expect(await criar('SRV_B', token.filhaA, 'SO-B')).toMatchObject({ status: 404, body: { code: 'nao_encontrada' } });
-    expect(db().linhas('tasks')).toHaveLength(antes + 1);
+    expect(db().linhas('tasks')).toHaveLength(antes);
   });
 
   it('import: mantém objeto de tarefa aberta (cifrado e legado) e o do config vence o de mesmo nome', async () => {
@@ -1621,7 +1663,7 @@ describe('campos cifrados (010)', () => {
       body: { type: 'import', localidade: 'MATRIZ', conteudo },
       token: token.paiA,
     });
-    expect(r).toMatchObject({ status: 200, body: { objetos: ['VAI_VENCER'], objetosDeTarefaMantidos: 2 } });
+    expect(r).toMatchObject({ status: 200, body: { contagem: { enderecos: 1 }, objetosDeTarefaMantidos: 2 } });
 
     const lista = await listarObjetos();
     expect(lista.map((o) => o.nome).sort()).toEqual(['FICA_CIFRADO', 'FICA_LEGADO', 'VAI_VENCER']);
@@ -1647,6 +1689,7 @@ describe('campos cifrados (010)', () => {
 
     it('escrita = 500 configuracao e nada gravado; leitura funciona', async () => {
       const log = vi.spyOn(console, 'error').mockImplementation(() => {});
+      for (const pai of [PAI_A, PAI_B]) garantirInventarioDeRegra(db(), pai, 'MATRIZ');
       const antes = { tasks: db().linhas('tasks').length, objetos: db().linhas('objetos').length };
       const r1 = await chamar(tasks, { body: { type: 'createRegra', ...regra }, token: token.filhaA });
       const r2 = await chamar(tasks, { body: objetoIp, token: token.filhaA });
@@ -1661,8 +1704,8 @@ describe('campos cifrados (010)', () => {
       expect(db().linhas('objetos')).toHaveLength(antes.objetos);
       expect(emails).toHaveLength(0);
 
-      expect((await get(1)).status).toBe(200);
-      expect(await listarObjetos()).toHaveLength(1);
+      // SRV_A e o inventário de regra (all, HTTPS, SSH) semeado acima.
+      expect(await listarObjetos()).toHaveLength(4);
     });
 
     it('impressão ausente também bloqueia a escrita', async () => {

@@ -157,17 +157,20 @@ notify pgrst, 'reload schema';
 -- =============================================================================================
 -- Conferência
 -- =============================================================================================
--- Constraints novas, todas validadas (convalidated = true): 21 linhas.
+-- Constraints novas, todas validadas (convalidated = true): 21 linhas (24 com a 016 aplicada, que já cria
+-- interfaces_membros_cifrado_check, localidades_regras_nomes_cifrado_check e tasks_protocolo_cifrado_check).
 select conrelid::regclass as tabela, conname, convalidated
   from pg_constraint
  where conname like '%\_cifrado\_check' escape '\'
     or conname in ('tasks_mascara_vazia_check', 'empresas_email_hash_presente_check', 'objetos_nome_hash_presente_check')
  order by 1, 2;
 
--- Índices: empresas_email_hash_key e objetos_empresa_localidade_nome_hash_key presentes; os antigos ausentes.
+-- Índices: empresas_email_hash_key e o único de objetos presentes; os antigos ausentes. O único de objetos é o
+-- objetos_empresa_localidade_nome_hash_key (010) ou, com a 016 aplicada, objetos_empresa_localidade_espaco_nome_hash_key.
 select indexname, indexdef from pg_indexes
  where schemaname = 'public'
    and indexname in ('empresas_email_hash_key', 'empresas_email_hash_idx', 'objetos_empresa_localidade_nome_hash_key',
+                     'objetos_empresa_localidade_espaco_nome_hash_key',
                      'objetos_unq_nome_empresa_localidade', 'empresas_email_lower_idx', 'empresas_email_idx');
 
 -- Funções antigas ausentes; as _cifrado presentes.

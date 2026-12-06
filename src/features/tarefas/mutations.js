@@ -157,8 +157,21 @@ export function useCriarRegra() {
   const queryClient = useQueryClient();
   return useMutation({
     mutationFn: (payload) => api('tasks', 'createRegra', payload, { fallback: 'app.erros.enviarRegra' }),
-    onSuccess: () => queryClient.invalidateQueries({ queryKey: chaves.tarefas(uuid) }),
-    onError: (err) => invalidarRedeSe404(queryClient, uuid, err),
+    onSuccess: () => {
+      queryClient.invalidateQueries({ queryKey: chaves.tarefas(uuid) });
+      // O nome acabou de ser pedido: as verificações em cache ("livre") não valem mais.
+      queryClient.invalidateQueries({ queryKey: chaves.nomes(uuid) });
+    },
+    onError: (err, payload) => {
+      invalidarRedeSe404(queryClient, uuid, err);
+      // T0 fase 2: o servidor recusou pelo inventário ou pelo nome; o que está em cache pode estar velho.
+      if (err.code === 'nome_duplicado') queryClient.invalidateQueries({ queryKey: chaves.nomes(uuid) });
+      if (err.code === 'inventario_desatualizado' || err.code === 'objeto_inexistente') {
+        queryClient.invalidateQueries({ queryKey: chaves.inventario(uuid, payload.localidade) });
+        queryClient.invalidateQueries({ queryKey: chaves.objetos(uuid, payload.localidade) });
+        queryClient.invalidateQueries({ queryKey: chaves.interfaces(uuid, payload.localidade) });
+      }
+    },
   });
 }
 
@@ -174,8 +187,17 @@ export function useCriarObjeto() {
     onSuccess: (_data, payload) => {
       queryClient.invalidateQueries({ queryKey: chaves.tarefas(uuid) });
       queryClient.invalidateQueries({ queryKey: chaves.objetos(uuid, payload.localidade) });
+      // T0 fase 3: o nome acabou de ser pedido (as verificações "livre" em cache não valem mais).
+      queryClient.invalidateQueries({ queryKey: chaves.nomes(uuid) });
     },
-    onError: (err) => invalidarRedeSe404(queryClient, uuid, err),
+    onError: (err, payload) => {
+      invalidarRedeSe404(queryClient, uuid, err);
+      if (err.code === 'nome_duplicado') queryClient.invalidateQueries({ queryKey: chaves.nomes(uuid) });
+      // Um membro do grupo saiu do inventário (chamado cancelado, nova importação): a lista de sugestões está velha.
+      if (err.code === 'objeto_inexistente') {
+        queryClient.invalidateQueries({ queryKey: chaves.objetos(uuid, payload.localidade) });
+      }
+    },
   });
 }
 

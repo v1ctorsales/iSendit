@@ -4,6 +4,7 @@ import { cifrarLinha, decifrarLinhas, garantirObjetosCifrados } from '../campos-
 import { conferirImpressoes } from '../cripto.js';
 import { empresaDona } from '../empresa.js';
 import { HttpError } from '../http.js';
+import { CATEGORIAS, espacoDe } from '../fortios/inventario.js';
 import { parseFortigateConfig } from '../fortios/parser.js';
 import { m } from '../i18n.js';
 import { falhaNoBanco, supabase } from '../supabase.js';
@@ -20,6 +21,17 @@ const nomeInterface = (rotulo = 'nomeInterface') => chave(rotulo);
  * que é Filha da Pai da sessão (senão IS422 → 400 filha_invalida). Ausente ou malformado: 400 "Escolha a empresa Filha".
  */
 const uuidFilha = z.guid({ error: m('validacao.filhaObrigatoria') }).transform((v) => v.toLowerCase());
+
+/** Lista guardada como JSON cifrado (interfaces.membros, localidades.regras_nomes), já decifrada → array de textos. */
+function lerLista(json) {
+  if (!json) return [];
+  try {
+    const lista = JSON.parse(json);
+    return Array.isArray(lista) ? lista.filter((x) => typeof x === 'string') : [];
+  } catch {
+    return [];
+  }
+}
 
 async function contar(tabela, filtros) {
   let q = supabase.from(tabela).select('id').limit(1);
@@ -160,6 +172,43 @@ export const localidadesActions = {
     },
   },
 
+  /**
+   * Situação do inventário de uma localidade (T0; a fase 2 usa no formulário de regra): quando foi a última importação
+   * e se ela trouxe serviços e nomes de regras (arquivo gerado com os comandos atualizados). Sem nomes nem valores.
+   */
+  inventarioStatus: {
+    papeis: ['pai', 'filha'],
+    perfis: ['admin', 'analista'],
+    schema: z.object({ localidade: nomeLocalidade() }),
+    run: async ({ input, sessao }) => {
+      await exigirLocalidade(sessao, input.localidade);
+      const empresa = empresaDona(sessao);
+      const [loc, servicos] = await Promise.all([
+        supabase
+          .from('localidades')
+          .select('importado_em, regras_nomes')
+          .eq('empresa', empresa)
+          .eq('nome', input.localidade)
+          .maybeSingle(),
+        supabase
+          .from('objetos')
+          .select('id', { count: 'exact', head: true })
+          .eq('empresa', empresa)
+          .eq('localidade', input.localidade)
+          .in('categoria', ['servico', 'grupo_servico']),
+      ]);
+      if (loc.error) throw falhaNoBanco('Erro ao ler a localidade', loc.error);
+      if (servicos.error) throw falhaNoBanco('Erro ao contar os serviços', servicos.error);
+      if (!loc.data) throw new HttpError(404, 'rede.localidadeNaoEncontrada', 'nao_encontrada');
+      return {
+        importadoEm: loc.data.importado_em ?? null,
+        temServicos: (servicos.count ?? 0) > 0,
+        // Só se existe (o JSON cifrado nunca é gravado vazio): não precisa decifrar.
+        temRegrasNomes: Boolean(loc.data.regras_nomes),
+      };
+    },
+  },
+
   import: {
     papeis: ['pai'],
     schema: z.object({
@@ -171,39 +220,59 @@ export const localidadesActions = {
         throw new HttpError(413, 'rede.arquivoGrande', 'arquivo_grande');
       }
 
-      const { interfaces, objetos } = parseFortigateConfig(input.conteudo);
-      if (interfaces.length === 0 && objetos.length === 0) {
+      // O conteúdo do arquivo nunca vai para log nem para o banco: só o que o parser devolve (sem credenciais).
+      const { interfaces, objetos, regras, contagem } = parseFortigateConfig(input.conteudo);
+      if (interfaces.length === 0 && objetos.length === 0 && regras.length === 0) {
         throw new HttpError(400, 'rede.nadaParaImportar', 'vazio');
       }
 
-      // Nome e info dos objetos vão cifrados, com o índice cego (`nome_hash`) para o upsert e a deduplicação (010).
-      // Antes, os objetos legados da localidade (texto puro, sem hash) ganham o hash: assim um objeto de tarefa aberta
-      // continua sendo achado e mantido (B14), mesmo antes do backfill.
+      // Nome e info dos objetos vão cifrados, com o índice cego (`nome_hash`, por espaço de nomes: 016) para o upsert e
+      // a deduplicação. Antes, os objetos legados da localidade (texto puro, sem hash) ganham o hash: assim um objeto de
+      // tarefa aberta continua sendo achado e mantido (B14), mesmo antes do backfill.
       await conferirImpressoes(supabase);
       await garantirObjetosCifrados(supabase, sessao.sub, input.localidade);
       const objetosCifrados = objetos.map((o) => {
-        const { nome, nome_hash, tipo, info } = cifrarLinha('objetos', { ...o, empresa: sessao.sub });
-        return { nome, nome_hash, tipo, info };
+        const { nome, nome_hash, tipo, info, categoria } = cifrarLinha('objetos', {
+          nome: o.nome,
+          info: o.info,
+          categoria: o.categoria,
+          // Coluna antiga, só informativa: endereços como antes, o resto sem.
+          tipo: espacoDe(o.categoria) === 'endereco' ? 'origem/destino' : null,
+          empresa: sessao.sub,
+        });
+        return { nome, nome_hash, tipo, info, categoria };
       });
+      // Zona → membros (o arquivo não é guardado: a relação fica gravada aqui), cifrado como JSON.
+      const interfacesParaGravar = interfaces.map((i) => ({
+        nome: i.nome,
+        tipo: i.tipo,
+        membros:
+          i.tipo === 'interface' ? null : cifrarLinha('interfaces', { membros: JSON.stringify(i.membros) }).membros,
+      }));
+      const regrasNomes = regras.length
+        ? cifrarLinha('localidades', { regras_nomes: JSON.stringify(regras) }).regras_nomes
+        : null;
 
       // Uma ida ao banco, numa transação (B12): se algo falhar, nada muda. A função confere que a
       // localidade é desta empresa (404 se não: S3) e mantém os objetos de tarefas ainda abertas (B14).
       const total = await rpc(
-        'importar_config_cifrado',
+        'importar_config_t0',
         {
           p_empresa: sessao.sub,
           p_localidade: input.localidade,
-          p_interfaces: interfaces.map((nome) => ({ nome })),
+          p_interfaces: interfacesParaGravar,
           p_objetos: objetosCifrados,
+          p_regras_nomes: regrasNomes,
         },
         'Erro ao importar o config'
       );
 
+      // Só números: nomes (de usuário, inclusive) não voltam na resposta.
       return {
         success: true,
         message: t('rede.importado'),
-        interfaces,
-        objetos: objetos.map((o) => o.nome),
+        contagem,
+        importadoEm: total.importado_em ?? null,
         objetosDeTarefaMantidos: total.objetos_de_tarefa_mantidos ?? 0,
       };
     },
@@ -224,11 +293,17 @@ export const interfacesActions = {
       await exigirLocalidade(sessao, input.localidade);
       const { data, error } = await supabase
         .from('interfaces')
-        .select('nome, created_at')
+        .select('id, nome, tipo, membros')
         .eq('localidade', input.localidade)
-        .eq('empresa', empresaDona(sessao));
+        .eq('empresa', empresaDona(sessao))
+        .order('id', { ascending: true });
       if (error) throw falhaNoBanco('Erro ao buscar interfaces', error);
-      return data ?? [];
+      // membros cifrado (016): zona e zona SD-WAN com a lista; interface comum, [].
+      return decifrarLinhas('interfaces', data).map((i) => ({
+        nome: i.nome,
+        tipo: i.tipo ?? 'interface',
+        membros: lerLista(i.membros),
+      }));
     },
   },
 
@@ -292,17 +367,27 @@ export const objetosActions = {
     papeis: ['pai', 'filha'],
     // Leitura de apoio aos formulários e filtros: o Analista também (as escritas ficam no perfil padrão, só admin).
     perfis: ['admin', 'analista'],
-    schema: z.object({ localidade: nomeLocalidade() }),
+    schema: z.object({
+      localidade: nomeLocalidade(),
+      // Opcional (016): só estas categorias (ex.: ['servico', 'grupo_servico'] no campo Serviço da regra).
+      categorias: z.array(z.enum(CATEGORIAS)).min(1).max(CATEGORIAS.length).optional(),
+    }),
     run: async ({ input, sessao }) => {
       await exigirLocalidade(sessao, input.localidade);
-      const { data, error } = await supabase
+      let q = supabase
         .from('objetos')
-        .select('id, nome, info')
+        .select('id, nome, info, categoria')
         .eq('empresa', empresaDona(sessao))
         .eq('localidade', input.localidade);
+      if (input.categorias) q = q.in('categoria', [...new Set(input.categorias)]);
+      const { data, error } = await q;
       if (error) throw falhaNoBanco('Erro ao buscar objetos', error);
       // nome e info cifrados (010); os legados em texto puro passam como estão.
-      return decifrarLinhas('objetos', data).map(({ nome, info }) => ({ nome, info }));
+      return decifrarLinhas('objetos', data).map(({ nome, info, categoria }) => ({
+        nome,
+        info,
+        categoria: categoria ?? 'endereco',
+      }));
     },
   },
 };

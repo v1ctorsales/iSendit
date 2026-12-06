@@ -25,15 +25,15 @@ guarda só a sessão. O único `fetch` é o de `src/lib/api.js`.
 | `src/features/conta/queries.js` | `useMe()` (`account/me`, 5 min; inclui `idioma`, `emailMensagens`, `filhas[].uuid/email/localidades` da Pai e `localidades` da Filha), `useSemLocalidadesTexto()` |
 | `src/features/conta/mutations.js` | `useAtualizarPreferencias()` (idioma da empresa), `useAtualizarEmailMensagens()` (avisos por e-mail, otimista), fluxos de senha, `useCadastrar()` (`account/signup`, 013) |
 | `src/lib/conta.js` | estado da conta (013): `normalizarConta`, `DIAS_AVISO_TESTE`, o cartão de primeiros passos no `localStorage` |
-| `src/features/rede/hooks.js` | `useLocalidades`, `useInterfacesCadastradas`, `useInterfaces` (+ `any`, `virtual-wan-link`), `useObjetos` (5 min), `usePrefetchLocalidade` |
-| `src/features/rede/mutations.js` | `useCriarItem(type)` (localidades exigem `filha`), `useAtualizarLocalidade()` (nome + Filha, otimista), `useRenomearItem(type)`, `useExcluirItem(type)` (`type` = `localidades` ou `interfaces`), `useImportarConfig` (devolve também `objetosDeTarefaMantidos`), `erroDeCampo`, `IMPORT_MAX_BYTES` |
+| `src/features/rede/hooks.js` | `useLocalidades`, `useInterfacesCadastradas` (`[{ nome, tipo, membros }]`, T0), `useInterfaces` (+ `any`; `virtual-wan-link` só se importada/cadastrada, T0 fase 2), `useObjetos` (5 min; `[{ nome, info, categoria }]`), `useInventarioStatus` (T0: `{ importadoEm, temServicos, temRegrasNomes }`), `usePrefetchLocalidade` |
+| `src/features/rede/mutations.js` | `useCriarItem(type)` (localidades exigem `filha`), `useAtualizarLocalidade()` (nome + Filha, otimista), `useRenomearItem(type)`, `useExcluirItem(type)` (`type` = `localidades` ou `interfaces`), `useImportarConfig` (T0: devolve `contagem` por categoria, `importadoEm` e `objetosDeTarefaMantidos`; `CONTAGEM_IMPORT` = a ordem do resumo), `erroDeCampo`, `IMPORT_MAX_BYTES` |
 | `src/features/clientes/queries.js` | `useClientes()` (`account/listClientes`, 5 min, só a Administradora) |
 | `src/features/clientes/mutations.js` | `useCriarCliente`, `useAtualizarCliente` (otimista no nome), `useReenviarConvite`, `useExcluirCliente`, `erroDeCampoCliente` |
 | `src/features/usuarios/queries.js` | `useUsuarios(clienteUuid?)` (`account/listUsuarios`, 5 min, só Admin) |
 | `src/features/usuarios/mutations.js` | `useCriarUsuario`, `useAtualizarUsuario` (otimista no perfil e no nome), `useReenviarConviteUsuario`, `useRemoverUsuario`, `erroDeCampoUsuario` (todas recebem `clienteUuid`) |
 | `src/features/usuarios/regras.js` | `MAX_NOME_USUARIO`, `PERFIS`, `iniciais`, `tempoRelativo` |
 | `src/features/clientes/regras.js` | limites (nome 100, e-mail 254), `emailValido`, `STATUS_CLIENTE`, `FILTROS_STATUS` |
-| `src/features/tarefas/queries.js` | `useTarefas({ status, busca, responsavel })` (`useInfiniteQuery`), `useTarefa(id, resumo)`, `useConversa(taskId)` (`useInfiniteQuery` para trás, 15 s), `usePrefetchTarefa`, `useResponsaveis()` (015, 5 min) |
+| `src/features/tarefas/queries.js` | `useTarefas({ status, busca, responsavel })` (`useInfiniteQuery`), `useTarefa(id, resumo)`, `useConversa(taskId)` (`useInfiniteQuery` para trás, 15 s), `usePrefetchTarefa`, `useResponsaveis()` (015, 5 min), `useVerificarNome({ localidade, espaco, nome })` (T0 fase 2 e 3: `regra`, `endereco`, `servico`; 300 ms de debounce) |
 | `src/features/tarefas/mutations.js` | `useAtualizarStatus` (otimista, com `comentario`), `useEnviarMensagem`, `useMarcarLida`, `useCriarRegra`, `useCriarObjeto`, `useDefinirResponsavel` (015, otimista, toast com Desfazer) |
 
 ### Chaves
@@ -52,8 +52,10 @@ nenhum dado da conta anterior aparece, nem por um instante.
 | `['empresa', uuid, 'tarefa', id]` | `tasks.get` | 30 s |
 | `['empresa', uuid, 'conversa', id]` | páginas de `tasks.mensagens` (`{ eventos, maisAntigos }`, a primeira é a mais recente) | 0 (volta a cada 15 s com o painel aberto na aba Conversa e a aba do navegador visível) |
 | `['empresa', uuid, 'localidades']` | Pai: `[{ nome, filha: { uuid, nome } \| null }]`; Filha: `[{ nome }]` (só as dela) | 5 min |
-| `['empresa', uuid, 'interfaces', localidade]` | `[{ nome, created_at }]` (sem as extras) | 5 min |
-| `['empresa', uuid, 'objetos', localidade]` | `[{ nome, info }]` | 5 min |
+| `['empresa', uuid, 'interfaces', localidade]` | `[{ nome, tipo, membros }]` (sem as extras) | 5 min |
+| `['empresa', uuid, 'inventario', localidade]` | `localidades.inventarioStatus` (`{ importadoEm, temServicos, temRegrasNomes }`, T0) | 5 min |
+| `['empresa', uuid, 'objetos', localidade]` | `[{ nome, info, categoria }]` | 5 min |
+| `['empresa', uuid, 'nomes', localidade, espaco, nome]` | `tasks.verificarNome` (`{ livre, motivo? }`, T0 fase 2; `nome` em minúsculas e sem espaços nas pontas) | 30 s |
 
 Prefixos para invalidar em grupo: `chaves.tarefas(uuid)` (todas as listas, filtros e páginas), `chaves.tarefa(uuid)`
 (todos os detalhes), `chaves.interfaces(uuid)`, `chaves.objetos(uuid)`. Para a Filha, `uuid` é o dela, mesmo que os dados
@@ -78,17 +80,27 @@ de rede sejam da Pai (o servidor decide pelo token).
 | trocar a própria senha | o token salvo vira o da resposta (`trocarToken`) | |
 | avisos de chamado novo (Preferências) | **otimista**: `me.emailTarefas`; rollback + toast | `me` |
 | criar / renomear / excluir interface | na lista da localidade | interfaces da localidade |
-| importar config | | interfaces e objetos da localidade |
+| importar config | | interfaces, objetos e inventário (`inventarioStatus`) da localidade |
 | salvar preferências (idioma) | `me.idioma` | `me` |
 | avisos por e-mail (Preferências > Notificações) | **otimista**: `me.emailMensagens`; rollback + toast | `me` |
 | mudar status (Pai e, desde a 014, Admin do cliente, pelo diálogo com comentário) | **otimista**: a linha em todas as listas em cache, as contagens dos chips e o detalhe; rollback + toast se falhar (o texto fica no diálogo) | todas as listas (contagens refeitas no servidor), o detalhe e a conversa do chamado; `cancelado` também invalida os objetos (o objeto da tarefa sai do inventário) |
 | enviar mensagem | o evento entra na conversa em cache (a bolha "enviando" e o "Não enviada · Tentar de novo" ficam no componente) | a conversa; se o servidor mudou o status (Cliente respondeu `aguardando_cliente`): listas e detalhe |
 | definir / tirar o responsável (015) | **otimista**: `responsavel` da linha em todas as listas em cache e do detalhe; rollback + toast. Sucesso: toast "Responsável alterado." com **Desfazer** (a mesma mutation com o anterior) | todas as listas (filtro e contagens), o detalhe e a conversa (evento novo) |
 | marcar conversa como lida | `naoLida = false` na linha em todas as listas em cache | |
-| criar regra (Filha) | | listas de tarefas. Em **404** (a localidade deixou de ser da Filha): localidades, interfaces e objetos, e o formulário limpa só a localidade |
-| criar objeto (Filha) | | listas de tarefas; objetos da localidade. Em **404**: como na regra |
+| criar regra (Filha) | | listas de tarefas e as verificações de nome (`nomes`). Em **404** (a localidade deixou de ser da Filha): localidades, interfaces e objetos, e o formulário limpa só a localidade. Em 409 `nome_duplicado`: `nomes`; em 409 `inventario_desatualizado` ou 400 `objeto_inexistente`: inventário, objetos e interfaces da localidade |
+| criar objeto (Filha) | | listas de tarefas; objetos da localidade; as verificações de nome (`nomes`). Em **404**: como na regra; em 409 `nome_duplicado`: `nomes`; em 400 `objeto_inexistente`: objetos da localidade |
 
 ### Comportamentos
+
+- **Importação T0** (`configuracoes/importar-config.jsx`): acima da área de arquivo, "Última importação: {data}." (ou "ainda não
+  foi importada", de `useInventarioStatus`) e, antes do botão, a nota de privacidade (senhas e credenciais não são lidas nem
+  guardadas; o arquivo não é guardado). Depois de importar: um quadro por categoria (zonas, zonas SD-WAN, interfaces, endereços,
+  grupos de endereço, serviços, grupos de serviço, usuários, grupos de usuário, nomes de regras; só números) e, com zero serviços ou
+  zero nomes de regras, o aviso âmbar "Confira se o arquivo foi gerado com os comandos atualizados". Comandos em
+  `src/config/fortigate.js` (`SCRIPT_EXPORTACAO`, também no site em /como-funciona).
+- **Selo de zona** (`components/forms/interface-badge.jsx`, `InterfaceBadge`): **Zona** (`Layers`, cinza) e **SD-WAN**
+  (`Waypoints`, cor primária) ao lado do nome; passar o mouse, focar ou tocar mostra "Zona SD-WAN: wan1, wan2". Na seção Interfaces
+  da localidade; a fase 2 da T0 usa o mesmo no formulário de regra.
 
 - **Responsável (015)** (`components/responsavel.jsx`): na lista, coluna **Responsável** (avatar com iniciais, nome, "Você",
   "Sem responsável" em cinza; nos cards, uma linha abaixo da empresa) e o filtro **Todos / Meus / Sem responsável** na URL
@@ -163,9 +175,36 @@ de rede sejam da Pai (o servidor decide pelo token).
   fim só se a pessoa já estava lá (senão "Novas mensagens ↓"), `role="log"` + região `aria-live` para mensagens do outro lado.
   Compositor: Enter envia e Shift+Enter quebra a linha (com `pointer: coarse`, só o botão envia), contador acima de 3500, rascunho
   por chamado em memória. Texto sempre puro (`whitespace-pre-wrap`), nunca HTML.
+- **Regra só com o inventário (T0 fase 2)** (`regras/enviar-regra-page.jsx`): todos os campos de seleção são restritos ao
+  inventário da localidade (`src/lib/inventario.js`, `sugestoesDoCampo`: endereço origem `endereco`/`grupo_endereco`, destino sem MAC,
+  serviço `servico`/`grupo_servico`, usuários, grupos de usuários). `ChipsInput` com `allowFreeText={false}`: digitar filtra sem
+  diferenciar maiúsculas e entra o nome do inventário (`resolvedorDeNomes`); colar "a, b, c" adiciona os que existem e o resto fica
+  no campo com o aviso (envio bloqueado até corrigir). Grupos com o selo "Grupo"; serviços com o `info` (`TCP 443`). Sem MAIÚSCULAS.
+  Pesquisa sem resultado: endereço/serviço mostram "Objeto não encontrado…" com **Abrir Enviar objeto** (aba nova,
+  `/objetos?localidade=&tipo=ip|servico&nome=`, que a página Enviar objeto lê; tipo desconhecido = IP); o mesmo link aparece abaixo
+  do campo (alcançável pelo teclado). Usuário, grupo e interface: "Não encontrado no inventário desta localidade.". Os objetos e o
+  `inventarioStatus` voltam ao focar a janela (`refetchOnWindowFocus: 'always'`). Interfaces: `any` + as da localidade; zonas com
+  o selo (`InterfaceBadge estatico`) e os membros como texto secundário (a pesquisa acha pelo membro). Nome: contador 0/35 e
+  `useVerificarNome` (mensagem no campo, envio bloqueado). `temServicos = false`: aviso âmbar e envio desabilitado; no painel da
+  localidade (Administradora), o aviso com "Importar".
+- **Enviar objeto (T0 fase 3)** (`objetos/enviar-objeto-page.jsx`): seis tipos em dois grupos de `ToggleGroup` (uma escolha
+  só): **Endereços** (IP / Subnet, FQDN, MAC, Grupo; 2 colunas no celular, 4 a partir de `sm`) e **Serviços** (Serviço, Grupo).
+  Trocar de tipo mantém nome, localidade, comentário e observação; entre grupo de endereços e grupo de serviços, limpa os membros.
+  Lê `?localidade=&tipo=&nome=` (o link da regra). Nome: contador 0/79 e `useVerificarNome` com o espaço do tipo (`endereco` ou
+  `servico`; trocar de espaço refaz a checagem), "Já existe um objeto com este nome neste firewall." no campo e envio bloqueado.
+  **MAC**: `ChipsInput` livre, cada chip normalizado (`normalizarMac`, `src/lib/net.js`), inválidos ficam com o aviso; até 50.
+  **Serviço**: protocolo (TCP, UDP, SCTP, ICMP, IP); portas de destino (até 16) e de origem (`isFaixaDePorta`), tipo ICMP ou
+  número do protocolo (`isByte`). **Grupos**: `ChipsInput` restrito (`allowFreeText={false}`, `resolvedorDeNomes`) a
+  `enderecoOrigem` (grupo de endereços) ou `servico` (grupo de serviços) do inventário, com "Não encontrado no inventário desta
+  localidade." (sem o link da regra). Erros de formato aparecem ao sair do campo; os demais no "Falta:" do envio, com foco no
+  primeiro. As regras de MAC e porta são as do servidor (`src/lib/net.test.js` compara as duas).
+- **Chamado de objeto da T0 fase 3:** `TIPOS` (`tarefas/constants.js`) ganha `mac` (`Box`, azul), `servico` e `grupoServico`
+  (`Cable`, ciano). No detalhe, MAC mostra "Endereços MAC" (lista, de `membros`); serviço mostra Protocolo e, conforme o
+  protocolo, "Portas de destino" (lista) + "Porta de origem" (lidas de `porta`, `destino:origem`), "Tipo ICMP" ou "Número do
+  protocolo". A lista de chamados não tem filtro de tipo (só o ícone e o rótulo).
 - **Formulários de regra e objeto:** trocar de localidade e voltar não refaz a requisição enquanto o cache estiver fresco.
   Destacar uma localidade no seletor (mouse ou setas) faz `prefetch` das interfaces e objetos dela (no formulário de objeto,
-  só dos objetos e só na aba Grupo). `Combobox` aceita `onHighlight(value)` para isso.
+  só dos objetos e só nos grupos). `Combobox` aceita `onHighlight(value)` para isso.
 - **Sem aba Localidades (011):** as localidades são configuradas a partir do cliente (abaixo). Links antigos
   (`?aba=localidades[&filha=|&localidade=&secao=]`, `?aba=interfaces|importar&localidade=`) são traduzidos por
   `configuracoes/links-antigos.js` (função pura, testada) com `replace`, depois de carregar localidades e clientes (skeleton da aba

@@ -255,7 +255,9 @@ describe('signup', () => {
       status: 429,
       body: { code: 'limite_cadastros' },
     });
-  });
+    // 31 cadastros (cada um com bcrypt) levam ~5 s sozinhos: com a suíte inteira em paralelo, o padrão de 5 s estoura e o
+    // teste que continua rodando no fundo bagunça o banco falso dos próximos.
+  }, 30_000);
 
   it('validação: nome da empresa (2..100), nome, e-mail e idioma', async () => {
     for (const extra of [{ empresa: 'A' }, { nome: '' }, { email: 'x' }, { idioma: 'fr' }]) {

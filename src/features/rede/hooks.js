@@ -4,8 +4,11 @@ import { useAuth } from '@/contexts/AuthContext';
 import { api } from '@/lib/api';
 import { chaves } from '@/lib/query-keys';
 
-/** Interfaces que o FortiGate sempre aceita e que o formulário antigo oferecia antes das importadas. */
-export const INTERFACES_EXTRAS = [{ nome: 'any' }, { nome: 'virtual-wan-link' }];
+/**
+ * Interface que o FortiGate sempre aceita, oferecida antes das importadas. T0 fase 2: `virtual-wan-link` deixou de
+ * ser oferecida sempre (só funciona com o SD-WAN ligado): aparece se veio da importação ou foi cadastrada.
+ */
+export const INTERFACES_EXTRAS = [{ nome: 'any', tipo: 'interface', membros: [] }];
 
 /** Dados de rede mudam pouco e toda escrita deste app invalida o que mudou: 5 min de cache fresco. */
 export const STALE_REDE = 5 * 60_000;
@@ -33,14 +36,20 @@ export const consultas = {
       api('objetos', 'list', { localidade }, { fallback: 'app.erros.buscarObjetos', signal }).then(lista),
     staleTime: STALE_REDE,
   }),
+  inventario: (uuid, localidade) => ({
+    queryKey: chaves.inventario(uuid, localidade),
+    queryFn: ({ signal }) =>
+      api('localidades', 'inventarioStatus', { localidade }, { fallback: 'app.erros.buscarInventario', signal }),
+    staleTime: STALE_REDE,
+  }),
 };
 
 /**
  * Mesma interface que as telas já usavam: { data, loading, error (texto), reload }.
  * Com outra chave (outra localidade), `data` volta a [] e `loading` a true até a resposta.
  */
-function useLista(definicao, enabled) {
-  const q = useQuery({ ...definicao, enabled });
+function useLista(definicao, enabled, opcoes) {
+  const q = useQuery({ ...definicao, ...opcoes, enabled });
   const reload = q.refetch;
   return {
     data: q.data ?? EMPTY,
@@ -56,24 +65,43 @@ export function useLocalidades() {
   return useLista(consultas.localidades(uuid), Boolean(uuid));
 }
 
-/** Interfaces cadastradas na localidade, sem as extras (tela de Configurações): [{ nome, created_at? }]. */
+/**
+ * Interfaces cadastradas na localidade, sem as extras (tela de Configurações): [{ nome, tipo, membros }]
+ * (`tipo`: 'interface' | 'zona' | 'sdwan'; `membros`: as interfaces da zona, [] nas comuns; T0).
+ */
 export function useInterfacesCadastradas(localidade) {
   const { uuid } = useAuth();
   return useLista(consultas.interfaces(uuid, localidade || ''), Boolean(uuid && localidade));
 }
 
-/** Interfaces da localidade, com `any` e `virtual-wan-link` no início (formulários): [{ nome, created_at? }]. */
+/** Interfaces da localidade, com `any` no início (formulários): [{ nome, tipo, membros }]. */
 export function useInterfaces(localidade) {
   const result = useInterfacesCadastradas(localidade);
   const ready = Boolean(localidade) && !result.loading && !result.error;
-  const data = useMemo(() => (ready ? [...INTERFACES_EXTRAS, ...result.data] : EMPTY), [ready, result.data]);
+  const data = useMemo(() => {
+    if (!ready) return EMPTY;
+    const cadastradas = new Set(result.data.map((i) => i.nome));
+    return [...INTERFACES_EXTRAS.filter((i) => !cadastradas.has(i.nome)), ...result.data];
+  }, [ready, result.data]);
   return { ...result, data };
 }
 
-/** Objetos (address/addrgrp) da localidade: [{ nome, info }]. */
-export function useObjetos(localidade) {
+/**
+ * Inventário da localidade (T0): [{ nome, info, categoria }] (endereços, grupos, serviços, usuários e grupos).
+ * `opcoes`: extras do useQuery (o formulário de regra usa `refetchOnWindowFocus: 'always'`: o objeto pedido em outra
+ * aba aparece ao voltar).
+ */
+export function useObjetos(localidade, opcoes) {
   const { uuid } = useAuth();
-  return useLista(consultas.objetos(uuid, localidade || ''), Boolean(uuid && localidade));
+  return useLista(consultas.objetos(uuid, localidade || ''), Boolean(uuid && localidade), opcoes);
+}
+
+/**
+ * Situação do inventário da localidade (T0): `{ importadoEm, temServicos, temRegrasNomes }` ou undefined enquanto carrega.
+ */
+export function useInventarioStatus(localidade, opcoes) {
+  const { uuid } = useAuth();
+  return useQuery({ ...consultas.inventario(uuid, localidade || ''), ...opcoes, enabled: Boolean(uuid && localidade) });
 }
 
 /**

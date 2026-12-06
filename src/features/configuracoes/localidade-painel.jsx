@@ -16,14 +16,40 @@ import { Input } from '@/components/ui/input';
 import { Label } from '@/components/ui/label';
 import { Sheet, SheetContent, SheetDescription, SheetHeader, SheetTitle } from '@/components/ui/sheet';
 import { Tabs, TabsContent, TabsList, TabsTrigger } from '@/components/ui/tabs';
+import { useInventarioStatus } from '@/features/rede/hooks';
 import { useAtualizarLocalidade, useExcluirItem } from '@/features/rede/mutations';
 import { useMediaQuery } from '@/hooks/use-media-query';
 import { useI18n } from '@/i18n';
 import { cn } from '@/lib/utils';
 import { MAX_NOME_LOCALIDADE } from './adicionar-localidade-dialog';
+import { AvisoAmbar } from './aviso-ambar';
 import { FilhaSelect } from './filha-select';
 import { ImportarConfig } from './importar-config';
 import { InterfacesSecao } from './interfaces-secao';
+
+/**
+ * T0 fase 2: localidade sem serviços no inventário (importada antes da 016, ou nunca importada) = o cliente não
+ * consegue abrir regras até a importação com os comandos novos. Aviso com o atalho para Importar config.
+ */
+function AvisoReimportar({ localidade, onImportar }) {
+  const { t } = useI18n();
+  const { data } = useInventarioStatus(localidade);
+  if (!data || data.temServicos) return null;
+  return (
+    <div className="border-b px-4 py-3 sm:px-6">
+      <AvisoAmbar
+        acao={
+          <Button type="button" size="sm" variant="outline" onClick={onImportar} className="shrink-0">
+            <FileUp aria-hidden="true" />
+            {t('configuracoes.localidades.reimportarBotao')}
+          </Button>
+        }
+      >
+        {t('configuracoes.localidades.reimportarAviso')}
+      </AvisoAmbar>
+    </div>
+  );
+}
 
 /** Seções do painel (?secao=). Desconhecida = geral. */
 const SECOES = [
@@ -360,6 +386,9 @@ export function LocalidadePainel({
                     ))}
                   </TabsList>
                 </div>
+                {ativa !== 'importar' && (
+                  <AvisoReimportar localidade={localidade.nome} onImportar={() => onSecao('importar')} />
+                )}
 
                 <TabsContent value="geral" className="flex min-h-0 flex-1 flex-col">
                   <Geral

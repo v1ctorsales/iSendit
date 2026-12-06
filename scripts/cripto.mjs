@@ -22,7 +22,7 @@ import { createInterface } from 'node:readline';
 import { pathToFileURL } from 'node:url';
 import bcrypt from 'bcryptjs';
 import { createClient } from '@supabase/supabase-js';
-import { CAMPOS, INDICES, pendenciasDaLinha } from '../server/campos-cifrados.js';
+import { CAMPOS, INDICES, indiceObjetoNoEspaco, pendenciasDaLinha } from '../server/campos-cifrados.js';
 import { lerChavesCripto } from '../server/cripto-chaves.js';
 import { conferirImpressoes, criarCripto, ehCifrado, impressao, kidDe, normalizarEmail } from '../server/cripto.js';
 import { usuarioProprietarioDe } from '../server/usuario-proprietario.js';
@@ -32,16 +32,20 @@ const vazio = (v) => v === null || v === undefined || v === '';
 /** Colunas lidas por tabela: id, as cifradas, o índice cego e o que o índice precisa. */
 const COLUNAS_LIDAS = {
   tasks: ['id', ...CAMPOS.tasks, 'mascara'],
-  objetos: ['id', 'empresa', ...CAMPOS.objetos, 'nome_hash'],
+  objetos: ['id', 'empresa', 'categoria', ...CAMPOS.objetos, 'nome_hash'],
   empresas: ['id', 'uuid', ...CAMPOS.empresas, 'email_hash'],
   tarefa_mensagens: ['id', ...CAMPOS.tarefa_mensagens],
   usuarios: ['id', ...CAMPOS.usuarios, 'email_hash'],
+  interfaces: ['id', ...CAMPOS.interfaces],
+  localidades: ['id', ...CAMPOS.localidades],
 };
 
 /** Tabelas com e-mail (índice cego de e-mail, que não depende da tabela). */
 const COM_EMAIL = new Set(['empresas', 'usuarios']);
 const indiceDe = (cripto, tabela, linha, claro) =>
-  COM_EMAIL.has(tabela) ? cripto.indiceEmail(claro) : cripto.indiceObjeto(linha.empresa, claro);
+  COM_EMAIL.has(tabela)
+    ? cripto.indiceEmail(claro)
+    : indiceObjetoNoEspaco(cripto, linha.empresa, linha.categoria, claro);
 
 /**
  * Percorre a tabela inteira por id crescente, em lotes. `id` numérico (bigint) ou uuid (usuarios): a primeira página não

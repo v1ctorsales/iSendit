@@ -24,13 +24,13 @@ export default {
       paragrafos: [
         'For a rule: location, source and destination interfaces, objects, users and groups, ports and services, action (allow or deny), NAT, name, description and a note for whoever applies it.',
         'For an object: an IP address or subnet, an FQDN, or a group whose members already exist at that location.',
-        'Interfaces and objects show up in an autocomplete built from the imported config. The any and virtual-wan-link interfaces are always available.',
+        'Interfaces, objects, services, users and groups show up in an autocomplete built from the imported config; only what exists on the firewall can be chosen. The any interface is always available.',
       ],
     },
     {
       quem: 'iSendIt',
       paragrafos: [
-        'The request becomes an open task and a FortiOS CLI block, always in the same format: ports in uppercase, NAT only when the action is allow, and the description as the policy comment.',
+        'The request becomes an open task and a FortiOS CLI block, always in the same format: services with the exact firewall name, NAT only when the action is allow, and the description as the policy comment.',
         'The provider gets an email with the script and the request details.',
       ],
     },
@@ -65,17 +65,22 @@ export default {
   ],
   importacao: {
     titulo: 'What gets imported from the FortiGate',
-    descricao: 'The import reads a text file with the console output. Nothing is installed on the firewall.',
+    descricao:
+      'The import reads a text file with the console output. Nothing is installed on the firewall, and the file is not stored.',
     importado: 'Imported',
     naoImportado: 'Not imported yet',
     itensImportados: [
-      "Zones (interfaces that belong to a zone don't become separate interfaces)",
+      "Zones and SD-WAN zones (interfaces that belong to a zone don't become separate interfaces)",
       'Interfaces, with their alias',
       'Firewall address objects: subnet, IP range, FQDN and MAC',
       'Address groups (firewall addrgrp) and their members',
+      'Services (firewall service custom), the default ones included, and service groups',
+      'Local users and user groups: only the name, the type and the members',
+      'The firewall policy names',
     ],
     itensNaoImportados: [
-      'Custom services and service groups (ports and services are typed into the request)',
+      "Users' passwords and other credentials (never read or stored)",
+      'Full policies (only the names)',
       'IPv6 objects (address6 and addrgrp6)',
       'VDOMs: import one file per location',
     ],

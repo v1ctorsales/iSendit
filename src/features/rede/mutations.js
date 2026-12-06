@@ -23,6 +23,20 @@ import { chaves } from '@/lib/query-keys';
 /** Limite do arquivo de import (o corpo de uma função na Vercel aceita até 4,5 MB). */
 export const IMPORT_MAX_BYTES = 4 * 1024 * 1024;
 
+/** Categorias do resumo da importação, na ordem da tela (as chaves de `contagem` da resposta de localidades/import). */
+export const CONTAGEM_IMPORT = [
+  'zonas',
+  'sdwan',
+  'interfaces',
+  'enderecos',
+  'gruposEndereco',
+  'servicos',
+  'gruposServico',
+  'usuarios',
+  'gruposUsuario',
+  'regras',
+];
+
 const ENDPOINT = { localidades: 'localidades', interfaces: 'interfaces' };
 const comLocalidade = (type, localidade) => (type === 'interfaces' ? { localidade } : {});
 
@@ -41,6 +55,7 @@ function invalidarLocalidade(queryClient, uuid, ...nomes) {
   for (const nome of nomes) {
     queryClient.invalidateQueries({ queryKey: chaves.interfaces(uuid, nome) });
     queryClient.invalidateQueries({ queryKey: chaves.objetos(uuid, nome) });
+    queryClient.invalidateQueries({ queryKey: chaves.inventario(uuid, nome) });
   }
   queryClient.invalidateQueries({ queryKey: chaves.tarefas(uuid) });
   queryClient.invalidateQueries({ queryKey: chaves.tarefa(uuid) });
@@ -171,9 +186,10 @@ export function useExcluirItem(type) {
 }
 
 /**
- * Importa o config do FortiGate para a localidade. O arquivo vai como texto no JSON.
+ * Importa o config do FortiGate para a localidade. O arquivo vai como texto no JSON (o servidor não o guarda).
  * A API APAGA as interfaces e os objetos de import da localidade e grava os do arquivo.
- * mutateAsync({ file, localidade }) → { interfaces: string[], objetos: string[], objetosDeTarefaMantidos: number }.
+ * mutateAsync({ file, localidade }) → { contagem: { interfaces, zonas, sdwan, enderecos, gruposEndereco, servicos,
+ * gruposServico, usuarios, gruposUsuario, regras }, importadoEm, objetosDeTarefaMantidos } (só números, T0).
  */
 export function useImportarConfig() {
   const { uuid } = useAuth();
@@ -194,15 +210,17 @@ export function useImportarConfig() {
           fallback: 'app.erros.importar',
         }
       );
+      const contagem = Object.fromEntries(CONTAGEM_IMPORT.map((chave) => [chave, Number(data.contagem?.[chave]) || 0]));
       return {
-        interfaces: Array.isArray(data.interfaces) ? data.interfaces : [],
-        objetos: Array.isArray(data.objetos) ? data.objetos : [],
+        contagem,
+        importadoEm: data.importadoEm ?? null,
         objetosDeTarefaMantidos: Number(data.objetosDeTarefaMantidos) || 0,
       };
     },
     onSuccess: (_data, { localidade }) => {
       queryClient.invalidateQueries({ queryKey: chaves.interfaces(uuid, localidade) });
       queryClient.invalidateQueries({ queryKey: chaves.objetos(uuid, localidade) });
+      queryClient.invalidateQueries({ queryKey: chaves.inventario(uuid, localidade) });
     },
   });
 }

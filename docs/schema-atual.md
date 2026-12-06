@@ -392,3 +392,26 @@ Roteiro em `docs/deploy-responsavel.md`. Só aditiva.
 | Função | Faz | Erros |
 |---|---|---|
 | `definir_responsavel_chamado(p_empresa uuid, p_papel text, p_tarefa bigint, p_responsavel uuid, p_usuario uuid, p_autor_nome text) → jsonb` | acha o chamado pelo papel (`pai`: `empresa_destino_uuid`; `filha`: `empresa_origem_uuid`, `for update`); confere o alvo (usuário da empresa de quem chama, ativo, e Admin se for o cliente); mesmo responsável = `mudou: false` sem evento; senão grava e insere o evento `'responsavel'` (sem mexer em `ultima_msg_*`). Retorna `{ mudou, responsavel: { id, nome } \| null, evento }` (evento sem `autor_uuid`) | `IS404` (chamado), `IS422` (papel inválido ou pessoa que não pode ser responsável) |
+
+## Migration 016 `t0_inventario` (pendente: rodar antes do deploy da T0)
+
+Uma migration só para as 3 fases da T0 (inventário do FortiGate por categoria). Só aditiva, compatível com o código no ar.
+
+| Tabela | Coluna | Tipo | |
+|---|---|---|---|
+| `objetos` | `categoria` | text not null default `'endereco'`, CHECK `objetos_categoria_check` (`endereco \| grupo_endereco \| servico \| grupo_servico \| usuario \| grupo_usuario`) | as linhas anteriores ficam `endereco` (inclusive os addrgrp antigos; a próxima importação corrige) |
+| `objetos` | `espaco` | text, **gerada** (stored) | espaço de nomes do FortiOS: `endereco` (endereco + grupo_endereco), `servico` (servico + grupo_servico), `usuario`, `grupo_usuario` |
+| `interfaces` | `tipo` | text not null default `'interface'`, CHECK `interfaces_tipo_check` (`interface \| zona \| sdwan`) | |
+| `interfaces` | `membros` | text null, **cifrado** (CHECK `interfaces_membros_cifrado_check`) | JSON de array com as interfaces membro (zona e zona SD-WAN) |
+| `localidades` | `regras_nomes` | text null, **cifrado** (CHECK `localidades_regras_nomes_cifrado_check`) | JSON de array com os nomes das regras do firewall; null = nenhum no arquivo |
+| `localidades` | `importado_em` | timestamptz null | última importação pela T0 |
+| `tasks` | `protocolo` | text null, **cifrado** (CHECK `tasks_protocolo_cifrado_check`) | pedido de serviço (fase 3) |
+
+- Índice único `objetos_empresa_localidade_espaco_nome_hash_key (empresa, localidade, espaco, nome_hash) where nome_hash is not null`;
+  sai o `objetos_empresa_localidade_nome_hash_key` (010). Um address e um service com o mesmo nome convivem.
+- `tasks_type_check` (NOT VALID, como na 002): `regrafw | ip | fqdn | addressGroup | mac | servico | grupoServico`.
+
+| Função | Faz | Erros |
+|---|---|---|
+| `importar_config_cifrado` (recriada) | igual à da 011 (mesma assinatura e retorno), com o `on conflict` no índice novo (o código no ar continua importando) | `IS404` |
+| `importar_config_t0(p_empresa uuid, p_localidade text, p_interfaces jsonb, p_objetos jsonb, p_regras_nomes text) → jsonb` | numa transação, com a localidade travada: apaga interfaces e objetos de import, mantém os objetos de tarefas `aberto`/`em_andamento`/`aguardando_cliente`, insere interfaces `{ nome, tipo, membros }` e objetos `{ nome, nome_hash, tipo, info, categoria }` (dedup e upsert por `(espaco, nome_hash)`) e grava `regras_nomes` e `importado_em = now()` na localidade. Devolve `{ interfaces, objetos, objetos_de_tarefa_mantidos, importado_em }` | `IS404` |

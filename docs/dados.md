@@ -26,6 +26,7 @@ constraint/índice único vem com a consulta que confere os dados antes.
 | 013 | `013_cadastro_teste.sql` | cadastro pelo site e teste do Pro: `empresas.plano`, `acesso_ate` (null = sem limite), `origem` (`manual`/`cadastro`/`convite`, trigger nos clientes), `cadastro_ip_hash`; `usuarios.aviso_conta_em`; `sessao_usuario` com `conta`; funções `cadastrar_administradora`, `contar_cadastros`, `iniciar_teste`, `aceitar_convite`, `liberar_conta` | **pendente**: depois da 012 e do `migrar-usuarios`, antes do deploy (`docs/deploy-usuarios.md`) |
 | 014 | `014_cliente_status.sql` | função `mudar_status_chamado` (status por papel: o Admin do cliente muda o status dos chamados da empresa dele; cancelar limpa os objetos na Administradora) | **pendente**: antes do deploy (`docs/deploy-cliente-status.md`) |
 | 015 | `015_responsavel.sql` | `tasks.responsavel_usuario` (FK `usuarios` `on delete set null`, índice parcial), `tarefa_mensagens.responsavel_nome`, tipo de evento `responsavel`, função `definir_responsavel_chamado` | **pendente**: antes do deploy (`docs/deploy-responsavel.md`) |
+| 016 | `016_t0_inventario.sql` | T0: `objetos.categoria` + `espaco` (gerada) e o índice único por espaço (sai o da 010; `importar_config_cifrado` recriada para ele), `interfaces.tipo` + `membros` (cifrado), `localidades.regras_nomes` (cifrado) + `importado_em`, `tasks.protocolo` (cifrado), `tasks_type_check` com `mac`/`servico`/`grupoServico`, função `importar_config_t0` | aplicada (12/2026), antes do deploy da T0 (`docs/deploy-t0.md`) |
 
 Depois do deploy: `supabase/sql/pos-deploy-rls.sql` (liga o RLS sem policies) e, conferida a 008 no ar,
 `supabase/sql/pos-deploy-localidades-filhas.sql` (apaga a tabela `localidades_filhas`, irreversível). Depois do backfill da
@@ -76,7 +77,7 @@ objetos não mudam. Colunas em `docs/schema-atual.md`. Depois da 012, `empresas.
 | `status` | text | servidor grava `'aberto'` | `aberto | em_andamento | aguardando_cliente | concluido | cancelado` (CHECK; `aguardando_cliente` desde a 011) |
 | `numero` | integer | trigger (011) | número do chamado por Administradora (`#12`) |
 | `responsavel_usuario` | uuid null → `usuarios` (015) | `setResponsavel` | responsável pelo chamado (null = sem responsável) |
-| `type` | text | ambos | `regrafw | ip | fqdn | addressGroup` |
+| `type` | text | ambos | `regrafw | ip | fqdn | addressGroup | mac | servico | grupoServico` (os três últimos desde a T0 fase 3) |
 | `autor` | text | **fixo `'victor@teste.com'`** | lixo |
 | `nome` | text | ambos | nome da regra/objeto |
 | `descricao` | text | ambos | vira `set comment` |
@@ -101,11 +102,13 @@ Cada localidade pertence a **uma** Filha: só ela vê. `null` = ninguém vê (a 
 Provavelmente tem `id`. Unicidade (`nome`, `empresa`) checada só no update, via código.
 
 ### `interfaces`
-| `nome` text (pode ser `"port1 (alias: WAN)"`) | `localidade` text (**nome**) | `empresa` uuid | `created_at` |
+| `nome` text (pode ser `"port1 (alias: WAN)"`) | `localidade` text (**nome**) | `empresa` uuid | `created_at` | `tipo` (`interface`/`zona`/`sdwan`, 016) | `membros` (cifrado, 016) |
 Inclui zonas importadas. O alias fica embutido no nome; deveria ser coluna própria.
 
 ### `objetos` (inventário de address / addrgrp por localidade)
 Desde a 010: `nome` e `info` **cifrados**, mais `nome_hash` (HMAC de Pai + nome exato; unique parcial com empresa e localidade).
+Desde a 016 (T0): também serviços, grupos de serviço, usuários locais e grupos de usuário do FortiGate (só nome, tipo e membros),
+em `categoria`; o `nome_hash` é por espaço de nomes e o único é `(empresa, localidade, espaco, nome_hash)` (`docs/cripto.md`).
 
 | `id` | `nome` | `info` text (linha FortiOS: `set subnet 10.0.0.0 255.255.255.0`, `set fqdn x`, `set member a, b`, `set macaddr …`, `set start-ip … set end-ip …`) | `tipo` (`'origem/destino'` ou null) | `localidade` text (nome) | `empresa` uuid (pai) |
 
@@ -134,7 +137,7 @@ Desde a 010: `nome` e `info` **cifrados**, mais `nome_hash` (HMAC de Pai + nome 
 | `localidades` update (`atualizar_localidade`) | R (confere a Filha) | U(localidade, se o nome muda) | U (nome, `filha_uuid`) | U (se o nome muda) | U (se o nome muda) |
 | `localidades` rename (`renomear_localidade`) | | U(localidade) | U | U | U |
 | `localidades` delete (`excluir_localidade`) | | | D | D | D |
-| `localidades` import (`importar_config`) | | R | R | D, W | D, W |
+| `localidades` import (`importar_config_t0`, 016) | | R | R, U (`regras_nomes`, `importado_em`) | D, W | D, W |
 | `interfaces` list, create, rename, delete | | | (Filha: R `filha_uuid = sub`) | R, W, U, D | |
 | `objetos` list | | | (Filha: R `filha_uuid = sub`) | | R |
 | `tasks` createRegra / createObjeto | | | (R `filha_uuid = sub` antes de gravar) | | |

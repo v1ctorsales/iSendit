@@ -89,7 +89,44 @@ const ORDEM_REGRA = [
   'descricao',
   'observacao',
 ];
-const ORDEM_OBJETO = ['localidade', 'ip', 'mascara', 'fqdn', 'membros', 'descricao', 'observacao'];
+const ORDEM_OBJETO = [
+  'localidade',
+  'ip',
+  'mascara',
+  'fqdn',
+  'membros',
+  'protocolo',
+  'porta',
+  'descricao',
+  'observacao',
+];
+
+/** Protocolos de serviço com portas (`tasks.porta` = faixas `destino[:origem]` separadas por espaço). */
+const COM_PORTAS = new Set(['TCP', 'UDP', 'SCTP']);
+
+/**
+ * Campos de um pedido de serviço (T0 fase 3) a partir de `protocolo` e `porta`: as portas de destino (lista) e a de
+ * origem (a mesma em todas as faixas, gravada como `destino:origem`), o tipo ICMP ou o número do protocolo IP.
+ */
+function camposDoServico(task, t) {
+  const protocolo = String(task.protocolo ?? '').toUpperCase();
+  const porta = String(task.porta ?? '').trim();
+  const out = [];
+  if (protocolo) out.push({ key: 'protocolo', label: t('tarefas.rotulos.protocolo'), value: protocolo, mono: true });
+  if (COM_PORTAS.has(protocolo) && porta) {
+    const faixas = porta.split(/\s+/).filter(Boolean);
+    const destinos = faixas.map((f) => f.split(':')[0]);
+    const origem = faixas[0]?.split(':')[1];
+    out.push({ key: 'porta', label: t('tarefas.detalheObjeto.portasDestino'), value: destinos, list: true });
+    if (origem)
+      out.push({ key: 'portaOrigem', label: t('tarefas.detalheObjeto.portaOrigem'), value: origem, mono: true });
+  } else if (protocolo === 'ICMP' && porta) {
+    out.push({ key: 'porta', label: t('tarefas.detalheObjeto.icmpTipo'), value: porta, mono: true });
+  } else if (protocolo === 'IP' && porta) {
+    out.push({ key: 'porta', label: t('tarefas.detalheObjeto.protocoloNumero'), value: porta, mono: true });
+  }
+  return out;
+}
 
 const vazio = (v) => v === null || v === undefined || (typeof v === 'string' && v.trim() === '');
 
@@ -125,6 +162,21 @@ function buildFields(task, i18n) {
       continue;
     }
     if (key === 'mascara' && usados.has('mascara')) continue;
+    if (key === 'protocolo' || key === 'porta') {
+      // Serviço (T0 fase 3): protocolo + portas/tipo ICMP/número num bloco só (só aparece no tipo servico).
+      if (key === 'protocolo' && task.type === 'servico') fields.push(...camposDoServico(task, t));
+      usados.add(key);
+      continue;
+    }
+    if (key === 'membros' && task.type === 'mac') {
+      // MAC (T0 fase 3): `membros` guarda os endereços MAC.
+      usados.add(key);
+      const items = splitList(raw);
+      if (items.length) {
+        fields.push({ key, label: t('tarefas.detalheObjeto.macs'), value: items, list: true, wide: items.length > 3 });
+      }
+      continue;
+    }
     if (LISTAS.has(key)) {
       usados.add(key);
       const items = splitList(raw);

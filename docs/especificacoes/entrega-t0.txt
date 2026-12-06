@@ -1,0 +1,198 @@
+ iSendIt – Entrega T0
+ Especificação para desenvolvimento · Versão base: FortiOS 7.4.11 · 6 de dezembro de
+ 2026
+
+ 1. Novo TXT de importação
+ O cliente passa a rodar este conjunto de comandos no FortiGate:
+
+ config system console
+ set output standard
+ end
+ show system zone
+ show system interface
+ show system sdwan
+ show firewall address
+ show firewall addrgrp
+ show firewall service custom
+ show firewall service group
+ show user local
+ show user group
+ show firewall policy | grep "set name"
+ config system console
+ set output more
+ end
+
+ Novos em relação ao atual: show system sdwan, show user local, show user group
+ e show firewall policy | grep "set name".
+ A última linha usa o filtro grep do CLI do FortiOS para trazer só os nomes das regras
+ (uma linha por regra), em vez das regras completas. Mesmo firewalls com milhares de
+ regras geram poucos KB.
+
+
+ 2. Serviços no autocompletar (bug)
+ Hoje
+ Serviços e grupos de serviços são importados, mas não aparecem no autocompletar do
+ campo Serviço da regra.
+ Deve ficar
+  • O campo Serviço lista os itens de firewall service custom e firewall service
+    group, incluindo os padrão (HTTP, HTTPS, ALL etc.).
+  • Grupos de serviço têm identificação visual de grupo.
+ Critério de aceite
+ Importar um TXT com serviços e conseguir selecioná-los na regra. O script sai com set
+ service usando os nomes exatos.
+
+
+ 3. Autocompletar restrito (sem texto livre)
+ Hoje
+ O usuário pode digitar qualquer nome e ele entra no campo.
+ Deve ficar
+ Vale para todos os campos de seleção da regra: interface/zona de origem e destino,
+ endereço de origem e destino, serviço, usuário e grupo de usuário.
+
+
+iSendIt – Entrega T0                                                               Página 1
+  • O usuário digita para pesquisar.
+  • Só pode selecionar um item que exista no inventário daquela localidade.
+  • Texto que não corresponde a um item não é aceito no campo.
+ Se a pesquisa não encontrar nada, mostrar a mensagem abaixo, com um link ou botão
+ que abre a aba Enviar objeto:
+
+  “Objeto não encontrado. Para usá-lo, solicite a criação em Enviar objeto.”
+
+ A validação também deve existir no backend: rejeitar a criação da regra se algum nome
+ não existir no inventário da localidade.
+ Critério de aceite
+ É impossível abrir um chamado de regra com nome inexistente, seja pela tela, seja
+ chamando a API diretamente.
+
+
+ 4. Importar usuários e grupos de usuários
+  • Ler config user local (nome de cada edit).
+  • Ler config user group (nome e set member).
+  • Na regra: novos campos opcionais Usuários e Grupos de usuários, com
+    autocompletar restrito (item 3).
+  • Script: set users e set groups com os nomes selecionados.
+
+  Segurança: o bloco user local traz set passwd ENC .... O parser deve descartar
+  senhas e qualquer campo de credencial. Guardar somente nomes, tipo e membros,
+  cifrados como os demais campos.
+
+
+ 5. Enviar objeto: novos tipos
+ Hoje existem IP/sub-rede, FQDN e grupo de endereços. Adicionar os três tipos abaixo.
+ Todos usam a mesma proteção contra injeção já existente e entram no inventário da
+ localidade como os objetos atuais.
+
+ a) MAC address
+ Campos: nome, um ou mais MACs e comentário. Validar o formato aa:bb:cc:dd:ee:ff.
+
+ config firewall address
+     edit "<nome>"
+          set type mac
+          set macaddr "<mac1>" "<mac2>"
+          set comment "<comentário>"
+     next
+ end
+
+ Na importação, endereços com set type mac já vêm em show firewall address. O
+ parser só precisa reconhecer esse tipo.
+
+ b) Serviço
+ Campos: nome; protocolo (TCP, UDP, SCTP, ICMP ou IP); portas de destino (porta única
+ ou faixa 1000-2000, várias separadas por espaço); porta de origem opcional;
+ comentário.
+
+
+iSendIt – Entrega T0                                                                 Página 2
+ config firewall service custom
+     edit "<nome>"
+          set tcp-portrange 8443 9000-9100
+          set comment "<comentário>"
+     next
+ end
+
+  • UDP e SCTP usam udp-portrange e sctp-portrange.
+  • Porta de origem no formato destino:origem.
+  • ICMP: set protocol ICMP, com icmptype opcional.
+  • IP: set protocol IP e set protocol-number.
+
+ c) Grupo de serviços
+ Campos: nome; membros (autocompletar restrito com serviços e grupos existentes);
+ comentário.
+
+ config firewall service group
+     edit "<nome>"
+          set member "<serv1>" "<serv2>"
+          set comment "<comentário>"
+     next
+ end
+
+
+
+ 6. Zonas e SD-WAN
+  • Ler config system sdwan. Se houver set status enable, para cada membro ler set
+    interface e set zone. Sem set zone, a zona é virtual-wan-link (o show omite
+    valores padrão).
+  • Interfaces membro de zona SD-WAN são removidas da lista de interfaces. No lugar
+    aparece só o nome da zona SD-WAN.
+  • Zonas comuns (system zone) já funcionam assim; manter.
+  • Identificação visual: selo Zona para system zone e selo SD-WAN para zona SD-WAN,
+    com ícones e cores diferentes. Ao passar o mouse ou tocar, mostrar os membros (ex.:
+    “Zona SD-WAN: wan1, wan2”).
+  • Como o arquivo importado não é guardado, gravar no momento da importação a
+    relação zona → interfaces membro (cifrada).
+  • O script usa apenas o nome da zona em srcintf e dstintf.
+
+
+ 7. Nomes únicos de regras e objetos
+ No FortiOS, nomes de regra e de objeto precisam ser únicos. Se o script tentar criar um
+ nome que já existe, o firewall recusa e o script falha.
+
+ a) Nome da regra
+  • Importação: a partir de show firewall policy | grep "set name", guardar apenas a
+    lista de nomes de regras da localidade, cifrada. Cada linha tem o formato set name
+    "NOME".
+  • Formulário: ao digitar o nome da regra, avisar em tempo real e bloquear o envio.
+  • Bloquear também nomes já pedidos em outro chamado do iSendIt ainda não
+    concluído (mesma localidade).
+
+
+iSendIt – Entrega T0                                                                Página 3
+  • Comparação sem diferenciar maiúsculas e minúsculas.
+  • Limite de 35 caracteres (máximo do nome de regra no FortiOS 7.4), validado no
+    formulário.
+
+  “Já existe uma regra com este nome neste firewall.” / “Já existe um chamado em aberto
+  pedindo uma regra com este nome.”
+
+
+ b) Nome do objeto (Enviar objeto)
+  • Endereços (IP/sub-rede, FQDN, MAC) e grupos de endereços dividem o mesmo espaço
+    de nomes: um objeto novo não pode repetir nenhum nome existente em firewall
+    address nem em firewall addrgrp.
+  • Serviços e grupos de serviço também dividem o mesmo espaço de nomes: não pode
+    repetir nome existente em service custom nem em service group.
+  • Considerar também os objetos pedidos em chamados do iSendIt ainda não concluídos.
+  • Mesma comparação sem diferenciar maiúsculas e minúsculas e mensagem
+    equivalente: “Já existe um objeto com este nome neste firewall.”
+ Critério de aceite
+ Não é possível abrir chamado de regra ou de objeto com nome duplicado, seja pela tela,
+ seja chamando a API diretamente. A validação existe também no backend.
+
+
+ Testes
+ Criar testes unitários para:
+  • importação de serviços;
+  • importação de usuários, verificando que nenhuma senha é gravada;
+  • MAC address (importação e criação);
+  • SD-WAN habilitado e desabilitado, e membro sem set zone;
+  • rejeição de nome inexistente no backend;
+  • importação dos nomes de regras e bloqueio de nome de regra ou de objeto duplicado
+    (inclusive com maiúsculas/minúsculas diferentes e em chamados não concluídos);
+  • geração de script para cada novo tipo de objeto.
+
+
+
+
+iSendIt – Entrega T0                                                              Página 4
+

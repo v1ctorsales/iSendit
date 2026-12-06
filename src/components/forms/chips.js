@@ -14,18 +14,41 @@ export function splitTokens(text) {
 }
 
 /**
+ * Resolvedor de nomes de um inventário (campos restritos, T0): o nome exato ou, se não houver, o ÚNICO nome igual sem
+ * diferenciar maiúsculas (digitar "https" vira o "HTTPS" do inventário; "dns" com "DNS" e "Dns" no inventário não vira
+ * nenhum). Devolve o nome do inventário ou undefined.
+ */
+export function resolvedorDeNomes(nomes) {
+  const exatos = new Set(nomes);
+  const porMinusculas = new Map();
+  for (const nome of exatos) {
+    const k = nome.toLowerCase();
+    porMinusculas.set(k, porMinusculas.has(k) ? null : nome);
+  }
+  return (token) => (exatos.has(token) ? token : (porMinusculas.get(token.toLowerCase()) ?? undefined));
+}
+
+/**
  * Junta os chips atuais com os tokens de `text`, sem duplicar.
  * - transform: aplicado a cada token novo (ex.: maiúsculas nas portas).
  * - allowed: quando definido (Set de nomes), só aceita tokens que existam nele.
- * Retorna { value, rejected } (rejected = tokens ignorados por não existirem em `allowed`).
+ * - resolve(token): quando definido, troca o token pelo nome que ele devolve (undefined = não existe). Vale sobre `allowed`.
+ * Retorna { value, rejected } (rejected = tokens ignorados por não existirem).
  */
-export function mergeTokens(value, text, { transform = identity, allowed } = {}) {
+export function mergeTokens(value, text, { transform = identity, allowed, resolve } = {}) {
   const next = [...value];
   const seen = new Set(next);
   const rejected = [];
   for (const raw of splitTokens(text)) {
-    const token = transform(raw);
-    if (allowed && !allowed.has(token)) {
+    let token = transform(raw);
+    if (resolve) {
+      const nome = resolve(token);
+      if (!nome) {
+        rejected.push(token);
+        continue;
+      }
+      token = nome;
+    } else if (allowed && !allowed.has(token)) {
       rejected.push(token);
       continue;
     }

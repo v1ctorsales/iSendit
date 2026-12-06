@@ -10,15 +10,17 @@
  * é o servidor: o que ele manda, como traduz os erros e o isolamento entre empresas.
  */
 
+import { CATEGORIAS, espacoDe } from '../fortios/inventario.js';
+
 /**
- * UNIQUE do banco (migration 002, o índice que já existia em objetos e o parcial da 010, `where nome_hash is not null`).
- * Uma coluna null na linha nova não colide (como no Postgres).
+ * UNIQUE do banco (migration 002, o índice que já existia em objetos e o parcial da 016 por espaço de nomes, que
+ * substituiu o da 010; `where nome_hash is not null`). Uma coluna null na linha nova não colide (como no Postgres).
  */
 const UNICOS = {
   localidades: [['empresa', 'nome']],
   objetos: [
     ['nome', 'empresa', 'localidade'],
-    ['empresa', 'localidade', 'nome_hash'],
+    ['empresa', 'localidade', 'espaco', 'nome_hash'],
   ],
   cripto_chaves: [['kid']],
   usuarios: [['id'], ['email_hash']],
@@ -38,6 +40,16 @@ function violacao(tabela, nova, todas) {
   }
   return null;
 }
+
+/** Coluna gerada `objetos.espaco` (016): calculada da categoria, também nas linhas semeadas sem ela. */
+const valorDaColuna = (tabela, linha, coluna) =>
+  tabela === 'objetos' && coluna === 'espaco' ? espacoDe(linha.categoria) : linha[coluna];
+
+/** Valores padrão das colunas novas da 016 (objetos.categoria, interfaces.tipo/membros). */
+const PADROES = {
+  objetos: { categoria: 'endereco' },
+  interfaces: { tipo: 'interface', membros: null },
+};
 
 /** Valores padrão das colunas de usuarios (012). */
 const PADRAO_USUARIO = {
@@ -317,6 +329,7 @@ class Consulta {
         id: this.tabela === 'usuarios' ? crypto.randomUUID() : ++this.banco.seq,
         created_at: new Date().toISOString(),
         ...(this.tabela === 'usuarios' ? PADRAO_USUARIO : {}),
+        ...(PADROES[this.tabela] ?? {}),
         ...v,
       }));
       if (this.ignorarConflito) {
@@ -328,8 +341,9 @@ class Consulta {
         const codigo = violacao(this.tabela, nova, [...tabela, ...novas]);
         if (codigo) return { data: null, error: { code: codigo, message: 'violação' } };
         for (const cols of UNICOS[this.tabela] ?? []) {
-          if (cols.some((c) => nova[c] == null)) continue;
-          const igual = (l) => cols.every((c) => String(l[c]) === String(nova[c]));
+          const valor = (l, c) => valorDaColuna(this.tabela, l, c);
+          if (cols.some((c) => valor(nova, c) == null)) continue;
+          const igual = (l) => cols.every((c) => String(valor(l, c)) === String(valor(nova, c)));
           if (tabela.some(igual) || novas.filter(igual).length > 1) {
             return { data: null, error: { code: '23505', message: 'duplicate key' } };
           }
@@ -645,6 +659,81 @@ const FUNCOES = {
     const mantidos = t.objetos.filter((x) => daLocalidade(x) && x.origem === 'tarefa').length;
     return {
       data: { interfaces: nomesIf.length, objetos, objetos_de_tarefa_mantidos: mantidos },
+      error: null,
+    };
+  },
+
+  /**
+   * 016: como importar_config_cifrado, com `tipo`/`membros` (cifrado) das interfaces, `categoria` dos objetos (dedup e
+   * upsert por espaço + hash) e, na localidade, `regras_nomes` (cifrado) e `importado_em`. Os CHECKs de valor cifrado
+   * e de categoria da 016 também valem aqui.
+   */
+  importar_config_t0(banco, { p_empresa: e, p_localidade: loc, p_interfaces, p_objetos, p_regras_nomes }) {
+    const t = banco.tabelas;
+    if (banco.falharImport) return erroSql('XX000');
+    const localidade = (t.localidades ?? []).find((l) => l.empresa === e && l.nome === loc);
+    if (!localidade) return erroSql('IS404');
+    const cifradoOuVazio = (v) => v == null || v === '' || String(v).startsWith('enc:v');
+    if (!cifradoOuVazio(p_regras_nomes) || p_interfaces.some((i) => !cifradoOuVazio(i.membros))) {
+      return erroSql('23514');
+    }
+    if (p_objetos.some((o) => o.categoria && !CATEGORIAS.includes(o.categoria))) return erroSql('23514');
+    const daLocalidade = (x) => x.empresa === e && x.localidade === loc;
+    const tarefaAberta = (o) =>
+      o.origem === 'tarefa' &&
+      (t.tasks ?? []).some((tk) => tk.id === o.tarefa_id && STATUS_ABERTOS.includes(tk.status));
+
+    t.interfaces = (t.interfaces ?? []).filter((i) => !daLocalidade(i));
+    t.objetos = (t.objetos ?? []).filter((o) => !daLocalidade(o) || tarefaAberta(o));
+
+    const vistosIf = new Set();
+    for (const i of p_interfaces) {
+      if (!i.nome || vistosIf.has(i.nome)) continue;
+      vistosIf.add(i.nome);
+      t.interfaces.push({
+        id: ++banco.seq,
+        nome: i.nome,
+        tipo: i.tipo || 'interface',
+        membros: i.membros || null,
+        localidade: loc,
+        empresa: e,
+      });
+    }
+
+    const vistos = new Set();
+    let objetos = 0;
+    for (const o of p_objetos) {
+      const categoria = o.categoria || 'endereco';
+      const chave = `${espacoDe(categoria)}|${o.nome_hash}`;
+      if (!o.nome || !o.nome_hash || vistos.has(chave)) continue;
+      vistos.add(chave);
+      const existente = t.objetos.find(
+        (x) => daLocalidade(x) && x.nome_hash === o.nome_hash && espacoDe(x.categoria) === espacoDe(categoria)
+      );
+      const linha = {
+        nome: o.nome,
+        nome_hash: o.nome_hash,
+        tipo: o.tipo,
+        info: o.info,
+        categoria,
+        localidade: loc,
+        empresa: e,
+        origem: 'import',
+      };
+      if (existente) Object.assign(existente, linha, { tarefa_id: null });
+      else t.objetos.push({ id: ++banco.seq, ...linha, tarefa_id: null });
+      objetos++;
+    }
+    const mantidos = t.objetos.filter((x) => daLocalidade(x) && x.origem === 'tarefa').length;
+    localidade.regras_nomes = p_regras_nomes || null;
+    localidade.importado_em = new Date().toISOString();
+    return {
+      data: {
+        interfaces: vistosIf.size,
+        objetos,
+        objetos_de_tarefa_mantidos: mantidos,
+        importado_em: localidade.importado_em,
+      },
       error: null,
     };
   },

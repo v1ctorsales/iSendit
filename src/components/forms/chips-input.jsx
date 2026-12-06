@@ -1,12 +1,12 @@
 import { useMemo, useRef, useState } from 'react';
 import { Command as CommandPrimitive } from 'cmdk';
-import { Loader2, Plus, X } from 'lucide-react';
+import { Boxes, Loader2, Plus, X } from 'lucide-react';
 import { useI18n } from '@/i18n';
 import { Badge } from '@/components/ui/badge';
 import { CommandEmpty, CommandGroup, CommandItem, CommandList } from '@/components/ui/command';
 import { Popover, PopoverAnchor, PopoverContent } from '@/components/ui/popover';
 import { cn } from '@/lib/utils';
-import { mergeTokens, splitTokens } from './chips';
+import { mergeTokens, resolvedorDeNomes, splitTokens } from './chips';
 
 const MAX_SUGGESTIONS = 50;
 const CREATE_VALUE = '__isendit_criar__';
@@ -18,10 +18,12 @@ const identity = (x) => x;
  * - value / onChange: lista de strings (nomes).
  * - inputValue / onInputValueChange: texto ainda não transformado em chip. Controlado pelo pai
  *   para que o submit também aproveite o que ficou digitado (ver `finalTokens`).
- * - suggestions: [{ nome, info }]; `info` aparece como texto secundário.
+ * - suggestions: [{ nome, info, grupo? }]; `info` aparece como texto secundário; `grupo` mostra o selo "Grupo".
  * - filter(suggestion): esconde sugestões (ex.: objetos com `set macaddr` no destino).
  * - transform(token): aplicado a cada chip novo (ex.: maiúsculas nas portas).
- * - allowFreeText: false = só aceita nomes que existem em `suggestions`.
+ * - allowFreeText: false = só aceita nomes que existem em `suggestions` (T0: o que entra é o nome do inventário; digitar
+ *   em outra caixa resolve para o nome exato quando só há um). O que não existe fica no campo, com o aviso.
+ * - notFound(texto): conteúdo da lista quando a pesquisa não acha nada (campos restritos; ex.: link para Enviar objeto).
  *
  * Teclado: Enter, vírgula ou Tab criam chip; colar "a, b, c" cria três; Backspace com o campo
  * vazio remove o último; setas navegam nas sugestões; Esc fecha a lista.
@@ -40,6 +42,7 @@ export function ChipsInput({
   loading = false,
   placeholder,
   emptyText: emptyTextProp,
+  notFound,
   invalid = false,
   disabled = false,
   'aria-describedby': describedBy,
@@ -63,8 +66,8 @@ export function ChipsInput({
     });
   }, [suggestions, filter]);
 
-  const allowed = useMemo(
-    () => (allowFreeText ? undefined : new Set(options.map((o) => o.nome))),
+  const resolve = useMemo(
+    () => (allowFreeText ? undefined : resolvedorDeNomes(options.map((o) => o.nome))),
     [allowFreeText, options]
   );
 
@@ -89,9 +92,10 @@ export function ChipsInput({
     );
 
   const commit = (raw) => {
-    const { value: next, rejected } = mergeTokens(value, raw, { transform, allowed });
+    const { value: next, rejected } = mergeTokens(value, raw, { transform, resolve });
     if (next.length !== value.length) onChange(next);
-    setText('');
+    // Campo restrito: o que não existe fica no campo para a pessoa corrigir (nada some sem aviso).
+    setText(rejected.join(', '));
     setNotice(rejected.length ? t('formularios.chips.naoEncontrado', { itens: rejected.join(', ') }) : '');
   };
 
@@ -136,10 +140,11 @@ export function ChipsInput({
     commit(`${text},${pasted}`);
   };
 
-  // Tab não prende o foco: ao sair do campo (Tab ou clique fora) o texto pendente vira chip.
+  // Tab não prende o foco: ao sair do campo (Tab ou clique fora) o texto pendente vira chip (no campo restrito, só o
+  // que existe; o resto fica no campo com o aviso).
   const handleBlur = () => {
     setOpen(false);
-    if (text.trim() && allowFreeText) commit(text);
+    if (text.trim()) commit(text);
   };
 
   return (
@@ -216,7 +221,11 @@ export function ChipsInput({
                 <>
                   {!hasItems && (
                     <CommandEmpty className="px-3 py-4 text-sm text-muted-foreground">
-                      {allowFreeText ? t('formularios.chips.digiteEnter') : emptyText}
+                      {allowFreeText
+                        ? t('formularios.chips.digiteEnter')
+                        : query && notFound
+                          ? notFound(text.trim())
+                          : emptyText}
                     </CommandEmpty>
                   )}
                   {showCreate && (
@@ -235,10 +244,16 @@ export function ChipsInput({
                     <CommandGroup heading={allowFreeText ? t('formularios.chips.sugestoes') : undefined}>
                       {matches.shown.map((o) => (
                         <CommandItem key={o.nome} value={o.nome} onSelect={() => addOne(o.nome)}>
-                          <div className="flex min-w-0 flex-col">
+                          <div className="flex min-w-0 flex-1 flex-col">
                             <span className="truncate">{o.nome}</span>
                             {o.info && <span className="truncate text-xs text-muted-foreground">{o.info}</span>}
                           </div>
+                          {o.grupo && (
+                            <Badge variant="outline" className="shrink-0 font-normal text-muted-foreground">
+                              <Boxes aria-hidden="true" />
+                              {t('formularios.chips.grupo')}
+                            </Badge>
+                          )}
                         </CommandItem>
                       ))}
                       {matches.total > matches.shown.length && (

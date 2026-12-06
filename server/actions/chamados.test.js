@@ -29,6 +29,7 @@ vi.mock('../mailer.js', async (original) => ({
 
 import { cifrarLinha } from '../campos-cifrados.js';
 import { esquecerConferencia } from '../cripto.js';
+import { inventariosDeRegra } from '../test/inventario-regra.js';
 import { chamar } from '../test/chamar.js';
 import { proprietariosDe, tokenDe } from '../test/usuarios.js';
 import { claro, linhasCriptoChaves, textoPuroNoBanco } from '../test/cripto-banco.js';
@@ -79,8 +80,8 @@ beforeEach(() => {
       { id: 10, nome: 'MATRIZ', empresa: PAI_A, filha_uuid: FILHA_A },
       { id: 11, nome: 'MATRIZ', empresa: PAI_B, filha_uuid: FILHA_B },
     ],
-    interfaces: [{ id: 20, nome: 'port1', localidade: 'MATRIZ', empresa: PAI_A }],
-    objetos: [],
+    // T0 fase 2: a regra só com o que existe no inventário (port1, all, HTTPS e SSH nas duas MATRIZ).
+    ...inventariosDeRegra([PAI_A, 'MATRIZ'], [PAI_B, 'MATRIZ']),
     tasks: [
       tarefa(1, { numero: 1 }),
       tarefa(2, { numero: 2 }),
@@ -415,10 +416,14 @@ describe('updateStatus com comentário (D)', () => {
       { ...regra, type: 'createObjeto', formType: 'fqdn', nomeObj: 'OBJ', fqdn: 'x.com' },
       token.filhaA
     );
-    expect(db().linhas('objetos')).toHaveLength(1);
+    const daTarefa = () =>
+      db()
+        .linhas('objetos')
+        .filter((o) => o.tarefa_id === r.body.taskId);
+    expect(daTarefa()).toHaveLength(1);
     await t({ type: 'setResponsavel', taskId: r.body.taskId, responsavelId: PAI_A }, token.paiA);
     await t({ type: 'updateStatus', taskId: r.body.taskId, status: 'cancelado' }, token.paiA);
-    expect(db().linhas('objetos')).toHaveLength(0);
+    expect(daTarefa()).toHaveLength(0);
   });
 
   it('outra empresa = 404 e nada muda (o cliente: server/actions/cliente-status.test.js)', async () => {

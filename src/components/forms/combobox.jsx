@@ -8,7 +8,8 @@ import { cn } from '@/lib/utils';
 
 /**
  * Seleção única com busca (Popover + Command).
- * options: [{ value, label, description? }]. `value` é o que vai para o estado; `label` é exibido.
+ * options: [{ value, label, description?, badge? }]. `value` é o que vai para o estado; `label` é exibido; `badge`
+ * (nó React, sem elemento interativo) aparece ao lado do label, na lista e no botão.
  * `onHighlight(value)`: opção destacada pelo mouse ou pelas setas (ex.: prefetch dos dados dela).
  */
 export function Combobox({
@@ -72,6 +73,7 @@ export function Combobox({
             ) : current ? (
               <>
                 <span className="truncate">{current.label}</span>
+                {current.badge}
                 {current.description && (
                   <span className="truncate text-xs text-muted-foreground">{current.description}</span>
                 )}
@@ -107,7 +109,10 @@ export function Combobox({
                 >
                   <Check className={cn('size-4', o.value === value ? 'opacity-100' : 'opacity-0')} aria-hidden="true" />
                   <div className="flex min-w-0 flex-col">
-                    <span className="truncate">{o.label}</span>
+                    <span className="flex min-w-0 items-center gap-2">
+                      <span className="truncate">{o.label}</span>
+                      {o.badge}
+                    </span>
                     {o.description && <span className="truncate text-xs text-muted-foreground">{o.description}</span>}
                   </div>
                 </CommandItem>

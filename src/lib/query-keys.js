@@ -8,6 +8,8 @@
  *   tarefa(uuid)             todos os detalhes de tarefa
  *   interfaces(uuid)         interfaces de todas as localidades
  *   objetos(uuid)            objetos de todas as localidades
+ *   inventario(uuid)         situação do inventário (última importação) de todas as localidades
+ *   nomes(uuid)              verificações de nome livre (tasks/verificarNome) de todas as localidades
  *   conversa(uuid)           as conversas (linha do tempo) de todos os chamados
  *   usuarios(uuid)           os usuários da própria empresa e dos clientes (migration 012)
  */
@@ -45,4 +47,21 @@ export const chaves = {
     localidade === undefined ? [...raiz(uuid), 'interfaces'] : [...raiz(uuid), 'interfaces', localidade],
   objetos: (uuid, localidade) =>
     localidade === undefined ? [...raiz(uuid), 'objetos'] : [...raiz(uuid), 'objetos', localidade],
+  // Nome livre na localidade? (tasks/verificarNome, T0 fase 2). Prefixo `nomes(uuid)` invalida todas as verificações.
+  // O nome vai normalizado (trim + minúsculas): o servidor também não diferencia maiúsculas.
+  nomes: (uuid, localidade, espaco, nome) =>
+    localidade === undefined
+      ? [...raiz(uuid), 'nomes']
+      : [
+          ...raiz(uuid),
+          'nomes',
+          localidade,
+          espaco,
+          String(nome ?? '')
+            .trim()
+            .toLowerCase(),
+        ],
+  // Situação do inventário da localidade (localidades/inventarioStatus, T0): última importação, serviços, nomes de regras.
+  inventario: (uuid, localidade) =>
+    localidade === undefined ? [...raiz(uuid), 'inventario'] : [...raiz(uuid), 'inventario', localidade],
 };

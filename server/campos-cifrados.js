@@ -1,4 +1,5 @@
 import { conferirImpressoes, criptoPadrao, ehCifrado } from './cripto.js';
+import { espacoDe } from './fortios/inventario.js';
 import { falhaNoBanco } from './supabase.js';
 
 /**
@@ -30,6 +31,8 @@ export const CAMPOS = Object.freeze({
     'grupo',
     'script',
     'autor',
+    // T0 (016): protocolo do pedido de serviço (fase 3). Nasce cifrada (CHECK no banco).
+    'protocolo',
   ]),
   objetos: Object.freeze(['nome', 'info']),
   empresas: Object.freeze(['email']),
@@ -37,6 +40,10 @@ export const CAMPOS = Object.freeze({
   tarefa_mensagens: Object.freeze(['texto']),
   // Usuários (migration 012): nasce cifrado, sem legado (CHECK no banco). Índice cego `email_hash` igual ao de empresas.
   usuarios: Object.freeze(['email']),
+  // T0 (016): membros de zona / zona SD-WAN (JSON de array de nomes) e os nomes das regras do firewall da localidade
+  // (JSON de array). Nascem cifradas, sem legado (CHECK no banco). Os nomes de interface continuam legíveis.
+  interfaces: Object.freeze(['membros']),
+  localidades: Object.freeze(['regras_nomes']),
 });
 
 /** Índices cegos: coluna do hash e a coluna de origem. */
@@ -48,16 +55,27 @@ export const INDICES = Object.freeze({
 
 const vazio = (v) => v === null || v === undefined || v === '';
 
+/**
+ * `objetos.nome_hash` por espaço de nomes (016, `server/fortios/inventario.js`). No espaço `endereco` (address e addrgrp,
+ * o padrão e o de todas as linhas anteriores à 016) é o `indiceObjeto(empresa, nome)` de sempre: os hashes atuais
+ * continuam válidos. Nos outros, o nome ganha o prefixo do espaço (`servico:DNS`, `usuario:joao`, `grupo_usuario:VPN`):
+ * um service `DNS` e um address `DNS` têm hashes diferentes. A unicidade no banco também inclui a coluna `espaco`.
+ */
+export function indiceObjetoNoEspaco(cripto, empresa, categoria, nome) {
+  const espaco = espacoDe(categoria);
+  return cripto.indiceObjeto(empresa, espaco === 'endereco' ? nome : `${espaco}:${nome}`);
+}
+
 function calcularIndice(tabela, valor, linha, cripto) {
   if (vazio(valor)) return null;
   // O índice do e-mail não depende da tabela: o mesmo e-mail tem o mesmo hash em empresas e em usuarios.
   if (tabela === 'empresas' || tabela === 'usuarios') return cripto.indiceEmail(valor);
-  return cripto.indiceObjeto(linha.empresa, valor);
+  return indiceObjetoNoEspaco(cripto, linha.empresa, linha.categoria, valor);
 }
 
 /**
  * Linha em texto puro → linha para gravar: colunas de CAMPOS cifradas, índice cego calculado (objetos precisam de
- * `empresa` na linha), `mascara` → `mascara_cifrada`. Só mexe nas colunas presentes na linha.
+ * `empresa` na linha e, fora do espaço `endereco`, da `categoria`), `mascara` → `mascara_cifrada`. Só mexe nas colunas presentes na linha.
  */
 export function cifrarLinha(tabela, linha, cripto = criptoPadrao) {
   const campos = CAMPOS[tabela];
@@ -130,7 +148,7 @@ export function pendenciasDaLinha(tabela, linha, cripto = criptoPadrao) {
 export async function garantirObjetosCifrados(supabase, empresa, localidade, cripto = criptoPadrao) {
   const { data, error } = await supabase
     .from('objetos')
-    .select('id, nome, info, empresa, nome_hash')
+    .select('id, nome, info, empresa, categoria, nome_hash')
     .eq('empresa', empresa)
     .eq('localidade', localidade)
     .is('nome_hash', null);
