@@ -24,6 +24,7 @@ export default {
         'Para uma regra: localidade, interfaces de origem e destino, objetos, usuários e grupos, portas e serviços, ação (permitir ou negar), NAT, nome, descrição e uma observação para quem vai aplicar.',
         'Para um objeto: endereço IP ou subnet, FQDN, ou grupo com membros que já existem na localidade.',
         'Interfaces, objetos, serviços, usuários e grupos aparecem num autocomplete com o que foi importado; só entra o que existe no firewall. A interface any está sempre disponível.',
+        'Numa regra que permite o tráfego, perfis de segurança opcionais: perfis individuais (inspeção SSL/SSH, antivírus, Web Filter, DNS Filter, Application Control e IPS) ou um Profile Group, também só os importados.',
       ],
     },
     {
@@ -76,10 +77,13 @@ export default {
       'Serviços (firewall service custom), inclusive os padrão, e grupos de serviço',
       'Usuários locais e grupos de usuário: só o nome, o tipo e os membros',
       'Os nomes das regras de firewall',
+      'O modo NGFW (profile-based ou policy-based)',
+      'Os nomes dos perfis de segurança: Profile Groups, SSL/SSH, antivírus, Web Filter, DNS Filter, Application Control e IPS',
     ],
     itensNaoImportados: [
       'Senhas e outras credenciais dos usuários (nunca são lidas nem guardadas)',
       'As regras completas (só os nomes)',
+      'O conteúdo dos perfis de segurança (só os nomes)',
       'Objetos IPv6 (address6 e addrgrp6)',
       'VDOMs: importe um arquivo por localidade',
     ],

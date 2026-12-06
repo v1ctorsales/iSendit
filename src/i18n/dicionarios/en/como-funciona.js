@@ -25,6 +25,7 @@ export default {
         'For a rule: location, source and destination interfaces, objects, users and groups, ports and services, action (allow or deny), NAT, name, description and a note for whoever applies it.',
         'For an object: an IP address or subnet, an FQDN, or a group whose members already exist at that location.',
         'Interfaces, objects, services, users and groups show up in an autocomplete built from the imported config; only what exists on the firewall can be chosen. The any interface is always available.',
+        'On a rule that allows traffic, optional security profiles: individual profiles (SSL/SSH inspection, antivirus, Web Filter, DNS Filter, Application Control and IPS) or a profile group, also only the imported ones.',
       ],
     },
     {
@@ -77,10 +78,13 @@ export default {
       'Services (firewall service custom), the default ones included, and service groups',
       'Local users and user groups: only the name, the type and the members',
       'The firewall policy names',
+      'The NGFW mode (profile-based or policy-based)',
+      'The security profile names: profile groups, SSL/SSH, antivirus, Web Filter, DNS Filter, Application Control and IPS',
     ],
     itensNaoImportados: [
       "Users' passwords and other credentials (never read or stored)",
       'Full policies (only the names)',
+      'The contents of the security profiles (only the names)',
       'IPv6 objects (address6 and addrgrp6)',
       'VDOMs: import one file per location',
     ],

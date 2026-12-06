@@ -21,7 +21,7 @@ api/
                    responsaveis | setResponsavel (015) | verificarNome (T0 fase 2)
   localidades.js   list | create | update | rename | delete | import | inventarioStatus (T0)
   interfaces.js    list | create | rename | delete
-  objetos.js       list
+  objetos.js       list (+ pendente, T1 fase 3)
 server/
   env.js           variáveis de ambiente (validadas no carregamento; as CRIPTO_* via cripto-chaves.js)
   cripto.js        AES-256-GCM (cifrar/decifrar, CriptoError), índices cegos (indiceEmail, indiceObjeto), conferirImpressoes
@@ -99,7 +99,7 @@ Um token de um tipo nunca é aceito no lugar do outro (assinaturas e `purpose` d
 
 ### Códigos (`code`) usados
 
-`inventario_desatualizado` 409 · `nome_duplicado` 409 (com `motivo`; regra e, desde a T0 fase 3, objeto) · `objeto_inexistente` 400 (com `campos`; regra e membros de grupo) · `sem_responsavel` 422 · `responsavel_invalido` 400 · `status_nao_permitido` 422 · `conta_inativa` 403 (com `motivo`) · `limite_cadastros` 429 · `perfil` 403 · `limite_usuarios` 422 · `dono_imutavel` 400 · `proprio_perfil` 400 · `remover_a_si` 400 · `senha_atual_incorreta` 400 ·
+`dependencia_pendente` 409 · `tem_dependentes` 409 · `perfis_deny` 400 · `perfis_indisponiveis` 400 (com `motivo`: `policy_based` | `reimportar`) · `perfil_proxy` 400 (com `campos`) · `inventario_desatualizado` 409 · `nome_duplicado` 409 (com `motivo`; regra e, desde a T0 fase 3, objeto) · `objeto_inexistente` 400 (com `campos`; regra e membros de grupo) · `sem_responsavel` 422 · `responsavel_invalido` 400 · `status_nao_permitido` 422 · `conta_inativa` 403 (com `motivo`) · `limite_cadastros` 429 · `perfil` 403 · `limite_usuarios` 422 · `dono_imutavel` 400 · `proprio_perfil` 400 · `remover_a_si` 400 · `senha_atual_incorreta` 400 ·
 `limite_mensagens` 429 · `email_em_uso` 409 · `email_bloqueado` 400 · `ja_ativo` 400 · `aguarde_reenvio` 429 (com `segundos`) · `limite_convites` 429 · `convite_invalido` 400 ·
 `metodo` 405 · `content_type` 415 · `json_invalido` 400 · `acao_desconhecida` 400 · `validacao` 400 · `filha_invalida` 400 · `sem_token` 401 · `sessao_invalida` 401 · `papel` 403 · `sem_pai` 403 · `login_invalido` 401 · `reset_invalido` 400 · `nao_encontrada` 404 · `duplicado` 409 · `arquivo_grande` 413 · `vazio` 400 · `configuracao` 500 · `interno` 500.
 
@@ -226,13 +226,13 @@ usuário ativo → "você já tem uma conta" (tag `ja_tem_conta`, 1 por hora, `u
 
 | `type` | Papéis | Entrada | Saída |
 |---|---|---|---|
-| `list` | pai, filha | `{ status?, busca?, cursor?, limite? }` | `{ tasks, nextCursor, counts? }` (detalhes abaixo). Sem tarefas: `tasks: []` (B3). |
-| `get` | pai, filha | `{ taskId }` | `{ task }` com as colunas do detalhe (T0 fase 3: também `protocolo`, decifrado) e `autorNome` (012: quem abriu, `null` nas antigas). Recebem também `script` e `script_formato`: a Pai (Admin e Analista) e, desde a 014, o **Admin do cliente** (`veScript`, `colunasDoDetalhe(sessao)`); o Analista do cliente não recebe nenhum dos dois. O cliente nunca recebe `autor` nem os uuids. De outra empresa (inclusive outro cliente da mesma Pai): 404. |
-| `createRegra` | filha | (404 se a localidade não for da Filha; nada é gravado nem enviado) `{ nomeRegra, porta, interfaceOrigem, interfaceDestino, objetoorigem, objetodestino, objetouser?, objetogrupo?, desc?, obs?, action: accept\|deny, localidade, nat?: enable\|disable }` (listas como `"a,b"`; `porta` = nomes de serviço) | `{ message, taskId }`. T0 fase 2 (abaixo): 409 `inventario_desatualizado`, 409 `nome_duplicado` (`motivo`), 400 `objeto_inexistente` (`campos`) |
+| `list` | pai, filha | `{ status?, busca?, cursor?, limite? }` | `{ tasks, nextCursor, counts? }` (detalhes abaixo). Sem tarefas: `tasks: []` (B3). Cada item tem `bloqueado` (T1 fase 2; duas consultas para a página, sem N+1). |
+| `get` | pai, filha | `{ taskId }` | `{ task }` com as colunas do detalhe (T0 fase 3: também `protocolo`, decifrado) e `autorNome` (012: quem abriu, `null` nas antigas). Recebem também `script` e `script_formato`: a Pai (Admin e Analista) e, desde a 014, o **Admin do cliente** (`veScript`, `colunasDoDetalhe(sessao)`); o Analista do cliente não recebe nenhum dos dois. O cliente nunca recebe `autor` nem os uuids. De outra empresa (inclusive outro cliente da mesma Pai): 404. T1 fase 2: `bloqueado`, `dependencias: [{ id, numero, nome, type, status }]` (para todos) e, num chamado de objeto, `dependentes` (mesmo formato); **bloqueado = sem `script` e sem `script_formato` para nenhum papel ou perfil**. |
+| `createRegra` | filha | (404 se a localidade não for da Filha; nada é gravado nem enviado) `{ nomeRegra, porta, interfaceOrigem, interfaceDestino, objetoorigem, objetodestino, objetouser?, objetogrupo?, desc?, obs?, action: accept\|deny, localidade, nat?: enable\|disable, perfis? }` (`perfis`: T1, abaixo) (listas como `"a,b"`; `porta` = nomes de serviço) | `{ message, taskId, numero, bloqueado, dependencias }` (`dependencias`: `[{ id, numero }]` dos chamados de que a regra depende, T1 fase 3, para o toast "fica bloqueada até o chamado #N ser concluído"). T0 fase 2 (abaixo): 409 `inventario_desatualizado`, 409 `nome_duplicado` (`motivo`), 400 `objeto_inexistente` (`campos`) |
 | `verificarNome` (T0) | filha (admin, analista) | `{ localidade, espaco: 'regra' \| 'endereco' \| 'servico', nome }` (`endereco`/`servico` desde a fase 3) | `{ livre: true }` ou `{ livre: false, motivo: 'firewall' \| 'chamado' }` (nunca nomes). Localidade de outra Filha ou inexistente: 404 |
-| `createObjeto` | filha | (404 se a localidade não for da Filha, antes do 409) `{ formType: ip\|fqdn\|mac\|addressGroup\|servico\|grupoServico, nomeObj, localidade, ip?, masc?, fqdn?, membros?, macs?, protocolo?, portas?, portaOrigem?, icmpTipo?, protocoloNumero?, desc?, obs? }`. Campos de cada tipo em "Objetos (T0 fase 3)" abaixo. | `{ message, taskId, numero }`; 409 `nome_duplicado` (`motivo`); 400 `objeto_inexistente` (membros de grupo) |
+| `createObjeto` | filha | (404 se a localidade não for da Filha, antes do 409) `{ formType: ip\|fqdn\|mac\|addressGroup\|servico\|grupoServico, nomeObj, localidade, ip?, masc?, fqdn?, membros?, macs?, protocolo?, portas?, portaOrigem?, icmpTipo?, protocoloNumero?, desc?, obs? }`. Campos de cada tipo em "Objetos (T0 fase 3)" abaixo. | `{ message, taskId, numero, bloqueado, dependencias }` (`dependencias` como no `createRegra`); 409 `nome_duplicado` (`motivo`); 400 `objeto_inexistente` (membros de grupo) |
 | `updateStatus` | pai (admin, analista), filha (**só admin**, 014) | `{ taskId, status: aberto\|em_andamento\|aguardando_cliente\|concluido\|cancelado, comentario? }` (`comentario` até 4000, várias linhas; **obrigatório** para a Pai em `aguardando_cliente`) | `{ message, task: { id, status }, mudou, evento }` via `mudar_status_chamado` (014; uma transação: status, evento na linha do tempo com o comentário cifrado e `autor_papel` de quem mudou e, em `cancelado`, a remoção dos objetos da tarefa, que estão na empresa da Pai). Mesmo status + comentário = só o comentário entra (`mudou: false`). Pai: 404 se o chamado não for dela (S2). Cliente: só os chamados que a empresa dele abriu (senão 404), nunca `aguardando_cliente` (**422** `status_nao_permitido`, nada muda), comentário opcional; Analista do cliente = 403 `perfil`. Aviso: Pai mudou → o cliente (como antes); cliente mudou ou comentou → os usuários da Pai com `email_mensagens` ("{cliente} mudou o chamado #N para {status}", sem o comentário), 1 a cada 10 min por chamado, **cancelar força**. |
-| `delete` | pai | `{ taskId }` | `{ message }`; 404 se não for da Pai. O front não usa. As mensagens saem junto (`on delete cascade`). |
+| `delete` | pai | `{ taskId }` | `{ message }`; 404 se não for da Pai. O front não usa. As mensagens saem junto (`on delete cascade`). T1 fase 2: 409 `tem_dependentes` se outro chamado depende deste (FK `restrict`, `23503`); apagar o dependente leva as dependências dele. |
 | `mensagens` | pai, filha | `{ taskId, antesDe? }` | `{ eventos, maisAntigos }`: os 100 eventos mais recentes (antes do id `antesDe`), em ordem crescente. Evento: `{ id, created_at, tipo: 'mensagem'\|'status', autorPapel, autorNome, texto, statusAnterior, statusNovo, automatico, meu, meuUsuario }` (nunca o uuid do autor nem o id do usuário; `meu` = minha empresa, `meuUsuario` = fui eu; `autorNome` = o nome gravado na hora, 012). 404 se o chamado não for da empresa (Pai: destino; Filha: origem). |
 | `enviarMensagem` | pai, filha | `{ taskId, texto }` (1 a 4000, várias linhas, sem caracteres de controle) | `{ evento, status, statusMudou, message }` via `enviar_mensagem_tarefa`. A Filha respondendo um chamado em `aguardando_cliente` volta o status para `em_andamento` (evento automático). 429 `limite_mensagens` acima de 30 por minuto por empresa; 404 como acima. |
 | `marcarLida` | pai, filha | `{ taskId }` | `{ ok: true }`: grava `lida_<papel>_em` (o ponto de "mensagem nova" some). |
@@ -269,6 +269,31 @@ Objetos de chamados ainda abertos (`origem = 'tarefa'`) já estão no inventári
 (o campo `porta` carrega nomes de serviço, exatamente como importados: `set service "Web-8443"`). Corrida entre dois envios simultâneos
 com o mesmo nome: aceita nesta entrega (`docs/problemas-e-plano.md`).
 
+### Perfis de segurança na regra (T1 fase 1)
+
+`createRegra` aceita `perfis` opcional (null ou ausente = regra como antes, script igual), discriminado por `tipo`:
+
+| `tipo` | Campos | Gravado em `tasks.perfis` (cifrado, JSON) |
+|---|---|---|
+| `individual` | `inspecao` (`flow` padrão \| `proxy`), `ssl` **obrigatório** e **ao menos um** de `av`, `web`, `dns`, `app`, `ips` (só SSL = 400 `validacao`). Nomes até 200, uma linha | `{ tipo, inspecao, ssl, ... }` só com os escolhidos |
+| `grupo` | `grupo` obrigatório (outras chaves são descartadas) | `{ tipo: 'grupo', grupo }` |
+
+Ordem dos erros (nada gravado, nenhum e-mail): 400 `validacao` → **400 `perfis_deny`** (perfis com `action: deny`, antes de ler a
+localidade) → 404 de acesso → 409 `inventario_desatualizado` → 409 `nome_duplicado` → **400 `perfis_indisponiveis`** (`motivo`:
+`policy_based` = "Este firewall está em modo NGFW policy-based…", fora do escopo da T1; `reimportar` = `ngfw_modo` null) → 400
+`objeto_inexistente` (cada perfil tem que existir **na categoria dele** no inventário da localidade, comparação exata; campo
+`perfis.ssl|av|web|dns|app|ips|grupo`) → **400 `perfil_proxy`** (AV ou Web Filter com `info = 'proxy'` e `inspecao: 'flow'`;
+`campos: [{ campo: 'perfis.av'|'perfis.web', nomes }]`).
+
+Script (`buildPolicyScript`, `linhasDePerfis`): depois de `set groups`/`set users` e antes de `set nat`, com `escapeFortiValue`:
+individual = `set utm-status enable`, `set inspection-mode flow|proxy`, `set ssl-ssh-profile "…"` e só os escolhidos (`av-profile`,
+`webfilter-profile`, `dnsfilter-profile`, `application-list`, `ips-sensor`, nessa ordem); grupo = `set utm-status enable`,
+`set profile-type group`, `set profile-group "…"` (sem `inspection-mode` nem `ssl-ssh-profile`, como na especificação: o grupo
+já tem o SSL dele). Snapshots `buildPolicyScript (T1, perfis de segurança)`; os anteriores não mudaram.
+
+`get` devolve `perfis` (objeto ou null) para todos que veem o chamado. O e-mail de chamado novo traz os perfis nos detalhes.
+`objetos.list` aceita as categorias de perfil no filtro `categorias`.
+
 ### Objetos (T0 fase 3): MAC, serviço e grupo de serviços
 
 `createObjeto` aceita seis tipos (`formType` = `tasks.type`). Todo campo que vai para o script passa por `texto(..., { linha:
@@ -294,6 +319,45 @@ nome está no inventário da localidade no mesmo espaço (decifrado e comparado 
 um chamado do mesmo espaço na localidade com status `aberto`, `em_andamento` ou `aguardando_cliente`. 409 `nome_duplicado`,
 "Já existe um objeto com este nome neste firewall.", com `motivo`: `firewall` (importado) ou `chamado` (objeto de chamado não
 concluído). Cancelados não contam. Antes da fase 3, o código era `duplicado` e a comparação era exata pelo hash.
+
+### Dependência de objeto pendente (T1 fase 2, migration 018)
+
+Um objeto pedido pelo iSendIt entra no inventário na abertura, antes de existir no firewall. Quem o usa antes de ele ser aplicado
+fica **bloqueado** (`server/regra-inventario.js`: `dependenciasCandidatas`, `dependenciasDos`, `dependentesDo`, `estaBloqueado`).
+
+- **Criação** (`createRegra`, `createObjeto`): os nomes usados (regra: `objetoorigem`, `objetodestino`, `porta`; `addressGroup` e
+  `grupoServico`: `membros`; comparação exata, como a conferência do inventário) que estão no inventário com `origem = 'tarefa'`
+  são candidatos. A função `criar_chamado(p_empresa, p_tarefa jsonb, p_depende_de bigint[], p_objeto jsonb)` grava numa
+  transação a linha do chamado (já cifrada), as dependências que o banco confirma (mesma Administradora e localidade, chamado
+  aberto, em andamento ou aguardando), o objeto no inventário (antes era um insert separado) e a **religação**. Usuários, grupos
+  de usuário, interfaces e perfis nunca geram dependência. Nada transitivo: a regra que usa um grupo depende só do grupo.
+  Resposta ganha `bloqueado`. 23505 do objeto = 409 `nome_duplicado` (`motivo: chamado`).
+- **Bloqueado** = alguma dependência cujo chamado não está `concluido` (aberto, em andamento, aguardando **ou cancelado**).
+- **`get`**: sem `script`/`script_formato` enquanto bloqueado, para todos; `dependencias` com o status de cada uma;
+  `dependentes` no chamado de objeto. **`list`**: `bloqueado` por item.
+- **E-mail de chamado novo** bloqueado: sem o script (nem `<pre>`), com "Este chamado depende do chamado #N (criação do objeto
+  X), ainda não concluído. Conclua-o antes de aplicar esta regra / este grupo." por dependência, `#N` com link
+  `/tarefas?chamado=<id>`.
+- **`updateStatus` para `concluido`** bloqueado: **409** `dependencia_pendente`, nada muda (checagem na `mudar_status_chamado`,
+  `IS409`; vale para a Administradora e o Admin do cliente). Os outros status continuam livres.
+- **Concluir o objeto**: na mesma transação, os dependentes abertos que ficaram sem dependência pendente ganham o evento
+  `tipo 'dependencia'`, `evento 'desbloqueada'` (`dependencia_tarefa_id` = o objeto). Aviso por e-mail (`waitUntil`, tag
+  `desbloqueio`, `email.desbloqueio`, sem o script): o **responsável** (ativo, `email_mensagens`) ou, sem responsável, os
+  usuários da Administradora com `email_tarefas`. Respeita o limite de 10 min por chamado (`reservar_aviso_tarefa`).
+- **Reabrir** um objeto concluído volta a bloquear os dependentes não concluídos (o bloqueio é calculado).
+- **Cancelar o objeto**: além de tirar o objeto do inventário, cada dependente `aberto`/`em_andamento` vai para
+  `aguardando_cliente` (evento de status automático) e todo dependente aberto ganha o evento `cancelada`. O cliente recebe o
+  aviso forçado (`motivo: dependencia`, "Chamado #N aguarda sua ação: um objeto foi cancelado"). Continua bloqueado.
+- **Religação** (decisão do Victor, 06/12): um objeto novo com o mesmo nome (sem diferenciar maiúsculas), do mesmo espaço e na
+  mesma localidade de um chamado cancelado passa a ser a dependência dos chamados ainda não concluídos nem cancelados que apontavam
+  para o cancelado (evento `religada`); o dependente em `aguardando_cliente` volta para `em_andamento` (evento automático).
+- **`mensagens`**: eventos `tipo: 'dependencia'` com `evento` e `dependencia: { id, numero, nome, type } | null` (uma consulta
+  para a página); o texto não é gravado, o front monta a frase.
+- **Novo objeto sem sair da regra (T1 fase 3):** o painel do formulário de regra usa o mesmo `createObjeto` de Enviar objeto
+  (nenhuma ação nova). O chamado do objeto nasce sozinho; o vínculo com a regra é a dependência gravada quando a regra é
+  enviada (a regra ainda não existe no envio do objeto). Se a pessoa desistir da regra, o chamado do objeto fica como qualquer
+  outro. `objetos.list` marca os objetos pendentes (`pendente`) e `createRegra` devolve as `dependencias`.
+- **Backfill** dos chamados de antes da 018: `npm run cripto -- dependencias [--aplicar]` (idempotente; só números e contagens).
 
 ### Responsável pelo chamado (migration 015)
 
@@ -391,8 +455,8 @@ concluído). Cancelados não contam. Antes da fase 3, o código era `duplicado` 
 | `update` | pai | `{ nome, novoNome, filha: uuid }` (`novoNome` = `nome` para trocar só a Filha) | `{ message, nome, filha, filhaAnterior, interfaces, objetos, tarefas }`. Nome e Filha numa transação (`atualizar_localidade`); se o nome muda, interfaces, objetos e tarefas acompanham (como o `rename`). 404 se a localidade não é da Pai; 409 se `novoNome` existe; 400 `filha_invalida`. Em qualquer erro **nada muda** (nem o nome, nem a Filha). Filha: 403. |
 | `rename` | pai | `{ oldName, newName }` | `{ message, interfaces, objetos, tarefas }` (quantas linhas mudaram); 409 se `newName` existe; 404 se `oldName` não existe |
 | `delete` | pai | `{ nome }` | `{ success, message, localidades, interfaces, objetos }` |
-| `import` | pai | `{ localidade, conteudo }` (texto do arquivo, até 4 MB) | `{ success, message, contagem: { interfaces, zonas, sdwan, enderecos, gruposEndereco, servicos, gruposServico, usuarios, gruposUsuario, regras }, importadoEm, objetosDeTarefaMantidos }` (T0: **só números**; nomes, inclusive de usuário, não voltam) |
-| `inventarioStatus` (T0) | pai, filha (admin, analista) | `{ localidade }` | `{ importadoEm, temServicos, temRegrasNomes }` (para o aviso da fase 2 no formulário de regra). Filha: só a localidade dela (`exigirLocalidade`); de outra Filha, de outra Pai ou inexistente: 404 |
+| `import` | pai | `{ localidade, conteudo }` (texto do arquivo, até 4 MB) | `{ success, message, contagem: { interfaces, zonas, sdwan, enderecos, gruposEndereco, servicos, gruposServico, usuarios, gruposUsuario, regras, gruposPerfis, perfisSsl, perfisAv, perfisWeb, perfisDns, perfisApp, perfisIps }, ngfwModo, settingsPresente, importadoEm, objetosDeTarefaMantidos }` (T1: `ngfwModo` lido de `system settings`, `profile-based` sem a linha ou sem a seção; `settingsPresente` = a seção veio no arquivo) (T0: **só números**; nomes, inclusive de usuário, não voltam) |
+| `inventarioStatus` (T0) | pai, filha (admin, analista) | `{ localidade }` | `{ importadoEm, temServicos, temRegrasNomes, ngfwModo, temPerfis }` (T1: `ngfwModo` = `profile-based` \| `policy-based` \| null, null = ainda não importada com o TXT da T1; `temPerfis` = algum perfil de segurança importado) (para o aviso da fase 2 no formulário de regra). Filha: só a localidade dela (`exigirLocalidade`); de outra Filha, de outra Pai ou inexistente: 404 |
 
 - `rename` chama `renomear_localidade` (uma transação): a localidade, as interfaces, os objetos e as tarefas recebidas pela Pai
   passam para o nome novo (B7). Interfaces/objetos órfãos que já tinham o nome novo (de renomes do código antigo) são apagados antes.
@@ -402,7 +466,7 @@ concluído). Cancelados não contam. Antes da fase 3, o código era `duplicado` 
 `import`:
 - 413 acima de 4 MB (o corpo de uma função na Vercel aceita 4,5 MB). O front confere antes de enviar.
 - `parseFortigateConfig` (ver abaixo). Nada reconhecível (sem interface, objeto nem nome de regra): 400 `vazio`, e nada é apagado.
-- **Uma ida ao banco, numa transação** (`importar_config_t0` desde a T0, migration 016; antes `importar_config_cifrado` (010) e
+- **Uma ida ao banco, numa transação** (`importar_config_t1` desde a T1, migration 017, que grava também `localidades.ngfw_modo`; `importar_config_t0` na T0, migration 016; antes `importar_config_cifrado` (010) e
   `importar_config`, B12): confere que a localidade é da empresa logada (404 se não: S3), apaga interfaces e objetos de import, mantém
   os objetos de tarefas ainda não concluídas (`aberto`, `em_andamento`, `aguardando_cliente`), insere tudo com `jsonb_array_elements`
   e grava `regras_nomes` e `importado_em` na localidade. Se qualquer passo falhar, nada muda.
@@ -460,7 +524,7 @@ mesmos. Fixture da T0: `server/fortios/__fixtures__/config-t0.txt`.
 
 | `type` | Papéis | Entrada | Saída |
 |---|---|---|---|
-| `list` | pai, filha | `{ localidade, categorias? }` (`categorias`: lista de `endereco \| grupo_endereco \| servico \| grupo_servico \| usuario \| grupo_usuario`, 1 a 6; outro valor = 400) | `[{ nome, info, categoria }]` de `empresaDona` (autocomplete; linhas anteriores à 016 = `endereco`). Filha: 404 se a localidade não for dela. |
+| `list` | pai, filha | `{ localidade, categorias? }` (`categorias`: lista de `endereco \| grupo_endereco \| servico \| grupo_servico \| usuario \| grupo_usuario`, 1 a 6; outro valor = 400) | `[{ nome, info, categoria, pendente? }]` de `empresaDona` (autocomplete; linhas anteriores à 016 = `endereco`). T1 fase 3: `pendente: { tarefaId, numero, status }` só nos objetos de `origem = 'tarefa'` cujo chamado **não está concluído** (selo "Pendente – chamado #N"); uma consulta a `tasks` para a lista inteira (`in('id', …)`, só `id, numero, status` dos chamados da empresa dona), nenhuma quando não há objeto de chamado; nada cifrado novo. Filha: 404 se a localidade não for dela. |
 
 ---
 

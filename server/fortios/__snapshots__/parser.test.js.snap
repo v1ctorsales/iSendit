@@ -5,9 +5,16 @@ exports[`parseFortigateConfig > saída completa 1`] = `
   "contagem": {
     "enderecos": 6,
     "gruposEndereco": 3,
+    "gruposPerfis": 0,
     "gruposServico": 0,
     "gruposUsuario": 0,
     "interfaces": 4,
+    "perfisApp": 0,
+    "perfisAv": 0,
+    "perfisDns": 0,
+    "perfisIps": 0,
+    "perfisSsl": 0,
+    "perfisWeb": 0,
     "regras": 0,
     "sdwan": 0,
     "servicos": 1,
@@ -51,6 +58,7 @@ exports[`parseFortigateConfig > saída completa 1`] = `
       "tipo": "interface",
     },
   ],
+  "ngfwModo": "profile-based",
   "objetos": [
     {
       "categoria": "endereco",
@@ -108,6 +116,7 @@ exports[`parseFortigateConfig > saída completa 1`] = `
     "habilitado": false,
     "zonas": [],
   },
+  "settingsPresente": false,
   "zonas": [
     "ZONA_LAN",
     "ZONA_DMZ",
@@ -120,9 +129,16 @@ exports[`parseFortigateConfig: T0 (serviços, usuários, MAC, SD-WAN e nomes de 
   "contagem": {
     "enderecos": 7,
     "gruposEndereco": 1,
+    "gruposPerfis": 0,
     "gruposServico": 1,
     "gruposUsuario": 2,
     "interfaces": 2,
+    "perfisApp": 0,
+    "perfisAv": 0,
+    "perfisDns": 0,
+    "perfisIps": 0,
+    "perfisSsl": 0,
+    "perfisWeb": 0,
     "regras": 3,
     "sdwan": 2,
     "servicos": 6,
@@ -163,6 +179,7 @@ exports[`parseFortigateConfig: T0 (serviços, usuários, MAC, SD-WAN e nomes de 
       "tipo": "interface",
     },
   ],
+  "ngfwModo": "profile-based",
   "objetos": [
     {
       "categoria": "endereco",
@@ -272,6 +289,259 @@ exports[`parseFortigateConfig: T0 (serviços, usuários, MAC, SD-WAN e nomes de 
       "SDWAN-INET",
     ],
   },
+  "settingsPresente": false,
+  "zonas": [
+    "ZONA_LAN",
+  ],
+}
+`;
+
+exports[`parseFortigateConfig: T1 (system settings e perfis de segurança) > saída completa 1`] = `
+{
+  "contagem": {
+    "enderecos": 7,
+    "gruposEndereco": 1,
+    "gruposPerfis": 2,
+    "gruposServico": 1,
+    "gruposUsuario": 2,
+    "interfaces": 2,
+    "perfisApp": 2,
+    "perfisAv": 3,
+    "perfisDns": 2,
+    "perfisIps": 2,
+    "perfisSsl": 3,
+    "perfisWeb": 2,
+    "regras": 3,
+    "sdwan": 2,
+    "servicos": 6,
+    "usuarios": 2,
+    "zonas": 1,
+  },
+  "interfaces": [
+    {
+      "membros": [
+        "port3",
+        "port4",
+      ],
+      "nome": "ZONA_LAN",
+      "tipo": "zona",
+    },
+    {
+      "membros": [
+        "port1",
+      ],
+      "nome": "virtual-wan-link",
+      "tipo": "sdwan",
+    },
+    {
+      "membros": [
+        "port2",
+      ],
+      "nome": "SDWAN-INET",
+      "tipo": "sdwan",
+    },
+    {
+      "membros": [],
+      "nome": "port5 (alias: DMZ)",
+      "tipo": "interface",
+    },
+    {
+      "membros": [],
+      "nome": "ssl.root (alias: SSL VPN interface)",
+      "tipo": "interface",
+    },
+  ],
+  "ngfwModo": "profile-based",
+  "objetos": [
+    {
+      "categoria": "endereco",
+      "info": null,
+      "nome": "all",
+    },
+    {
+      "categoria": "endereco",
+      "info": "set subnet 10.10.0.0 255.255.255.0",
+      "nome": "REDE_LAN",
+    },
+    {
+      "categoria": "endereco",
+      "info": "set subnet 10.20.0.10 255.255.255.255",
+      "nome": "SRV_WEB",
+    },
+    {
+      "categoria": "endereco",
+      "info": "set subnet 10.20.0.53 255.255.255.255",
+      "nome": "DNS",
+    },
+    {
+      "categoria": "endereco",
+      "info": "set fqdn "www.example.com"",
+      "nome": "SITE_EXEMPLO",
+    },
+    {
+      "categoria": "endereco",
+      "info": "set macaddr "00:11:22:33:44:55" "00:11:22:33:44:66"",
+      "nome": "IMPRESSORAS",
+    },
+    {
+      "categoria": "endereco",
+      "info": "set macaddr "aa:bb:cc:dd:ee:ff"",
+      "nome": "NOTEBOOK_TI",
+    },
+    {
+      "categoria": "grupo_endereco",
+      "info": "set member SRV_WEB, DNS",
+      "nome": "GRP_SERVIDORES",
+    },
+    {
+      "categoria": "servico",
+      "info": "IP",
+      "nome": "ALL",
+    },
+    {
+      "categoria": "servico",
+      "info": "TCP 443",
+      "nome": "HTTPS",
+    },
+    {
+      "categoria": "servico",
+      "info": "TCP 53 · UDP 53",
+      "nome": "DNS",
+    },
+    {
+      "categoria": "servico",
+      "info": "ICMP tipo 8",
+      "nome": "PING",
+    },
+    {
+      "categoria": "servico",
+      "info": "IP 47",
+      "nome": "GRE",
+    },
+    {
+      "categoria": "servico",
+      "info": "TCP 8443 9000-9100 · UDP 5000",
+      "nome": "APP_8443",
+    },
+    {
+      "categoria": "grupo_servico",
+      "info": "set member HTTPS, DNS",
+      "nome": "Web Access",
+    },
+    {
+      "categoria": "usuario",
+      "info": "password",
+      "nome": "joao.silva",
+    },
+    {
+      "categoria": "usuario",
+      "info": "ldap",
+      "nome": "maria.ldap",
+    },
+    {
+      "categoria": "grupo_usuario",
+      "info": "set member joao.silva, maria.ldap",
+      "nome": "VPN_USERS",
+    },
+    {
+      "categoria": "grupo_usuario",
+      "info": null,
+      "nome": "FSSO_GRUPO",
+    },
+    {
+      "categoria": "grupo_perfis",
+      "info": null,
+      "nome": "PG_PADRAO",
+    },
+    {
+      "categoria": "grupo_perfis",
+      "info": null,
+      "nome": "PG_WEB_PROXY",
+    },
+    {
+      "categoria": "perfil_ssl",
+      "info": null,
+      "nome": "certificate-inspection",
+    },
+    {
+      "categoria": "perfil_ssl",
+      "info": null,
+      "nome": "deep-inspection",
+    },
+    {
+      "categoria": "perfil_ssl",
+      "info": null,
+      "nome": "SSL_CUSTOM",
+    },
+    {
+      "categoria": "perfil_av",
+      "info": "flow",
+      "nome": "default",
+    },
+    {
+      "categoria": "perfil_av",
+      "info": "flow",
+      "nome": "AV_FLOW",
+    },
+    {
+      "categoria": "perfil_av",
+      "info": "proxy",
+      "nome": "AV_PROXY",
+    },
+    {
+      "categoria": "perfil_web",
+      "info": "flow",
+      "nome": "default",
+    },
+    {
+      "categoria": "perfil_web",
+      "info": "proxy",
+      "nome": "WF_PROXY",
+    },
+    {
+      "categoria": "perfil_dns",
+      "info": null,
+      "nome": "default",
+    },
+    {
+      "categoria": "perfil_dns",
+      "info": null,
+      "nome": "DNS_FILIAL",
+    },
+    {
+      "categoria": "perfil_app",
+      "info": null,
+      "nome": "default",
+    },
+    {
+      "categoria": "perfil_app",
+      "info": null,
+      "nome": "APP_BLOQUEIO",
+    },
+    {
+      "categoria": "perfil_ips",
+      "info": null,
+      "nome": "default",
+    },
+    {
+      "categoria": "perfil_ips",
+      "info": null,
+      "nome": "IPS_SERVIDORES",
+    },
+  ],
+  "regras": [
+    "LAN_PARA_INTERNET",
+    "DMZ_WEB",
+    "Regra "com aspas"",
+  ],
+  "sdwan": {
+    "habilitado": true,
+    "zonas": [
+      "virtual-wan-link",
+      "SDWAN-INET",
+    ],
+  },
+  "settingsPresente": true,
   "zonas": [
     "ZONA_LAN",
   ],

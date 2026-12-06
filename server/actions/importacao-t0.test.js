@@ -1,7 +1,7 @@
 /*
  * T0, fase 1 (migration 016): importação do FortiGate com categorias, zonas com membros (cifrados), SD-WAN, serviços,
  * usuários (sem credenciais) e nomes de regras (cifrados); interfaces.list, objetos.list (com o filtro de categorias) e
- * localidades.inventarioStatus. Supabase falso em memória (importar_config_t0 reescrita em JS).
+ * localidades.inventarioStatus. Supabase falso em memória (importar_config_t0 e, desde a T1, importar_config_t1 reescritas em JS).
  */
 import fs from 'node:fs';
 import path from 'node:path';
@@ -110,12 +110,30 @@ describe('importação T0 (016)', () => {
         usuarios: 2,
         gruposUsuario: 2,
         regras: 3,
+        // T1: o config-t0.txt não tem perfis nem system settings.
+        gruposPerfis: 0,
+        perfisSsl: 0,
+        perfisAv: 0,
+        perfisWeb: 0,
+        perfisDns: 0,
+        perfisApp: 0,
+        perfisIps: 0,
       },
+      ngfwModo: 'profile-based',
+      settingsPresente: false,
       objetosDeTarefaMantidos: 0,
     });
     expect(r.body.importadoEm).toEqual(expect.any(String));
     expect(Object.keys(r.body).sort()).toEqual(
-      ['contagem', 'importadoEm', 'message', 'objetosDeTarefaMantidos', 'success'].sort()
+      [
+        'contagem',
+        'importadoEm',
+        'message',
+        'ngfwModo',
+        'objetosDeTarefaMantidos',
+        'settingsPresente',
+        'success',
+      ].sort()
     );
     // Nenhum nome (de usuário, inclusive) na resposta.
     expect(JSON.stringify(r.body)).not.toMatch(/joao|maria|VPN_USERS|LAN_PARA_INTERNET/);
@@ -313,12 +331,25 @@ describe('interfaces.list e objetos.list (016)', () => {
 
 describe('localidades.inventarioStatus (016)', () => {
   it('antes e depois da importação, para a Pai e para a Filha da localidade', async () => {
-    expect((await status()).body).toEqual({ importadoEm: null, temServicos: false, temRegrasNomes: false });
+    expect((await status()).body).toEqual({
+      importadoEm: null,
+      temServicos: false,
+      temRegrasNomes: false,
+      ngfwModo: null,
+      temPerfis: false,
+    });
     await importar(CONFIG_T0);
     for (const tk of [token.paiA, token.filhaA]) {
       const r = await status(tk);
       expect(r.status).toBe(200);
-      expect(r.body).toEqual({ importadoEm: expect.any(String), temServicos: true, temRegrasNomes: true });
+      // T1: sem system settings no arquivo, o padrão (profile-based); sem perfis.
+      expect(r.body).toEqual({
+        importadoEm: expect.any(String),
+        temServicos: true,
+        temRegrasNomes: true,
+        ngfwModo: 'profile-based',
+        temPerfis: false,
+      });
     }
     // Arquivo antigo (sem serviços nem nomes de regras): o aviso da fase 2.
     await importar('config firewall address\n edit "A"\n  set subnet 10.0.0.1 255.255.255.255\n next\nend');

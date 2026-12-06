@@ -21,7 +21,14 @@ import {
   carregarInventario,
   carregarObjetos,
   conferirMembros,
+  conferirPerfisProxy,
   conferirRegra,
+  dependenciasCandidatas,
+  dependenciasDos,
+  dependentesDo,
+  estaBloqueado,
+  exigirPerfisDisponiveis,
+  lerNgfwModo,
   espacoDoTipo,
   ESPACOS_DE_NOME,
   exigirInventarioAtual,
@@ -67,13 +74,14 @@ function linhaDaLista(papel, linha) {
 /**
  * Campos do detalhe. O script vai para a Administradora (Admin e Analista) e, desde a 014, para o Admin do cliente; o
  * Analista do cliente não recebe (como antes). As colunas de CAMPOS.tasks vêm cifradas e passam por
- * `decifrarLinha` (a `mascara` volta como número; `mascara_cifrada` não aparece na resposta).
+ * `decifrarLinha` (a `mascara` volta como número; `mascara_cifrada` não aparece na resposta). `perfis` (T1) volta como
+ * objeto (o JSON gravado) para todos que veem o chamado.
  */
 const COLUNAS_DETALHE_COMUNS =
   'id, numero, created_at, status, type, nome, descricao, observacao, localidade, empresa_origem, empresa_destino, ' +
   'autor_nome, responsavel_usuario, ' +
   'porta, nat, acao, interface_origem, interface_destino, objeto_origem, objeto_destino, user, grupo, ' +
-  'ip, mascara, mascara_cifrada, fqdn, membros, protocolo';
+  'ip, mascara, mascara_cifrada, fqdn, membros, protocolo, perfis';
 const COLUNAS_DETALHE_SCRIPT = `${COLUNAS_DETALHE_COMUNS}, script, script_formato`;
 
 /** O usuário da sessão vê o script do chamado? Administradora: sempre; cliente: só o Admin. */
@@ -401,9 +409,111 @@ const comTipo = (modelo, tipo) => modelo.replace('{tipo}', tipo);
 /** Assunto do e-mail de chamado novo com o número no começo (`#12 [ISENDIT] …`). */
 const comNumero = (assunto, numero) => (numero ? `#${numero} ${assunto}` : assunto);
 
+/** Link do chamado no iSendIt (e-mails). */
+const linkDoChamado = (id) => `${env.BASE_URL}/tarefas?chamado=${encodeURIComponent(id)}`;
+
+/**
+ * Frase de dependência pendente no e-mail (T1 fase 2), com o número do chamado como link e o nome do objeto em negrito.
+ * Cada pedaço do modelo é escapado; só o link e o negrito são HTML nosso.
+ */
+function fraseDeDependenciaHtml(e, dep, alvo) {
+  const pecas = {
+    chamado: `<a href="${escapeHtml(linkDoChamado(dep.id))}">${escapeHtml(dep.numero ? `#${dep.numero}` : '#')}</a>`,
+    objeto: `<strong>${escapeHtml(dep.nome ?? '')}</strong>`,
+    alvo: escapeHtml(alvo),
+  };
+  return e.dependeDe
+    .split(/(\{\w+\})/)
+    .map((p) => {
+      const chave = p.match(/^\{(\w+)\}$/)?.[1];
+      return chave && chave in pecas ? pecas[chave] : escapeHtml(p);
+    })
+    .join('');
+}
+
+/**
+ * Bloco do script no e-mail de chamado novo. Bloqueado (depende de chamado de objeto ainda não concluído): SEM o script,
+ * com uma frase por dependência e o link de cada chamado (3.2). O script fica no iSendIt até o desbloqueio.
+ */
+function scriptOuDependenciasNoEmail({ e, titulo, script, dependencias, grupo = false }) {
+  if (!dependencias?.length) return `<h2>${escapeHtml(titulo)}</h2>\n${preScript(script)}`;
+  const alvo = grupo ? e.alvoGrupo : e.alvoRegra;
+  return [
+    `<h2>${escapeHtml(e.bloqueadoTitulo)}</h2>`,
+    ...dependencias.map((d) => `<p>${fraseDeDependenciaHtml(e, d, alvo)}</p>`),
+    `<p>${escapeHtml(e.bloqueadoScript)}</p>`,
+  ].join('\n');
+}
+
+/**
+ * Grava o chamado pela criar_chamado (018): a linha (já cifrada), as dependências que o banco confirma, o objeto no
+ * inventário (chamado de objeto) e a religação, numa transação. 23505 = o objeto colidiu no inventário (outro pedido com o
+ * mesmo nome entrou junto): 409 nome_duplicado.
+ */
+async function gravarChamado({ pai, linha, dependeDe = [], objeto = null, contexto }) {
+  const { data, error } = await supabase.rpc('criar_chamado', {
+    p_empresa: pai.uuid,
+    p_tarefa: linha,
+    p_depende_de: dependeDe,
+    p_objeto: objeto,
+  });
+  if (error?.code === '23505') {
+    throw new HttpError(409, 'tarefas.nomeObjetoDuplicado', 'nome_duplicado', undefined, { motivo: 'chamado' });
+  }
+  if (error) throw erroDaTarefa(contexto, error);
+  return {
+    id: data.id,
+    numero: data.numero ?? null,
+    dependencias: data.dependencias ?? [],
+    religadas: data.religadas ?? [],
+  };
+}
+
 /** Valor que vai para uma linha do script: sem quebra de linha nem caractere de controle (S8). */
 const linha = (rotulo, opts) => texto(rotulo, { ...opts, linha: true });
 const linhaOpcional = (rotulo, opts) => textoOpcional(rotulo, { ...opts, linha: true });
+
+/**
+ * Perfis de segurança da regra (T1, opcional). Nomes até 200 (o FortiOS limita a 35/47 conforme o perfil; o que vale é
+ * existir no inventário). Sem quebra de linha (vão para o script).
+ * - `individual`: `inspecao` (flow padrão | proxy), `ssl` obrigatório e AO MENOS UM de av, web, dns, app, ips (só SSL não
+ *   faz sentido: 400);
+ * - `grupo`: só `grupo` (outras chaves são descartadas).
+ * Normalizado: só as chaves escolhidas ficam no objeto (é o que vai para o script e, cifrado, para `tasks.perfis`).
+ */
+const MAX_NOME_PERFIL = 200;
+const PERFIS_OPCIONAIS = ['av', 'web', 'dns', 'app', 'ips'];
+const ROTULO_DO_PERFIL = { av: 'perfilAv', web: 'perfilWeb', dns: 'perfilDns', app: 'perfilApp', ips: 'perfilIps' };
+
+const perfisIndividuaisSchema = z
+  .object({
+    tipo: z.literal('individual'),
+    inspecao: z.enum(['flow', 'proxy'], { error: m('validacao.inspecao') }).default('flow'),
+    ssl: linha('perfilSsl', { max: MAX_NOME_PERFIL }),
+    ...Object.fromEntries(
+      PERFIS_OPCIONAIS.map((chave) => [chave, linhaOpcional(ROTULO_DO_PERFIL[chave], { max: MAX_NOME_PERFIL })])
+    ),
+  })
+  .superRefine((v, ctx) => {
+    if (!PERFIS_OPCIONAIS.some((chave) => v[chave])) {
+      ctx.addIssue({ code: 'custom', path: ['av'], message: m('validacao.perfilAlemDoSsl') });
+    }
+  })
+  .transform((v) => ({
+    tipo: 'individual',
+    inspecao: v.inspecao,
+    ssl: v.ssl,
+    ...Object.fromEntries(PERFIS_OPCIONAIS.filter((chave) => v[chave]).map((chave) => [chave, v[chave]])),
+  }));
+
+const perfisGrupoSchema = z
+  .object({ tipo: z.literal('grupo'), grupo: linha('profileGroup', { max: MAX_NOME_PERFIL }) })
+  .transform((v) => ({ tipo: 'grupo', grupo: v.grupo }));
+
+const perfisSchema = z
+  .discriminatedUnion('tipo', [perfisIndividuaisSchema, perfisGrupoSchema], { error: m('validacao.perfisTipo') })
+  .nullish()
+  .transform((v) => v ?? null);
 
 const regraSchema = z.object({
   nomeRegra: linha('nomeRegra', { max: MAX_NOME_POLICY }),
@@ -420,7 +530,41 @@ const regraSchema = z.object({
   action: z.enum(['accept', 'deny'], { error: m('validacao.acao') }),
   localidade: chave('localidade'),
   nat: z.enum(['enable', 'disable'], { error: m('validacao.nat') }).default('disable'),
+  perfis: perfisSchema,
 });
+
+/** `tasks.perfis` decifrado (JSON) → objeto; vazio, null ou inválido = null. */
+function lerPerfis(json) {
+  if (!json) return null;
+  try {
+    const v = JSON.parse(json);
+    return v && typeof v === 'object' && !Array.isArray(v) ? v : null;
+  } catch {
+    return null;
+  }
+}
+
+/** Perfis da regra no e-mail de chamado novo (T1), no idioma do destinatário. */
+function perfisNoEmail(perfis, e) {
+  const c = e.campos;
+  if (!perfis) return campo(c.perfis, e.semPerfis);
+  if (perfis.tipo === 'grupo') return campo(c.profileGroup, perfis.grupo);
+  const rotulos = {
+    ssl: c.perfilSsl,
+    av: c.perfilAv,
+    web: c.perfilWeb,
+    dns: c.perfilDns,
+    app: c.perfilApp,
+    ips: c.perfilIps,
+  };
+  return [
+    campo(c.perfis, e.perfisIndividuais),
+    campo(c.inspecao, perfis.inspecao),
+    ...Object.entries(rotulos)
+      .filter(([chave]) => perfis[chave])
+      .map(([chave, rotulo]) => campo(rotulo, perfis[chave])),
+  ].join('');
+}
 
 const IPV4 = /^(25[0-5]|2[0-4]\d|1\d\d|[1-9]?\d)(\.(25[0-5]|2[0-4]\d|1\d\d|[1-9]?\d)){3}$/;
 
@@ -617,7 +761,26 @@ function eventoDaResposta(linha, sessao) {
     meuUsuario: Boolean(e.autor_usuario) && String(e.autor_usuario) === sessao.usuario,
     // 015: evento 'responsavel' (o nome gravado na hora; null = removeu o responsável; '' = usuário sem nome).
     responsavelNome: e.responsavel_nome ?? null,
+    // T1 fase 2: evento 'dependencia' (cancelada | religada | desbloqueada) e o chamado referido (o front monta a frase).
+    evento: e.evento ?? null,
+    dependencia: e.dependencia ?? null,
   };
+}
+
+/** Eventos de dependência: `{ id, numero, nome, type }` do chamado referido, numa consulta para a página. */
+async function comChamadosReferidos(linhas) {
+  const ids = [...new Set(linhas.map((l) => l.dependencia_tarefa_id).filter((id) => id != null))];
+  if (!ids.length) return linhas;
+  const { data, error } = await supabase.from('tasks').select('id, numero, nome, type').in('id', ids);
+  if (error) throw falhaNoBanco('Erro ao ler os chamados referidos', error);
+  const porId = new Map((data ?? []).map((t) => [Number(t.id), t]));
+  return linhas.map(({ dependencia_tarefa_id: id, ...resto }) => {
+    const t = id != null ? porId.get(Number(id)) : null;
+    return {
+      ...resto,
+      dependencia: t ? { id: t.id, numero: t.numero ?? null, nome: t.nome ?? '', type: t.type } : null,
+    };
+  });
 }
 
 /** E-mail de conversa no idioma do destinatário. Nunca leva o texto da mensagem (ele é cifrado no banco). */
@@ -633,9 +796,13 @@ export function emailDeConversa(idioma, { motivo, tarefa, autor, status }) {
   };
   const f = (modelo) => modelo.replace(/\{(\w+)\}/g, (inteiro, k) => (k in vars ? vars[k] : inteiro));
   const sufixo =
-    { mensagem: 'Mensagem', comentario: 'Comentario', aguardando: 'Aguardando', statusCliente: 'StatusCliente' }[
-      motivo
-    ] ?? 'Mensagem';
+    {
+      mensagem: 'Mensagem',
+      comentario: 'Comentario',
+      aguardando: 'Aguardando',
+      statusCliente: 'StatusCliente',
+      dependencia: 'Dependencia',
+    }[motivo] ?? 'Mensagem';
   const assunto = f(b[`assunto${sufixo}`]);
   const link = `${env.BASE_URL}/tarefas?chamado=${encodeURIComponent(tarefa.id)}&aba=conversa`;
   return {
@@ -789,6 +956,84 @@ function avisarResponsavel({ tarefaId, responsavelId, sessao }) {
   );
 }
 
+/** E-mail "Chamado #N liberado" (T1 fase 2), no idioma da pessoa. Sem o script (ele está no iSendIt). */
+export function emailDeDesbloqueio(idioma, { tarefa }) {
+  const b = bloco(idioma, 'email.desbloqueio');
+  const vars = { chamado: tarefa.numero ? `#${tarefa.numero}` : '', nome: tarefa.nome || '' };
+  const f = (modelo) => modelo.replace(/\{(\w+)\}/g, (inteiro, k) => (k in vars ? vars[k] : inteiro));
+  const assunto = f(b.assunto);
+  const link = linkDoChamado(tarefa.id);
+  const linhas = [f(b.intro), b.script];
+  return {
+    subject: assunto,
+    html: `
+<div style="font-family: Arial, Helvetica, sans-serif; color: #1f1f1f; line-height: 1.5; max-width: 560px;">
+  <h1 style="font-size: 20px; color: #7D33A3;">${escapeHtml(assunto)}</h1>
+  ${linhas.map((l) => `<p>${escapeHtml(l)}</p>`).join('')}
+  <p style="margin: 24px 0;">
+    <a href="${escapeHtml(link)}" style="background: #AD49E1; color: #ffffff; padding: 12px 20px; border-radius: 6px; text-decoration: none; font-weight: bold; display: inline-block;">${escapeHtml(b.botao)}</a>
+  </p>
+  <p style="color: #555;">${escapeHtml(b.rodape)}</p>
+</div>`,
+    text: `${assunto}\n\n${linhas.join('\n')}\n\n${link}\n\n${b.rodape}\n`,
+  };
+}
+
+/**
+ * Avisa o desbloqueio de cada chamado (3.4), depois da resposta e sem nunca falhar a requisição. Com responsável: só ele
+ * (ativo e com `email_mensagens`). Sem responsável: os usuários da Administradora com o aviso de chamado novo
+ * (`email_tarefas`, a lista do e-mail de chamado novo). O limite por chamado da conversa vale (`reservar_aviso_tarefa`,
+ * 10 min, do lado de quem recebe). Logs sem e-mail.
+ */
+function avisarDesbloqueio(desbloqueados) {
+  const enviar = async () => {
+    for (const tarefa of desbloqueados) {
+      let lista = [];
+      let destino = 'pai';
+      if (tarefa.responsavel_usuario) {
+        const { data: u, error } = await supabase
+          .from('usuarios')
+          .select('id, email, idioma, empresa_uuid, convite_pendente, email_mensagens')
+          .eq('id', tarefa.responsavel_usuario)
+          .maybeSingle();
+        if (error) throw falhaNoBanco('Erro ao ler o responsável do aviso', error);
+        if (u && u.convite_pendente === false && u.email_mensagens !== false) {
+          lista = [decifrarLinha('usuarios', u)].filter((x) => x.email);
+          destino = String(u.empresa_uuid) === String(tarefa.empresa_destino_uuid) ? 'pai' : 'filha';
+        }
+      } else if (tarefa.empresa_destino_uuid) {
+        lista = await destinatarios(tarefa.empresa_destino_uuid, 'email_tarefas');
+      }
+      if (!lista.length) {
+        // eslint-disable-next-line no-console
+        console.log('[tasks] updateStatus: aviso de desbloqueio não enviado (preferência desligada)');
+        continue;
+      }
+      const { data: pode, error: r } = await supabase.rpc('reservar_aviso_tarefa', {
+        p_tarefa: tarefa.id,
+        p_destino: destino,
+        p_intervalo: INTERVALO_AVISO,
+        p_forcar: false,
+      });
+      if (r) throw falhaNoBanco('Erro ao reservar o aviso', r);
+      if (!pode) continue;
+      await enviarEmails(
+        lista.map((u) => ({
+          to: u.email,
+          ...emailDeDesbloqueio(idiomaValido(u.idioma), { tarefa }),
+          tipo: 'desbloqueio',
+        }))
+      );
+    }
+  };
+  return emSegundoPlano(
+    enviar().catch((err) => {
+      const st = err?.status ? `, status ${err.status}` : '';
+      console.error(`[tasks] updateStatus: o aviso de desbloqueio falhou (${err?.code || err?.name || 'erro'}${st})`);
+    })
+  );
+}
+
 /* ------------------------------------------------------------------ */
 /* Ações                                                               */
 /* ------------------------------------------------------------------ */
@@ -834,10 +1079,18 @@ export const tasksActions = {
       const linhas = data ?? [];
       const daPagina = linhas.slice(0, limite);
       const nextCursor = linhas.length > limite ? codificarCursor(daPagina.at(-1)) : null;
-      const tasks = await comResponsaveis(
-        sessao,
-        daPagina.map((l) => linhaDaLista(sessao.papel, l))
-      );
+      // T1 fase 2: `bloqueado` (cadeado na lista) com duas consultas para a página inteira, sem N+1.
+      const [comResponsavel, dependencias] = await Promise.all([
+        comResponsaveis(
+          sessao,
+          daPagina.map((l) => linhaDaLista(sessao.papel, l))
+        ),
+        dependenciasDos(daPagina.map((l) => l.id)),
+      ]);
+      const tasks = comResponsavel.map((tk) => ({
+        ...tk,
+        bloqueado: estaBloqueado(dependencias.get(Number(tk.id))),
+      }));
       // Sem tarefas = lista vazia, não 404 (B3).
       return { tasks, nextCursor, ...(counts ? { counts } : {}) };
     },
@@ -857,9 +1110,32 @@ export const tasksActions = {
       if (error) throw falhaNoBanco('Erro ao buscar a tarefa', error);
       if (!data) throw new HttpError(404, 'tarefas.naoEncontrada', 'nao_encontrada');
       // `autorNome` (012): quem abriu o chamado (null nas tarefas antigas). `responsavel` (015).
-      const { autor_nome: autorNome, ...task } = decifrarLinha('tasks', data);
-      const [comResponsavel] = await comResponsaveis(sessao, [task]);
-      return { task: { ...comResponsavel, autorNome: autorNome ?? null } };
+      const {
+        autor_nome: autorNome,
+        perfis,
+        script,
+        script_formato: scriptFormato,
+        ...task
+      } = decifrarLinha('tasks', data);
+      // T1 fase 2: dependências (e, num chamado de objeto, quem espera por ele) para todos que veem o chamado.
+      const [[comResponsavel], dependencias, dependentes] = await Promise.all([
+        comResponsaveis(sessao, [task]),
+        dependenciasDos([task.id]).then((mapa) => mapa.get(Number(task.id)) ?? []),
+        TIPOS_OBJETO.includes(task.type) ? dependentesDo(task.id) : [],
+      ]);
+      const bloqueado = estaBloqueado(dependencias);
+      return {
+        task: {
+          ...comResponsavel,
+          perfis: lerPerfis(perfis),
+          autorNome: autorNome ?? null,
+          // Bloqueado: o script NUNCA sai (nem o formato), para nenhum papel ou perfil (3.5 / 3.7).
+          ...(veScript(sessao) && !bloqueado ? { script, script_formato: scriptFormato } : {}),
+          bloqueado,
+          dependencias,
+          ...(TIPOS_OBJETO.includes(task.type) ? { dependentes } : {}),
+        },
+      };
     },
   },
 
@@ -891,17 +1167,24 @@ export const tasksActions = {
     perfis: ['admin', 'analista'],
     schema: regraSchema,
     run: async ({ input, sessao, t }) => {
+      // T1: perfis só com accept (antes de ler qualquer coisa: nada sobre a localidade).
+      if (input.perfis && input.action !== 'accept') {
+        throw new HttpError(400, 'tarefas.perfisDeny', 'perfis_deny');
+      }
       // T0 fase 2: o inventário e o nome em paralelo com o acesso; os erros saem na ordem da lista (o 404 de
       // acesso vem antes de qualquer coisa sobre a localidade).
-      const [{ filha, pai }, , autorEmail, inventario, situacaoNome] = await filhaEPaiComAcesso(
+      const [{ filha, pai }, , autorEmail, inventario, situacaoNome, ngfwModo] = await filhaEPaiComAcesso(
         sessao,
         input.localidade,
         carregarInventario(sessao.pai, input.localidade),
-        situacaoDoNomeRegra({ empresa: sessao.pai, localidade: input.localidade, nome: input.nomeRegra })
+        situacaoDoNomeRegra({ empresa: sessao.pai, localidade: input.localidade, nome: input.nomeRegra }),
+        input.perfis ? lerNgfwModo(sessao.pai, input.localidade) : null
       );
       exigirInventarioAtual(inventario); // 409 inventario_desatualizado
       exigirNomeLivre(situacaoNome); // 409 nome_duplicado
-      conferirRegra(input, inventario); // 400 objeto_inexistente
+      if (input.perfis) exigirPerfisDisponiveis(ngfwModo); // 400 perfis_indisponiveis
+      conferirRegra(input, inventario); // 400 objeto_inexistente (inclusive perfis.<chave>)
+      conferirPerfisProxy(input.perfis, inventario); // 400 perfil_proxy
       const interfaceOrigem = cleanAlias(input.interfaceOrigem);
       const interfaceDestino = cleanAlias(input.interfaceDestino);
       const natBinary = input.nat === 'enable' ? 1 : 0;
@@ -928,6 +1211,8 @@ export const tasksActions = {
         user: input.objetouser,
         grupo: input.objetogrupo,
         acao: input.action === 'accept' ? 1 : 0,
+        // T1: os perfis escolhidos (JSON, cifrado como as outras colunas da regra); null sem perfis.
+        perfis: input.perfis ? JSON.stringify(input.perfis) : null,
         localidade: input.localidade,
         empresa_origem: filha.nome,
         empresa_destino: pai.nome,
@@ -936,8 +1221,13 @@ export const tasksActions = {
         script,
         script_formato: 'texto',
       });
-      const { data: tarefa, error } = await supabase.from('tasks').insert([linhaRegra]).select('id, numero').single();
-      if (error) throw falhaNoBanco('Erro ao salvar a tarefa de regra', error);
+      // T1 fase 2: depende dos chamados de objeto ainda não concluídos cujos objetos a regra usa (o banco confere).
+      const tarefa = await gravarChamado({
+        pai,
+        linha: linhaRegra,
+        dependeDe: dependenciasCandidatas('regrafw', input, inventario.objetos),
+        contexto: 'Erro ao salvar a tarefa de regra',
+      });
 
       await avisarPai({
         type: 'createRegra',
@@ -948,8 +1238,7 @@ export const tasksActions = {
           return {
             subject: comNumero(e.assuntoRegra, tarefa.numero),
             html: `
-        <h2>${escapeHtml(e.scriptRegra)}</h2>
-        ${preScript(script)}
+        ${scriptOuDependenciasNoEmail({ e, titulo: e.scriptRegra, script, dependencias: tarefa.dependencias })}
         ${escapeHtml(e.maisInfo)} <a href="https://www.isendit.com.br" target="_blank" rel="noopener">https://www.isendit.com.br</a><hr />
         <h2>${escapeHtml(e.detalhes)}</h2>
         ${campo(c.localidade, input.localidade)}
@@ -963,6 +1252,7 @@ export const tasksActions = {
         ${campo(c.acao, input.action === 'accept' ? e.aceitar : e.recusar)}
         ${campo(c.porta, input.porta)}
         ${campo(c.nat, natBinary === 1 ? e.natAtivado : e.natDesativado)}
+        ${perfisNoEmail(input.perfis, e)}
         ${campo(c.descricao, input.desc)}
         ${observacaoHtml(input.obs, e.observacao)}
         <hr />
@@ -971,7 +1261,14 @@ export const tasksActions = {
         },
       });
 
-      return { message: t('tarefas.regraEnviada'), taskId: tarefa.id, numero: tarefa.numero ?? null };
+      return {
+        message: t('tarefas.regraEnviada'),
+        taskId: tarefa.id,
+        numero: tarefa.numero,
+        bloqueado: tarefa.dependencias.length > 0,
+        // T1 fase 3: os chamados de que este depende (só id e número), para o toast "fica bloqueada até o #N".
+        dependencias: tarefa.dependencias.map(({ id, numero }) => ({ id, numero: numero ?? null })),
+      };
     },
   },
 
@@ -1028,29 +1325,25 @@ export const tasksActions = {
         script,
         script_formato: 'texto',
       });
-      const { data: tarefa, error } = await supabase.from('tasks').insert([linhaObjeto]).select('id, numero').single();
-      if (error) throw falhaNoBanco('Erro ao salvar a tarefa de objeto', error);
-
-      // O objeto entra no inventário já na abertura (para aparecer no autocomplete), marcado como
-      // de tarefa (B14): o import o mantém enquanto a tarefa estiver aberta/em andamento, e cancelar
-      // a tarefa o remove. A categoria (016) define o espaço de nomes do `nome_hash`.
-      const { error: erroObjeto } = await supabase.from('objetos').insert([
-        await paraGravar(supabase, 'objetos', {
-          nome: nomeObj,
-          ...(formType === 'addressGroup' ? { tipo: 'origem/destino' } : {}),
-          categoria: CATEGORIA_DO_TIPO[formType],
-          info: infoDoObjeto(input),
-          localidade,
-          empresa: pai.uuid,
-          origem: 'tarefa',
-          tarefa_id: tarefa.id,
-        }),
-      ]);
-      if (erroObjeto) {
-        console.error(
-          `[tasks] createObjeto: tarefa gravada, mas o objeto não entrou no inventário (${erroObjeto.code})`
-        );
-      }
+      // O objeto entra no inventário já na abertura (para aparecer no autocomplete), marcado como de tarefa (B14): o
+      // import o mantém enquanto a tarefa estiver aberta, e cancelar a tarefa o remove. A categoria (016) define o espaço
+      // de nomes do `nome_hash`. T1 fase 2: na mesma transação do chamado, com as dependências do grupo (membros
+      // pedidos e ainda não concluídos) e a religação das regras/grupos que esperavam um objeto cancelado com este nome.
+      const objetoNoInventario = await paraGravar(supabase, 'objetos', {
+        nome: nomeObj,
+        ...(formType === 'addressGroup' ? { tipo: 'origem/destino' } : {}),
+        categoria: CATEGORIA_DO_TIPO[formType],
+        info: infoDoObjeto(input),
+        localidade,
+        empresa: pai.uuid,
+      });
+      const tarefa = await gravarChamado({
+        pai,
+        linha: linhaObjeto,
+        dependeDe: dependenciasCandidatas(formType, input, inventario),
+        objeto: objetoNoInventario,
+        contexto: 'Erro ao salvar a tarefa de objeto',
+      });
 
       await avisarPai({
         type: 'createObjeto',
@@ -1062,8 +1355,13 @@ export const tasksActions = {
           return {
             subject: comNumero(comTipo(e.assuntoObjeto, label), tarefa.numero),
             html: `
-                    <h2>${escapeHtml(comTipo(e.scriptObjeto, label))}</h2>
-                    ${preScript(script)}
+                    ${scriptOuDependenciasNoEmail({
+                      e,
+                      titulo: comTipo(e.scriptObjeto, label),
+                      script,
+                      dependencias: tarefa.dependencias,
+                      grupo: true,
+                    })}
                     <hr />
                     <h2>${escapeHtml(e.detalhes)}</h2>
                     ${observacaoHtml(input.obs, e.observacao)}
@@ -1077,7 +1375,14 @@ export const tasksActions = {
         },
       });
 
-      return { message: t('tarefas.objetoEnviado'), taskId: tarefa.id, numero: tarefa.numero ?? null };
+      return {
+        message: t('tarefas.objetoEnviado'),
+        taskId: tarefa.id,
+        numero: tarefa.numero,
+        bloqueado: tarefa.dependencias.length > 0,
+        // T1 fase 3: os chamados de que este depende (só id e número), para o toast "fica bloqueada até o #N".
+        dependencias: tarefa.dependencias.map(({ id, numero }) => ({ id, numero: numero ?? null })),
+      };
     },
   },
 
@@ -1126,8 +1431,27 @@ export const tasksActions = {
         p_usuario: sessao.usuario,
         p_autor_nome: sessao.nomeUsuario ?? null,
       });
+      // T1 fase 2: concluir com dependência pendente (a checagem é da função SQL): 409, nada muda.
+      if (error?.code === 'IS409') {
+        throw new HttpError(409, 'tarefas.dependenciaPendente', 'dependencia_pendente');
+      }
       // De outra empresa ou inexistente: mesma resposta (S2).
       if (error) throw erroDaTarefa('Erro ao atualizar a tarefa', error);
+
+      // Concluído: os chamados desbloqueados avisam o responsável (ou a Administradora). Cancelado: os dependentes foram
+      // para aguardando_cliente e o cliente recebe o aviso forçado, como num aguardando_cliente normal.
+      if (data?.desbloqueados?.length) await avisarDesbloqueio(data.desbloqueados);
+      for (const afetado of data?.afetados ?? []) {
+        await avisarConversa({
+          tarefaId: afetado.id,
+          destino: 'filha',
+          motivo: 'dependencia',
+          status: 'aguardando_cliente',
+          forcar: true,
+          acao: 'updateStatus',
+          autorUsuario: sessao.usuario,
+        });
+      }
 
       const evento = data?.evento ? eventoDaResposta(data.evento, sessao) : null;
       if (cliente) {
@@ -1239,17 +1563,15 @@ export const tasksActions = {
         .from('tarefa_mensagens')
         .select(
           'id, created_at, tipo, autor_papel, texto, status_anterior, status_novo, automatico, autor_usuario, autor_nome, ' +
-            'responsavel_nome'
+            'responsavel_nome, evento, dependencia_tarefa_id'
         )
         .eq('tarefa_id', input.taskId);
       if (input.antesDe) consulta = consulta.lt('id', input.antesDe);
       const { data, error } = await consulta.order('id', { ascending: false }).limit(EVENTOS_POR_PAGINA + 1);
       if (error) throw falhaNoBanco('Erro ao buscar a conversa', error);
       const linhas = data ?? [];
-      const eventos = linhas
-        .slice(0, EVENTOS_POR_PAGINA)
-        .reverse()
-        .map((l) => eventoDaResposta(l, sessao));
+      const pagina = await comChamadosReferidos(linhas.slice(0, EVENTOS_POR_PAGINA));
+      const eventos = pagina.reverse().map((l) => eventoDaResposta(l, sessao));
       return { eventos, maisAntigos: linhas.length > EVENTOS_POR_PAGINA };
     },
   },
@@ -1315,6 +1637,8 @@ export const tasksActions = {
         .eq('id', input.taskId)
         .eq('empresa_destino_uuid', sessao.sub)
         .select('id');
+      // T1 fase 2: um chamado de objeto do qual outro depende não sai (FK on delete restrict da 017).
+      if (error?.code === '23503') throw new HttpError(409, 'tarefas.temDependentes', 'tem_dependentes');
       if (error) throw falhaNoBanco('Erro ao apagar a tarefa', error);
       if (!data?.length) throw new HttpError(404, 'tarefas.naoEncontrada', 'nao_encontrada');
       return { message: t('tarefas.apagada') };

@@ -4,7 +4,7 @@ import { cifrarLinha, decifrarLinhas, garantirObjetosCifrados } from '../campos-
 import { conferirImpressoes } from '../cripto.js';
 import { empresaDona } from '../empresa.js';
 import { HttpError } from '../http.js';
-import { CATEGORIAS, espacoDe } from '../fortios/inventario.js';
+import { CATEGORIAS, CATEGORIAS_DE_PERFIL, espacoDe } from '../fortios/inventario.js';
 import { parseFortigateConfig } from '../fortios/parser.js';
 import { m } from '../i18n.js';
 import { falhaNoBanco, supabase } from '../supabase.js';
@@ -175,6 +175,7 @@ export const localidadesActions = {
   /**
    * Situação do inventário de uma localidade (T0; a fase 2 usa no formulário de regra): quando foi a última importação
    * e se ela trouxe serviços e nomes de regras (arquivo gerado com os comandos atualizados). Sem nomes nem valores.
+   * T1: `ngfwModo` (null = ainda não importada com o TXT da T1) e `temPerfis` (algum perfil de segurança importado).
    */
   inventarioStatus: {
     papeis: ['pai', 'filha'],
@@ -183,28 +184,34 @@ export const localidadesActions = {
     run: async ({ input, sessao }) => {
       await exigirLocalidade(sessao, input.localidade);
       const empresa = empresaDona(sessao);
-      const [loc, servicos] = await Promise.all([
-        supabase
-          .from('localidades')
-          .select('importado_em, regras_nomes')
-          .eq('empresa', empresa)
-          .eq('nome', input.localidade)
-          .maybeSingle(),
+      const contar = (categorias) =>
         supabase
           .from('objetos')
           .select('id', { count: 'exact', head: true })
           .eq('empresa', empresa)
           .eq('localidade', input.localidade)
-          .in('categoria', ['servico', 'grupo_servico']),
+          .in('categoria', categorias);
+      const [loc, servicos, perfis] = await Promise.all([
+        supabase
+          .from('localidades')
+          .select('importado_em, regras_nomes, ngfw_modo')
+          .eq('empresa', empresa)
+          .eq('nome', input.localidade)
+          .maybeSingle(),
+        contar(['servico', 'grupo_servico']),
+        contar([...CATEGORIAS_DE_PERFIL]),
       ]);
       if (loc.error) throw falhaNoBanco('Erro ao ler a localidade', loc.error);
       if (servicos.error) throw falhaNoBanco('Erro ao contar os serviços', servicos.error);
+      if (perfis.error) throw falhaNoBanco('Erro ao contar os perfis', perfis.error);
       if (!loc.data) throw new HttpError(404, 'rede.localidadeNaoEncontrada', 'nao_encontrada');
       return {
         importadoEm: loc.data.importado_em ?? null,
         temServicos: (servicos.count ?? 0) > 0,
         // Só se existe (o JSON cifrado nunca é gravado vazio): não precisa decifrar.
         temRegrasNomes: Boolean(loc.data.regras_nomes),
+        ngfwModo: loc.data.ngfw_modo ?? null,
+        temPerfis: (perfis.count ?? 0) > 0,
       };
     },
   },
@@ -221,7 +228,9 @@ export const localidadesActions = {
       }
 
       // O conteúdo do arquivo nunca vai para log nem para o banco: só o que o parser devolve (sem credenciais).
-      const { interfaces, objetos, regras, contagem } = parseFortigateConfig(input.conteudo);
+      const { interfaces, objetos, regras, contagem, ngfwModo, settingsPresente } = parseFortigateConfig(
+        input.conteudo
+      );
       if (interfaces.length === 0 && objetos.length === 0 && regras.length === 0) {
         throw new HttpError(400, 'rede.nadaParaImportar', 'vazio');
       }
@@ -253,16 +262,18 @@ export const localidadesActions = {
         ? cifrarLinha('localidades', { regras_nomes: JSON.stringify(regras) }).regras_nomes
         : null;
 
-      // Uma ida ao banco, numa transação (B12): se algo falhar, nada muda. A função confere que a
+      // Uma ida ao banco, numa transação (B12; importar_config_t1 desde a T1, 017): se algo falhar, nada muda. A função confere que a
       // localidade é desta empresa (404 se não: S3) e mantém os objetos de tarefas ainda abertas (B14).
       const total = await rpc(
-        'importar_config_t0',
+        'importar_config_t1',
         {
           p_empresa: sessao.sub,
           p_localidade: input.localidade,
           p_interfaces: interfacesParaGravar,
           p_objetos: objetosCifrados,
           p_regras_nomes: regrasNomes,
+          // T1: sem `config system settings` no arquivo (ou sem a linha), o padrão do FortiOS (profile-based).
+          p_ngfw_modo: ngfwModo,
         },
         'Erro ao importar o config'
       );
@@ -272,6 +283,8 @@ export const localidadesActions = {
         success: true,
         message: t('rede.importado'),
         contagem,
+        ngfwModo,
+        settingsPresente,
         importadoEm: total.importado_em ?? null,
         objetosDeTarefaMantidos: total.objetos_de_tarefa_mantidos ?? 0,
       };
@@ -362,6 +375,29 @@ export const interfacesActions = {
 /* Objetos                                                             */
 /* ------------------------------------------------------------------ */
 
+/**
+ * T1 fase 3: chamados ainda não concluídos dos objetos pedidos pelo iSendIt (`origem = 'tarefa'`), para o selo
+ * "Pendente – chamado #N". Uma consulta para a lista inteira (sem N+1), só número e status (nada cifrado), e só chamados
+ * da empresa dona (o objeto é dela; o filtro é defesa a mais). Map tarefaId → { tarefaId, numero, status }.
+ */
+async function chamadosPendentes(sessao, objetos) {
+  const ids = [
+    ...new Set(objetos.filter((o) => o.origem === 'tarefa' && o.tarefa_id != null).map((o) => Number(o.tarefa_id))),
+  ];
+  if (!ids.length) return new Map();
+  const { data, error } = await supabase
+    .from('tasks')
+    .select('id, numero, status')
+    .eq('empresa_destino_uuid', empresaDona(sessao))
+    .in('id', ids);
+  if (error) throw falhaNoBanco('Erro ao buscar objetos', error);
+  return new Map(
+    (data ?? [])
+      .filter((t) => t.status !== 'concluido')
+      .map((t) => [Number(t.id), { tarefaId: Number(t.id), numero: t.numero ?? null, status: t.status }])
+  );
+}
+
 export const objetosActions = {
   list: {
     papeis: ['pai', 'filha'],
@@ -376,18 +412,18 @@ export const objetosActions = {
       await exigirLocalidade(sessao, input.localidade);
       let q = supabase
         .from('objetos')
-        .select('id, nome, info, categoria')
+        .select('id, nome, info, categoria, origem, tarefa_id')
         .eq('empresa', empresaDona(sessao))
         .eq('localidade', input.localidade);
       if (input.categorias) q = q.in('categoria', [...new Set(input.categorias)]);
       const { data, error } = await q;
       if (error) throw falhaNoBanco('Erro ao buscar objetos', error);
+      const pendentes = await chamadosPendentes(sessao, data);
       // nome e info cifrados (010); os legados em texto puro passam como estão.
-      return decifrarLinhas('objetos', data).map(({ nome, info, categoria }) => ({
-        nome,
-        info,
-        categoria: categoria ?? 'endereco',
-      }));
+      return decifrarLinhas('objetos', data).map(({ nome, info, categoria, origem, tarefa_id: tarefaId }) => {
+        const pendente = origem === 'tarefa' && tarefaId != null ? pendentes.get(Number(tarefaId)) : undefined;
+        return { nome, info, categoria: categoria ?? 'endereco', ...(pendente ? { pendente } : {}) };
+      });
     },
   },
 };

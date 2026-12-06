@@ -1,0 +1,175 @@
+iSendIt – Entrega T1
+Especificação para desenvolvimento
+Versão base: FortiOS 7.4.11
+Pré-requisito: T0 concluído
+Data: 6 de dezembro de 2026
+(Texto colado pelo Victor no projeto em 06/12/2026, copiado aqui sem alterações de conteúdo.)
+
+1. TXT de importação atualizado
+O TXT de importação deve incluir tudo que já existe no T0 e acrescentar configurações de sistema e perfis de segurança.
+1.1. Comandos de importação
+
+config system console
+    set output standard
+end
+
+show system settings
+show system zone
+show system interface
+show system sdwan
+show firewall address
+show firewall addrgrp
+show firewall service custom
+show firewall service group
+show user local
+show user group
+show firewall policy | grep "set name"
+show firewall profile-group
+show firewall ssl-ssh-profile
+show antivirus profile
+show webfilter profile
+show dnsfilter profile
+show application list
+show ips sensor
+
+config system console
+    set output more
+end
+
+1.2. Regras de importação
+* Importar os objetos e configurações já contemplados no T0.
+* Dos perfis de segurança, guardar apenas o nome (os `edit` de primeiro nível, que vêm entre aspas).
+* Os `edit` internos dos perfis são numéricos e devem ser ignorados.
+* De `system settings`, ler o parâmetro `ngfw-mode`.
+* Caso não exista a linha correspondente no `show`, considerar o padrão `ngfw-mode profile-based`.
+
+2. Criar objeto sem sair da tela da regra
+2.1. Situação atual
+Para solicitar um objeto que não existe, o usuário precisa sair da tela de regra e acessar a funcionalidade Enviar objeto.
+2.2. Comportamento esperado
+* Ao lado dos campos de endereço e de serviço da regra, adicionar um botão Novo objeto.
+* A mensagem de "Objeto não encontrado", implementada no T0, deve abrir esse mesmo painel, em vez de mudar de tela.
+* O botão deve abrir um painel lateral com os mesmos formulários da aba Enviar objeto:
+   * IP/sub-rede; FQDN; MAC; Grupo de endereços; Serviço; Grupo de serviços.
+* O nome digitado na pesquisa deve ser automaticamente preenchido no campo de nome do novo objeto.
+* Os dados já preenchidos na regra devem ser preservados enquanto o painel estiver aberto e depois de fechá-lo.
+* Ao enviar, deve ser criado um chamado de objeto separado, com número próprio, vinculado à regra.
+* O objeto novo já deve poder ser selecionado na regra, com o selo Pendente – chamado #N.
+* Em dispositivos móveis, o painel deve ocupar a tela inteira e disponibilizar um botão para voltar à regra.
+2.3. Critério de aceite
+É possível solicitar uma regra que utiliza um objeto novo sem sair da tela. Ao final, existem dois chamados vinculados: o do objeto e o da regra.
+
+3. Bloqueio por dependência de objeto pendente
+3.1. Problema
+Objetos solicitados pelo iSendIt entram no inventário antes de existirem no firewall.
+Se o analista aplicar o script da regra antes do script do objeto, o firewall recusa a configuração e o script falha.
+3.2. Comportamento esperado
+Uma regra que utiliza qualquer objeto de um chamado ainda não concluído deve ficar bloqueada.
+Enquanto existir uma dependência pendente:
+* O botão de copiar o script deve ficar desabilitado, tanto para a Administradora quanto para o Admin do cliente.
+* Não deve ser possível alterar o status da regra para Concluído.
+* O e-mail de novo chamado não deve incluir o script, apenas o aviso de dependência.
+A mensagem apresentada deve ser:
+Este chamado depende do chamado #N (criação do objeto X), ainda não concluído. Conclua-o antes de aplicar esta regra.
+A mensagem deve conter um link para o chamado #N.
+3.3. Dependências entre objetos
+A dependência também deve funcionar entre objetos.
+Exemplo: um grupo de endereços solicitado que possui um membro pendente deve permanecer bloqueado até que o chamado de criação desse membro seja concluído.
+3.4. Desbloqueio automático
+* Quando o chamado do objeto for concluído, a regra dependente deve ser desbloqueada automaticamente.
+* O responsável pela regra deve receber uma notificação sobre o desbloqueio.
+* No detalhe do chamado, deve ser exibida uma lista de dependências, incluindo o status de cada uma.
+3.5. Validação no backend
+O bloqueio deve ser aplicado também no backend.
+A rota responsável por entregar o script deve recusar a solicitação enquanto existir qualquer dependência em aberto.
+Não deve existir nenhuma forma, pela interface ou pela API, de obter o script de uma regra cuja dependência ainda não tenha sido concluída.
+3.6. Chamado de objeto cancelado
+Atualmente, cancelar um chamado de objeto também remove o objeto do inventário.
+Proposta de comportamento:
+* A regra que dependia do objeto deve passar para o status Aguardando cliente.
+* Deve ser adicionado um comentário automático:
+O objeto X foi cancelado (chamado #N). Escolha outro objeto ou solicite novamente.
+3.7. Critério de aceite
+Não existe forma, pela interface ou pela API, de obter o script de uma regra cuja dependência não tenha sido concluída.
+
+4. Perfis de segurança na regra
+4.1. Nova seção no formulário
+Adicionar uma seção opcional chamada Perfis de segurança no formulário de criação de regra.
+O autocompletar deve ser restrito, exibindo somente os perfis importados da respectiva localidade.
+Os campos disponíveis serão:
+* Modo de inspeção: `flow` (padrão) ou `proxy`.
+* Inspeção SSL/SSH (`ssl-ssh-profile`): obrigatório quando algum perfil de segurança for escolhido. Sugerir `certificate-inspection`.
+* Antivírus: perfil de antivírus.
+* Web Filter: perfil de filtragem web.
+* DNS Filter: perfil de filtragem DNS.
+* Application Control: perfil de controle de aplicações.
+* IPS: perfil de prevenção de intrusão.
+* Profile Group: alternativa à seleção individual dos perfis.
+O usuário deve poder escolher entre utilizar perfis individuais ou um Profile Group.
+4.2. Script gerado
+Quando forem selecionados perfis individuais, o script deverá seguir esta estrutura:
+
+set utm-status enable
+set inspection-mode flow
+set ssl-ssh-profile "certificate-inspection"
+set av-profile "<perfil>"
+set webfilter-profile "<perfil>"
+set dnsfilter-profile "<perfil>"
+set application-list "<perfil>"
+set ips-sensor "<perfil>"
+
+Somente as linhas correspondentes aos perfis efetivamente selecionados devem ser incluídas no script.
+4.3. Script com Profile Group
+Quando for selecionado um Profile Group, o script deverá seguir esta estrutura:
+
+set utm-status enable
+set profile-type group
+set profile-group "<grupo>"
+
+4.4. Regras de validação
+* Incluir no script somente as linhas dos perfis escolhidos.
+* Perfis de antivírus e Web Filter que possuam `set feature-set proxy` devem aparecer somente quando o modo de inspeção selecionado for `proxy`.
+* Quando não existir essa linha no comando `show`, considerar que o perfil é `flow` e pode ser utilizado nos dois modos.
+* Perfis de segurança só podem ser utilizados em regras com ação `accept`.
+* Se `ngfw-mode` estiver configurado como `policy-based`, a seção deve ficar indisponível.
+Nesse último caso, apresentar o aviso:
+Este firewall está em modo NGFW policy-based. Perfis de segurança por regra ainda não são suportados.
+
+5. Testes
+Criar testes unitários para validar os seguintes cenários:
+5.1. Importação
+* Importação de perfis de segurança e `system settings`.
+* Importação com e sem a linha de configuração de `ngfw-mode`.
+* Aplicação do valor padrão `profile-based` quando a configuração de `ngfw-mode` estiver ausente.
+* Importação dos nomes dos perfis, ignorando os `edit` internos numéricos.
+5.2. Criação de objetos pelo painel lateral
+* Abertura do painel lateral pela opção Novo objeto.
+* Abertura do painel pela mensagem "Objeto não encontrado".
+* Preenchimento automático do nome pesquisado.
+* Preservação dos dados preenchidos na regra.
+* Criação de dois chamados vinculados: um para o objeto e outro para a regra.
+* Seleção do objeto recém-criado na regra, com o selo de chamado pendente.
+5.3. Dependências entre chamados
+* Bloqueio da cópia do script quando existir uma dependência aberta.
+* Bloqueio da alteração do status para Concluído.
+* Bloqueio da disponibilização do script pela API.
+* Ausência do script no e-mail de novo chamado quando existir dependência pendente.
+* Exibição correta da mensagem de dependência e do link para o chamado relacionado.
+* Desbloqueio automático da regra após a conclusão do chamado do objeto.
+* Envio de notificação ao responsável pela regra após o desbloqueio.
+* Bloqueio de dependências em cadeia, como um grupo que possui um membro pendente.
+* Comportamento de uma regra cujo objeto dependente foi cancelado.
+5.4. Perfis de segurança
+* Filtro de perfis disponíveis conforme a localidade.
+* Filtro de perfis `flow` e `proxy` conforme o modo de inspeção.
+* Obrigatoriedade de SSL/SSH quando algum perfil de segurança for selecionado.
+* Utilização do `certificate-inspection` como sugestão padrão.
+* Inclusão somente dos perfis selecionados no script.
+* Geração correta do script com perfis individuais.
+* Geração correta do script com Profile Group.
+* Impedimento de utilização de perfis em regras com ação diferente de `accept`.
+* Indisponibilidade da seção quando `ngfw-mode` estiver configurado como `policy-based`.
+
+6. Fora do escopo desta entrega
+* Modo NGFW `policy-based` para utilização de perfis de segurança por regra.
+* Criação de perfis de segurança pelo iSendIt (somente utilização de perfis existentes).

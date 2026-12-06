@@ -7,6 +7,7 @@ import { CommandEmpty, CommandGroup, CommandItem, CommandList } from '@/componen
 import { Popover, PopoverAnchor, PopoverContent } from '@/components/ui/popover';
 import { cn } from '@/lib/utils';
 import { mergeTokens, resolvedorDeNomes, splitTokens } from './chips';
+import { PendenteBadge } from './pendente-badge';
 
 const MAX_SUGGESTIONS = 50;
 const CREATE_VALUE = '__isendit_criar__';
@@ -18,7 +19,8 @@ const identity = (x) => x;
  * - value / onChange: lista de strings (nomes).
  * - inputValue / onInputValueChange: texto ainda não transformado em chip. Controlado pelo pai
  *   para que o submit também aproveite o que ficou digitado (ver `finalTokens`).
- * - suggestions: [{ nome, info, grupo? }]; `info` aparece como texto secundário; `grupo` mostra o selo "Grupo".
+ * - suggestions: [{ nome, info, grupo?, pendente? }]; `info` aparece como texto secundário; `grupo` mostra o selo "Grupo";
+ *   `pendente` (T1 fase 3) mostra o selo "Pendente – chamado #N" na sugestão e no chip selecionado.
  * - filter(suggestion): esconde sugestões (ex.: objetos com `set macaddr` no destino).
  * - transform(token): aplicado a cada chip novo (ex.: maiúsculas nas portas).
  * - allowFreeText: false = só aceita nomes que existem em `suggestions` (T0: o que entra é o nome do inventário; digitar
@@ -72,6 +74,11 @@ export function ChipsInput({
   );
 
   const selected = useMemo(() => new Set(value), [value]);
+  // Chamado pendente de cada nome (T1 fase 3): o chip selecionado também mostra o selo.
+  const pendentes = useMemo(
+    () => new Map(suggestions.filter((s) => s?.pendente).map((s) => [s.nome, s.pendente])),
+    [suggestions]
+  );
   const query = text.trim().toLowerCase();
   const matches = useMemo(() => {
     const list = options.filter(
@@ -167,6 +174,7 @@ export function ChipsInput({
                   <span className="truncate" title={chip}>
                     {chip}
                   </span>
+                  <PendenteBadge pendente={pendentes.get(chip)} className="h-5 px-1.5 text-[11px]" />
                   <button
                     type="button"
                     onClick={(e) => {
@@ -248,6 +256,7 @@ export function ChipsInput({
                             <span className="truncate">{o.nome}</span>
                             {o.info && <span className="truncate text-xs text-muted-foreground">{o.info}</span>}
                           </div>
+                          <PendenteBadge pendente={o.pendente} estatico className="shrink-0" />
                           {o.grupo && (
                             <Badge variant="outline" className="shrink-0 font-normal text-muted-foreground">
                               <Boxes aria-hidden="true" />

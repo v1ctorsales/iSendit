@@ -35,6 +35,14 @@ export const CONTAGEM_IMPORT = [
   'usuarios',
   'gruposUsuario',
   'regras',
+  // T1: perfis de segurança.
+  'gruposPerfis',
+  'perfisSsl',
+  'perfisAv',
+  'perfisWeb',
+  'perfisDns',
+  'perfisApp',
+  'perfisIps',
 ];
 
 const ENDPOINT = { localidades: 'localidades', interfaces: 'interfaces' };
@@ -214,6 +222,9 @@ export function useImportarConfig() {
       return {
         contagem,
         importadoEm: data.importadoEm ?? null,
+        // T1: modo NGFW lido do arquivo e se `config system settings` veio nele.
+        ngfwModo: data.ngfwModo ?? null,
+        settingsPresente: data.settingsPresente !== false,
         objetosDeTarefaMantidos: Number(data.objetosDeTarefaMantidos) || 0,
       };
     },

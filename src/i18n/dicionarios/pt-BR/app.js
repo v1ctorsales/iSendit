@@ -251,6 +251,17 @@ export default {
       deny: 'Negar (deny)',
     },
     // Campos dos objetos da T0 fase 3 no detalhe do chamado.
+    detalhePerfis: {
+      titulo: 'Perfis de segurança',
+      individuais: 'Perfis individuais · inspeção {inspecao}',
+      grupo: 'Profile Group',
+      ssl: 'Inspeção SSL/SSH',
+      av: 'Antivírus',
+      web: 'Web Filter',
+      dns: 'DNS Filter',
+      app: 'Application Control',
+      ips: 'IPS',
+    },
     detalheObjeto: {
       macs: 'Endereços MAC',
       portasDestino: 'Portas de destino',
@@ -289,6 +300,8 @@ export default {
       mudouStatusPara: 'para',
       definiuStatus: '{empresa} mudou o status para',
       automatico: 'Status alterado automaticamente para Em andamento após a resposta do cliente.',
+      automaticoAguardando:
+        'Status alterado automaticamente para Aguardando cliente: um objeto de que este chamado depende foi cancelado.',
       enviando: 'Enviando…',
       naoEnviada: 'Não enviada',
       tentarDeNovo: 'Tentar de novo',
@@ -311,6 +324,31 @@ export default {
       copiadoRotulo: 'Script copiado',
       erroCopiar: 'Não foi possível copiar o script',
       rotulo: 'Script FortiOS',
+    },
+    // T1 fase 2: bloqueio por dependência de objeto pendente.
+    dependencias: {
+      bloqueado: 'Bloqueado',
+      bloqueadoAjuda: 'Bloqueado: depende de um chamado de objeto ainda não concluído.',
+      titulo: 'Chamado bloqueado',
+      pendente:
+        'Este chamado depende do chamado {chamado} (criação do objeto {objeto}), ainda não concluído. Conclua-o antes de aplicar {alvo}.',
+      cancelada: 'O objeto {objeto} foi cancelado (chamado {chamado}). Escolha outro objeto ou solicite novamente.',
+      alvoRegra: 'esta regra',
+      alvoGrupo: 'este grupo',
+      scriptBloqueado: 'O script fica disponível quando as dependências forem concluídas.',
+      copiarBloqueado: 'Cópia bloqueada: conclua as dependências antes de aplicar o script.',
+      concluirBloqueado: 'Concluído fica disponível quando as dependências forem concluídas.',
+      listaDependencias: 'Dependências',
+      listaDependentes: 'Chamados que dependem deste',
+      listaDependentesAjuda: 'Ficam bloqueados até este chamado ser concluído.',
+      semNumero: 'sem número',
+      abrir: 'Abrir o chamado {chamado}',
+      evento: {
+        cancelada: 'O objeto {objeto} foi cancelado (chamado {chamado}). Escolha outro objeto ou solicite novamente.',
+        religada: 'O objeto {objeto} foi pedido de novo (chamado {chamado}): este chamado passou a depender dele.',
+        desbloqueada:
+          'O chamado {chamado} (criação do objeto {objeto}) foi concluído: este chamado não depende mais de nenhum chamado pendente.',
+      },
     },
   },
 
@@ -358,6 +396,29 @@ export default {
       remover: 'Remover {item}',
       naoEncontrado: 'Não encontrado nesta localidade: {itens}',
       grupo: 'Grupo',
+    },
+    // T1 fase 3: objeto pedido pelo iSendIt, com o chamado ainda não concluído.
+    pendente: {
+      selo: 'Pendente – chamado #{numero}',
+      seloSemNumero: 'Pendente – chamado',
+      dica: 'A regra ficará bloqueada até este chamado ser concluído.',
+    },
+    // T1 fase 3: painel Novo objeto, aberto do formulário de regra.
+    novoObjeto: {
+      titulo: 'Novo objeto',
+      descricao: 'Pedido de criação em {localidade}. O objeto vira um chamado próprio; a regra continua como está.',
+      voltar: 'Voltar à regra',
+      enviado: 'Objeto enviado.',
+      enviadoNumero: 'Objeto enviado: chamado #{numero}',
+      naoCabe: {
+        endereco: 'Objeto criado. Ele já pode ser escolhido no campo Endereço.',
+        enderecoOrigem: 'Objeto criado. Ele já pode ser escolhido no campo Endereço de origem.',
+        servico: 'Objeto criado. Ele já pode ser escolhido no campo Serviço.',
+      },
+      descartarTitulo: 'Descartar o novo objeto?',
+      descartarTexto: 'O que foi preenchido no novo objeto será perdido. A regra não muda.',
+      continuar: 'Continuar editando',
+      descartar: 'Descartar',
     },
     regra: {
       titulo: 'Enviar regra de firewall',
@@ -408,8 +469,16 @@ export default {
         chamado: 'Já existe um chamado em aberto pedindo uma regra com este nome.',
       },
       // Inventário (T0 fase 2): só entra o que existe no firewall.
-      objetoNaoEncontrado: 'Objeto não encontrado. Para usá-lo, solicite a criação em Enviar objeto.',
-      abrirEnviarObjeto: 'Abrir Enviar objeto',
+      objetoNaoEncontrado: 'Objeto não encontrado. Para usá-lo, solicite a criação sem sair da regra.',
+      // T1 fase 3: painel Novo objeto.
+      abrirNovoObjeto: 'Criar novo objeto',
+      novoObjeto: 'Novo objeto',
+      novoObjetoAria: 'Novo objeto para {campo}',
+      campoNovoObjeto: {
+        origem: 'o endereço de origem',
+        destino: 'o endereço de destino',
+        portas: 'o serviço',
+      },
       solicitarCriacao: 'Não existe no inventário?',
       naoEncontradoInventario: 'Não encontrado no inventário desta localidade.',
       naoEncontrados: 'Não encontrado no inventário desta localidade: {itens}.',
@@ -421,6 +490,9 @@ export default {
       obsPlaceholder: 'Ex.: aplicar fora do horário comercial',
       enviada: 'Regra de firewall enviada!',
       enviadaNumero: 'Chamado #{numero} enviado!',
+      enviadaBloqueada: 'Regra enviada (#{numero}). Ela fica bloqueada até o chamado {chamados} ser concluído.',
+      enviadaBloqueadaVarias:
+        'Regra enviada (#{numero}). Ela fica bloqueada até os chamados {chamados} serem concluídos.',
       // "Falta:" e resumo da barra de envio
       faltam: {
         localidade: 'localidade',
@@ -432,18 +504,65 @@ export default {
         nome: 'nome da regra',
         corrigir: 'item não encontrado',
         nomeRepetido: 'nome da regra repetido',
+        perfis: {
+          ssl: 'inspeção SSL/SSH',
+          alemDoSsl: 'um perfil além do SSL/SSH',
+          grupo: 'Profile Group',
+        },
       },
       resumoObjetos: { one: '1 objeto', other: '{n} objetos' },
       resumoServicos: { one: '1 serviço', other: '{n} serviços' },
       resumoPermitir: 'Permitir',
       resumoPermitirNat: 'Permitir com NAT',
       resumoNegar: 'Negar',
+      // T1: seção "Perfis de segurança".
+      perfis: {
+        titulo: 'Perfis de segurança',
+        descricao: 'Opcional. Só os perfis importados desta localidade.',
+        usar: 'Usar perfis de segurança',
+        usarAjuda: 'Antivírus, Web Filter, DNS Filter, Application Control e IPS nesta regra.',
+        tipo: 'Como aplicar',
+        individuais: 'Perfis individuais',
+        grupo: 'Profile Group',
+        grupoAjuda: 'O Profile Group já traz a inspeção SSL/SSH e os perfis dele.',
+        inspecao: 'Modo de inspeção',
+        inspecaoAjuda: 'Perfis de antivírus e Web Filter do tipo proxy só aparecem no modo proxy.',
+        proxyLimpos: 'No modo flow não dá para usar perfis proxy: {itens} foi limpo.',
+        campos: {
+          ssl: 'Inspeção SSL/SSH',
+          av: 'Antivírus',
+          web: 'Web Filter',
+          dns: 'DNS Filter',
+          app: 'Application Control',
+          ips: 'IPS',
+          grupo: 'Profile Group',
+        },
+        escolha: 'Escolha um perfil',
+        nenhum: 'Nenhum',
+        nenhumNoInventario: 'Nenhum perfil desta categoria no inventário desta localidade.',
+        soPermitir: 'Perfis de segurança só valem para regras com a ação Permitir.',
+        policyBased:
+          'Este firewall está em modo NGFW policy-based. Perfis de segurança por regra ainda não são suportados.',
+        reimportar: 'Reimporte esta localidade com os comandos novos para usar perfis de segurança.',
+        erros: {
+          ssl: 'Escolha a inspeção SSL/SSH.',
+          alemDoSsl:
+            'Escolha ao menos um perfil além da inspeção SSL/SSH: antivírus, Web Filter, DNS Filter, Application Control ou IPS.',
+          grupo: 'Escolha o Profile Group.',
+        },
+        resumoIndividuais: {
+          one: '1 perfil ({inspecao})',
+          other: '{n} perfis ({inspecao})',
+        },
+        resumoGrupo: 'Profile Group {grupo}',
+      },
     },
     objeto: {
       titulo: 'Enviar objeto',
       descricao:
         'Crie um endereço (IP, FQDN ou MAC), um grupo de endereços, um serviço ou um grupo de serviços no firewall da sua administradora.',
       tipoELocalidade: 'Tipo e localidade',
+      localidadeFixa: 'O objeto é criado na mesma localidade da regra.',
       tipo: 'Tipo',
       grupos: { enderecos: 'Endereços', servicos: 'Serviços' },
       tipos: {
@@ -789,6 +908,12 @@ export default {
       configurarInterfaces: 'Configurar interfaces e importar',
       semFilha: 'Sem cliente',
       painelFilha: 'Cliente: {filha}',
+      ngfw: {
+        rotulo: 'Modo NGFW:',
+        desconhecido: 'ainda não lido',
+        policyBased: 'perfis de segurança por regra ainda não são suportados',
+        reimportar: 'reimporte com os comandos novos para liberar os perfis de segurança',
+      },
       reimportarAviso:
         'Novas regras estão bloqueadas nesta localidade até ela ser importada com os comandos novos (serviços, usuários e nomes de regras).',
       reimportarBotao: 'Importar',
@@ -847,7 +972,7 @@ export default {
     },
     importar: {
       descricao:
-        'Lê da saída do console as zonas e zonas SD-WAN (com as interfaces membro), as interfaces (com alias), os endereços (inclusive MAC) e grupos de endereço, os serviços e grupos de serviço, os usuários locais e grupos de usuário e os nomes das regras de firewall, e grava tudo na localidade.',
+        'Lê da saída do console o modo NGFW, as zonas e zonas SD-WAN (com as interfaces membro), as interfaces (com alias), os endereços (inclusive MAC) e grupos de endereço, os serviços e grupos de serviço, os usuários locais e grupos de usuário, os nomes das regras de firewall e os nomes dos perfis de segurança, e grava tudo na localidade.',
       privacidade:
         'Senhas e outras credenciais não são lidas nem guardadas: dos usuários, só o nome, o tipo e os membros dos grupos. O arquivo também não é guardado.',
       ultimaImportacao: 'Última importação: {data}.',
@@ -863,7 +988,21 @@ export default {
         usuarios: 'Usuários',
         gruposUsuario: 'Grupos de usuário',
         regras: 'Nomes de regras',
+        gruposPerfis: 'Profile Groups',
+        perfisSsl: 'Perfis SSL/SSH',
+        perfisAv: 'Perfis de antivírus',
+        perfisWeb: 'Perfis de Web Filter',
+        perfisDns: 'Perfis de DNS Filter',
+        perfisApp: 'Application Control',
+        perfisIps: 'Sensores IPS',
       },
+      ngfwModo: 'Modo NGFW: {modo}.',
+      ngfwModos: {
+        'profile-based': 'profile-based',
+        'policy-based': 'policy-based (perfis de segurança por regra ainda não são suportados)',
+      },
+      semSettings:
+        'O arquivo não trouxe "show system settings": o modo NGFW foi considerado profile-based (o padrão do FortiGate). Confira se o arquivo foi gerado com os comandos atualizados.',
       confiraComandos:
         'O arquivo não trouxe serviços ou nomes de regras. Confira se o arquivo foi gerado com os comandos atualizados (em "Como exportar do FortiGate").',
       comoExportar: 'Como exportar do FortiGate',
@@ -876,7 +1015,7 @@ export default {
       importado: '{arquivo} importado. As interfaces e os objetos de {localidade} foram substituídos.',
       substituiTitulo: 'A importação substitui os dados atuais.',
       substituiTexto:
-        'Todas as interfaces e todos os objetos (endereços, serviços e usuários) cadastrados em {localidade} serão apagados e trocados pelos do arquivo.',
+        'Todas as interfaces e todos os objetos (endereços, serviços, usuários e perfis de segurança) cadastrados em {localidade} serão apagados e trocados pelos do arquivo.',
       arraste: 'Arraste o arquivo .txt aqui',
       cliqueEscolher: 'ou clique para escolher',
       naoTxt: '"{arquivo}" não é um arquivo .txt. Selecione a saída do console salva em .txt.',

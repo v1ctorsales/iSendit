@@ -25,7 +25,7 @@ guarda só a sessão. O único `fetch` é o de `src/lib/api.js`.
 | `src/features/conta/queries.js` | `useMe()` (`account/me`, 5 min; inclui `idioma`, `emailMensagens`, `filhas[].uuid/email/localidades` da Pai e `localidades` da Filha), `useSemLocalidadesTexto()` |
 | `src/features/conta/mutations.js` | `useAtualizarPreferencias()` (idioma da empresa), `useAtualizarEmailMensagens()` (avisos por e-mail, otimista), fluxos de senha, `useCadastrar()` (`account/signup`, 013) |
 | `src/lib/conta.js` | estado da conta (013): `normalizarConta`, `DIAS_AVISO_TESTE`, o cartão de primeiros passos no `localStorage` |
-| `src/features/rede/hooks.js` | `useLocalidades`, `useInterfacesCadastradas` (`[{ nome, tipo, membros }]`, T0), `useInterfaces` (+ `any`; `virtual-wan-link` só se importada/cadastrada, T0 fase 2), `useObjetos` (5 min; `[{ nome, info, categoria }]`), `useInventarioStatus` (T0: `{ importadoEm, temServicos, temRegrasNomes }`), `usePrefetchLocalidade` |
+| `src/features/rede/hooks.js` | `useLocalidades`, `useInterfacesCadastradas` (`[{ nome, tipo, membros }]`, T0), `useInterfaces` (+ `any`; `virtual-wan-link` só se importada/cadastrada, T0 fase 2), `useObjetos` (5 min; `[{ nome, info, categoria }]`), `useInventarioStatus` (T0: `{ importadoEm, temServicos, temRegrasNomes }`; T1: `ngfwModo`, `temPerfis`), `usePrefetchLocalidade` |
 | `src/features/rede/mutations.js` | `useCriarItem(type)` (localidades exigem `filha`), `useAtualizarLocalidade()` (nome + Filha, otimista), `useRenomearItem(type)`, `useExcluirItem(type)` (`type` = `localidades` ou `interfaces`), `useImportarConfig` (T0: devolve `contagem` por categoria, `importadoEm` e `objetosDeTarefaMantidos`; `CONTAGEM_IMPORT` = a ordem do resumo), `erroDeCampo`, `IMPORT_MAX_BYTES` |
 | `src/features/clientes/queries.js` | `useClientes()` (`account/listClientes`, 5 min, só a Administradora) |
 | `src/features/clientes/mutations.js` | `useCriarCliente`, `useAtualizarCliente` (otimista no nome), `useReenviarConvite`, `useExcluirCliente`, `erroDeCampoCliente` |
@@ -34,7 +34,7 @@ guarda só a sessão. O único `fetch` é o de `src/lib/api.js`.
 | `src/features/usuarios/regras.js` | `MAX_NOME_USUARIO`, `PERFIS`, `iniciais`, `tempoRelativo` |
 | `src/features/clientes/regras.js` | limites (nome 100, e-mail 254), `emailValido`, `STATUS_CLIENTE`, `FILTROS_STATUS` |
 | `src/features/tarefas/queries.js` | `useTarefas({ status, busca, responsavel })` (`useInfiniteQuery`), `useTarefa(id, resumo)`, `useConversa(taskId)` (`useInfiniteQuery` para trás, 15 s), `usePrefetchTarefa`, `useResponsaveis()` (015, 5 min), `useVerificarNome({ localidade, espaco, nome })` (T0 fase 2 e 3: `regra`, `endereco`, `servico`; 300 ms de debounce) |
-| `src/features/tarefas/mutations.js` | `useAtualizarStatus` (otimista, com `comentario`), `useEnviarMensagem`, `useMarcarLida`, `useCriarRegra`, `useCriarObjeto`, `useDefinirResponsavel` (015, otimista, toast com Desfazer) |
+| `src/features/tarefas/mutations.js` | `useAtualizarStatus` (otimista, com `comentario`), `useEnviarMensagem`, `useMarcarLida`, `useCriarRegra`, `useCriarObjeto` (T1 fase 3: põe o objeto novo, com `pendente`, na lista de objetos em cache), `useDefinirResponsavel` (015, otimista, toast com Desfazer) |
 
 ### Chaves
 
@@ -54,7 +54,7 @@ nenhum dado da conta anterior aparece, nem por um instante.
 | `['empresa', uuid, 'localidades']` | Pai: `[{ nome, filha: { uuid, nome } \| null }]`; Filha: `[{ nome }]` (só as dela) | 5 min |
 | `['empresa', uuid, 'interfaces', localidade]` | `[{ nome, tipo, membros }]` (sem as extras) | 5 min |
 | `['empresa', uuid, 'inventario', localidade]` | `localidades.inventarioStatus` (`{ importadoEm, temServicos, temRegrasNomes }`, T0) | 5 min |
-| `['empresa', uuid, 'objetos', localidade]` | `[{ nome, info, categoria }]` | 5 min |
+| `['empresa', uuid, 'objetos', localidade]` | `[{ nome, info, categoria, pendente? }]` (`pendente`: `{ tarefaId, numero, status }`, T1 fase 3) | 5 min |
 | `['empresa', uuid, 'nomes', localidade, espaco, nome]` | `tasks.verificarNome` (`{ livre, motivo? }`, T0 fase 2; `nome` em minúsculas e sem espaços nas pontas) | 30 s |
 
 Prefixos para invalidar em grupo: `chaves.tarefas(uuid)` (todas as listas, filtros e páginas), `chaves.tarefa(uuid)`
@@ -83,12 +83,12 @@ de rede sejam da Pai (o servidor decide pelo token).
 | importar config | | interfaces, objetos e inventário (`inventarioStatus`) da localidade |
 | salvar preferências (idioma) | `me.idioma` | `me` |
 | avisos por e-mail (Preferências > Notificações) | **otimista**: `me.emailMensagens`; rollback + toast | `me` |
-| mudar status (Pai e, desde a 014, Admin do cliente, pelo diálogo com comentário) | **otimista**: a linha em todas as listas em cache, as contagens dos chips e o detalhe; rollback + toast se falhar (o texto fica no diálogo) | todas as listas (contagens refeitas no servidor), o detalhe e a conversa do chamado; `cancelado` também invalida os objetos (o objeto da tarefa sai do inventário) |
+| mudar status (Pai e, desde a 014, Admin do cliente, pelo diálogo com comentário) | **otimista**: a linha em todas as listas em cache, as contagens dos chips e o detalhe; rollback + toast se falhar (o texto fica no diálogo) | todas as listas (contagens refeitas no servidor), o detalhe e a conversa do chamado; `cancelado` também invalida os objetos (o objeto da tarefa sai do inventário). T1 fase 2: com `concluido`, `cancelado` ou saindo de `concluido`, **todos** os detalhes e conversas (os dependentes mudam) |
 | enviar mensagem | o evento entra na conversa em cache (a bolha "enviando" e o "Não enviada · Tentar de novo" ficam no componente) | a conversa; se o servidor mudou o status (Cliente respondeu `aguardando_cliente`): listas e detalhe |
 | definir / tirar o responsável (015) | **otimista**: `responsavel` da linha em todas as listas em cache e do detalhe; rollback + toast. Sucesso: toast "Responsável alterado." com **Desfazer** (a mesma mutation com o anterior) | todas as listas (filtro e contagens), o detalhe e a conversa (evento novo) |
 | marcar conversa como lida | `naoLida = false` na linha em todas as listas em cache | |
-| criar regra (Filha) | | listas de tarefas e as verificações de nome (`nomes`). Em **404** (a localidade deixou de ser da Filha): localidades, interfaces e objetos, e o formulário limpa só a localidade. Em 409 `nome_duplicado`: `nomes`; em 409 `inventario_desatualizado` ou 400 `objeto_inexistente`: inventário, objetos e interfaces da localidade |
-| criar objeto (Filha) | | listas de tarefas; objetos da localidade; as verificações de nome (`nomes`). Em **404**: como na regra; em 409 `nome_duplicado`: `nomes`; em 400 `objeto_inexistente`: objetos da localidade |
+| criar regra (Filha) | | listas de tarefas e as verificações de nome (`nomes`); com `dependencias` na resposta (T1 fase 3), também todos os detalhes (o chamado do objeto ganha o dependente). Em **404** (a localidade deixou de ser da Filha): localidades, interfaces e objetos, e o formulário limpa só a localidade. Em 409 `nome_duplicado`: `nomes`; em 409 `inventario_desatualizado`, 400 `objeto_inexistente` e (T1) 400 `perfis_indisponiveis`/`perfil_proxy`: inventário, objetos e interfaces da localidade |
+| criar objeto (Filha) | o objeto entra na lista de objetos da localidade com `pendente` (T1 fase 3: o painel Novo objeto o seleciona com o selo antes da volta do servidor) | listas de tarefas; todos os detalhes e conversas (religação, T1 fase 2); objetos da localidade; as verificações de nome (`nomes`). Em **404**: como na regra; em 409 `nome_duplicado`: `nomes`; em 400 `objeto_inexistente`: objetos da localidade |
 
 ### Comportamentos
 
@@ -180,14 +180,50 @@ de rede sejam da Pai (o servidor decide pelo token).
   serviço `servico`/`grupo_servico`, usuários, grupos de usuários). `ChipsInput` com `allowFreeText={false}`: digitar filtra sem
   diferenciar maiúsculas e entra o nome do inventário (`resolvedorDeNomes`); colar "a, b, c" adiciona os que existem e o resto fica
   no campo com o aviso (envio bloqueado até corrigir). Grupos com o selo "Grupo"; serviços com o `info` (`TCP 443`). Sem MAIÚSCULAS.
-  Pesquisa sem resultado: endereço/serviço mostram "Objeto não encontrado…" com **Abrir Enviar objeto** (aba nova,
+  Pesquisa sem resultado: endereço/serviço mostram "Objeto não encontrado…" com **Abrir Enviar objeto** (até a T1 fase 3; agora **Criar novo objeto**, que abre o painel Novo objeto; antes era aba nova,
   `/objetos?localidade=&tipo=ip|servico&nome=`, que a página Enviar objeto lê; tipo desconhecido = IP); o mesmo link aparece abaixo
   do campo (alcançável pelo teclado). Usuário, grupo e interface: "Não encontrado no inventário desta localidade.". Os objetos e o
   `inventarioStatus` voltam ao focar a janela (`refetchOnWindowFocus: 'always'`). Interfaces: `any` + as da localidade; zonas com
   o selo (`InterfaceBadge estatico`) e os membros como texto secundário (a pesquisa acha pelo membro). Nome: contador 0/35 e
   `useVerificarNome` (mensagem no campo, envio bloqueado). `temServicos = false`: aviso âmbar e envio desabilitado; no painel da
   localidade (Administradora), o aviso com "Importar".
-- **Enviar objeto (T0 fase 3)** (`objetos/enviar-objeto-page.jsx`): seis tipos em dois grupos de `ToggleGroup` (uma escolha
+- **Perfis de segurança na regra (T1 fase 1)** (`regras/perfis-secao.jsx`, lógica pura em `src/lib/perfis.js`, testada): seção
+  depois de Serviço com um Switch "Usar perfis de segurança" (desligada). Perfis individuais (ToggleGroup flow/proxy; Combobox
+  restrito ao inventário para SSL/SSH, obrigatório e pré-selecionado com `certificate-inspection` se existir, e AV, Web Filter,
+  DNS Filter, Application Control, IPS com "Nenhum") ou Profile Group (um Combobox). AV/Web `proxy` (selo "proxy") só no modo proxy
+  (`perfisDisponiveis`); trocar para flow limpa o proxy escolhido com aviso (`trocarInspecao`). Negar: seção fechada com a linha
+  "só valem para Permitir" e os valores limpos no reducer. `situacaoDosPerfis(inventarioStatus)`: `policy_based` (aviso da
+  especificação) ou `reimportar` (`ngfwModo` null ou nenhum perfil importado); nos dois, a regra segue sem perfis. As faltas
+  (SSL, um perfil além do SSL, grupo) entram no "Falta:" e focam o campo. Resumo do envio: "N perfis (flow)" ou "Profile Group X".
+  Detalhe do chamado: "Perfis de segurança" (individuais + inspeção) e cada perfil, ou o Profile Group. Importação: contagens das
+  7 categorias novas, "Modo NGFW: …" e o aviso sem `system settings`; painel da localidade: linha "Modo NGFW".
+- **Dependência de objeto pendente (T1 fase 2)** (`tarefas/dependencias.js`, frases puras testadas nos dois idiomas;
+  `components/dependencias.jsx`): lista com **cadeado** (`Lock` âmbar, motivo no `title` e para leitor de tela) nos itens
+  `bloqueado`. No detalhe, aviso âmbar no topo para todos ("Este chamado depende do chamado **#N** (criação do objeto **X**)…",
+  cancelada: "O objeto **X** foi cancelado (chamado **#N**)…"; `#N` é link para `/tarefas?chamado=<id>`; grupos dizem "este
+  grupo"); Administradora e Admin do cliente veem, no lugar do script, o bloco escuro com o motivo e o **Copiar desabilitado**
+  (tooltip + `aria-describedby`); no `StatusSelect`, **Concluído** desabilitado com o motivo. Listas **Dependências** e, no
+  chamado de objeto, **Chamados que dependem deste**, com `StatusBadge` e link. Conversa: eventos `dependencia` (`cancelada`,
+  `religada`, `desbloqueada`) numa linha centralizada com o link; o automático para `aguardando_cliente` tem frase própria.
+  Mudar o status para `concluido`/`cancelado` (ou sair de `concluido`) e criar objeto invalidam **todos** os detalhes e conversas
+  em cache (os dependentes mudam); 409 `dependencia_pendente` faz o rollback otimista com o toast.
+- **Novo objeto sem sair da regra (T1 fase 3)** (`regras/novo-objeto-painel.jsx`, lógica pura em `regras/novo-objeto.js`,
+  testada): botão **Novo objeto** (só ícone no celular, `aria-label` com o campo) ao lado de Endereço de origem, Endereço de
+  destino e Serviço; "Criar novo objeto" na mensagem "Objeto não encontrado" e abaixo do campo (alcançável pelo teclado) abrem
+  o mesmo painel (o link da T0 para Enviar objeto em aba nova saiu). Sheet à direita (`sm:max-w-xl`), tela cheia no celular com
+  **Voltar à regra**; foco no título ao abrir, Esc fecha, fechar com alterações pede "Descartar o novo objeto?"; o foco volta a
+  quem abriu (ou ao campo, depois de enviar). O conteúdo é o `ObjetoForm` (`objetos/objeto-form.jsx`, o mesmo da página Enviar
+  objeto) com `variante="painel"`, `localidadeFixa` (a da regra, só leitura), o tipo sugerido pelo campo e o nome da pesquisa.
+  O painel fica **fora** do `<form>` da regra (o submit dele subiria pelo portal) e tem estado próprio: a regra não muda. Enviado:
+  toast "Objeto enviado: chamado #N" e o objeto entra selecionado no campo (`selecionarNoCampo`) se o tipo couber (`cabeNoCampo`,
+  `src/lib/inventario.js`), senão o toast diz em que campo escolher. Regra enviada com dependência: "Regra enviada (#M). Ela fica
+  bloqueada até o chamado #N ser concluído.".
+- **Selo "Pendente – chamado #N"** (`components/forms/pendente-badge.jsx`, âmbar, `Clock`): em toda sugestão e chip do
+  `ChipsInput` cujo objeto tem `pendente` (`sugestoesDoCampo` repassa): endereços, serviço e membros de grupo. Na sugestão,
+  estático (dica no `title` e para leitor de tela); no chip, botão com tooltip "A regra ficará bloqueada até este chamado ser
+  concluído." (mouse, foco e toque).
+- **Enviar objeto (T0 fase 3)** (`objetos/enviar-objeto-page.jsx`, que desde a T1 fase 3 só lê a URL e mostra o toast; o
+  formulário é o `ObjetoForm`): seis tipos em dois grupos de `ToggleGroup` (uma escolha
   só): **Endereços** (IP / Subnet, FQDN, MAC, Grupo; 2 colunas no celular, 4 a partir de `sm`) e **Serviços** (Serviço, Grupo).
   Trocar de tipo mantém nome, localidade, comentário e observação; entre grupo de endereços e grupo de serviços, limpa os membros.
   Lê `?localidade=&tipo=&nome=` (o link da regra). Nome: contador 0/79 e `useVerificarNome` com o espaço do tipo (`endereco` ou

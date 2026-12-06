@@ -44,7 +44,49 @@ export function cleanAlias(str) {
 
 const linhas = (...partes) => partes.filter((l) => l !== null && l !== undefined && l !== false).join('\n');
 
-/** Script "config firewall policy". `interfaceOrigem`/`interfaceDestino` já sem alias. */
+/**
+ * Campos dos perfis individuais (T1), na ordem da especificação: chave em `perfis` → comando do FortiOS.
+ */
+export const LINHAS_DE_PERFIL = Object.freeze([
+  ['ssl', 'ssl-ssh-profile'],
+  ['av', 'av-profile'],
+  ['web', 'webfilter-profile'],
+  ['dns', 'dnsfilter-profile'],
+  ['app', 'application-list'],
+  ['ips', 'ips-sensor'],
+]);
+
+/**
+ * Linhas dos perfis de segurança da policy (T1), já validados no servidor:
+ * - `{ tipo: 'individual', inspecao, ssl, av?, web?, dns?, app?, ips? }`: utm-status, inspection-mode e só os perfis
+ *   escolhidos;
+ * - `{ tipo: 'grupo', grupo }`: utm-status, profile-type group e profile-group (sem inspection-mode nem ssl-ssh-profile:
+ *   o grupo já tem o SSL dele, como na especificação).
+ * Sem perfis = nenhuma linha (o script fica igual ao de antes da T1).
+ */
+export function linhasDePerfis(perfis) {
+  if (!perfis) return [];
+  if (perfis.tipo === 'grupo') {
+    return [
+      `${IND}set utm-status enable`,
+      `${IND}set profile-type group`,
+      `${IND}set profile-group ${aspas(perfis.grupo)}`,
+    ];
+  }
+  if (perfis.tipo !== 'individual') return [];
+  return [
+    `${IND}set utm-status enable`,
+    `${IND}set inspection-mode ${perfis.inspecao === 'proxy' ? 'proxy' : 'flow'}`,
+    ...LINHAS_DE_PERFIL.filter(([chave]) => (perfis[chave] ?? '') !== '').map(
+      ([chave, comando]) => `${IND}set ${comando} ${aspas(perfis[chave])}`
+    ),
+  ];
+}
+
+/**
+ * Script "config firewall policy". `interfaceOrigem`/`interfaceDestino` já sem alias. `perfis` (T1, opcional, só com
+ * accept): as linhas entram depois de set groups/set users e antes de set nat.
+ */
 export function buildPolicyScript({
   nomeRegra,
   interfaceOrigem,
@@ -57,6 +99,7 @@ export function buildPolicyScript({
   objetouser,
   nat,
   desc,
+  perfis,
 }) {
   const accept = action === 'accept';
   return linhas(
@@ -72,6 +115,7 @@ export function buildPolicyScript({
     `${IND}set service ${varios(porta)}`,
     separarLista(objetogrupo).length > 0 && `${IND}set groups ${varios(objetogrupo)}`,
     separarLista(objetouser).length > 0 && `${IND}set users ${varios(objetouser)}`,
+    ...(accept ? linhasDePerfis(perfis) : []),
     // set nat só quando a ação é accept (contrato).
     accept && `${IND}set nat ${aspas(nat === 'enable' ? 'enable' : 'disable')}`,
     (desc ?? '').trim() !== '' && `${IND}set comment ${aspas(desc)}`,

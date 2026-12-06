@@ -68,6 +68,13 @@ const MENSAGENS = {
       portaOrigem: 'a porta de origem',
       icmpTipo: 'o tipo ICMP',
       protocoloNumero: 'o número do protocolo',
+      perfilSsl: 'o perfil de inspeção SSL/SSH',
+      perfilAv: 'o perfil de antivírus',
+      perfilWeb: 'o perfil de Web Filter',
+      perfilDns: 'o perfil de DNS Filter',
+      perfilApp: 'o perfil de Application Control',
+      perfilIps: 'o perfil de IPS',
+      profileGroup: 'o Profile Group',
       nomeLocalidade: 'o nome da localidade',
       novoNome: 'o novo nome',
       nomeInterface: 'o nome da interface',
@@ -112,6 +119,10 @@ const MENSAGENS = {
       portaOrigem: 'Porta de origem inválida. Use uma porta de 0 a 65535 ou uma faixa como 1024-2000.',
       icmpTipo: 'O tipo ICMP deve ser um número de 0 a 255.',
       protocoloNumero: 'Informe o número do protocolo IP, de 0 a 255.',
+      perfisTipo: 'Escolha perfis individuais ou um Profile Group.',
+      inspecao: 'O modo de inspeção deve ser flow ou proxy.',
+      perfilAlemDoSsl:
+        'Escolha ao menos um perfil além da inspeção SSL/SSH: antivírus, Web Filter, DNS Filter, Application Control ou IPS.',
       idioma: 'Idioma inválido. Use pt-BR, en ou null (automático).',
       senhaObrigatoria: 'A senha é obrigatória.',
       novaSenha: 'Informe a nova senha.',
@@ -169,6 +180,16 @@ const MENSAGENS = {
       inventarioDesatualizado:
         'Esta localidade precisa ser reimportada com os comandos novos para liberar novas regras. Peça à sua administradora.',
       objetoInexistente: 'Não encontrado no inventário desta localidade: {itens}.',
+      // T1: perfis de segurança na regra.
+      perfisDeny: 'Perfis de segurança só valem para regras com a ação Permitir (accept).',
+      perfisPolicyBased:
+        'Este firewall está em modo NGFW policy-based. Perfis de segurança por regra ainda não são suportados.',
+      perfisReimportar: 'Reimporte esta localidade com os comandos novos para usar perfis de segurança.',
+      perfilProxy: 'Perfis proxy só podem ser usados com o modo de inspeção proxy: {itens}.',
+      // T1 fase 2: dependência de objeto pendente.
+      dependenciaPendente:
+        'Este chamado depende de um chamado de objeto ainda não concluído. Conclua-o antes de concluir este chamado.',
+      temDependentes: 'Outros chamados dependem deste objeto. Cancele ou conclua-os antes de apagar este chamado.',
     },
     rede: {
       localidadeNaoEncontrada: 'Localidade não encontrada.',
@@ -265,6 +286,9 @@ const MENSAGENS = {
         introAguardando:
           '{empresa} mudou o chamado {chamado} ({nome}) para "Aguardando cliente": falta você validar ou fazer algo.',
         introStatusCliente: '{empresa} mudou o status do chamado {chamado} ({nome}) para "{status}".',
+        assuntoDependencia: 'Chamado {chamado} aguarda sua ação: um objeto foi cancelado',
+        introDependencia:
+          'Um objeto de que o chamado {chamado} ({nome}) depende foi cancelado. Abra o chamado para escolher outro objeto ou pedir o objeto de novo.',
         localidade: 'Localidade: {localidade}',
         botao: 'Abrir o chamado',
         privacidade: 'Por segurança, o texto não vai no e-mail: abra o chamado para ler a conversa.',
@@ -337,6 +361,15 @@ const MENSAGENS = {
           portaOrigem: 'Porta de origem',
           icmpTipo: 'Tipo ICMP',
           protocoloNumero: 'Número do protocolo',
+          perfis: 'Perfis de segurança',
+          inspecao: 'Modo de inspeção',
+          perfilSsl: 'Inspeção SSL/SSH',
+          perfilAv: 'Antivírus',
+          perfilWeb: 'Web Filter',
+          perfilDns: 'DNS Filter',
+          perfilApp: 'Application Control',
+          perfilIps: 'IPS',
+          profileGroup: 'Profile Group',
         },
         // Nome do tipo no assunto e no título ("Nova solicitação de configuração de {tipo}").
         tipos: {
@@ -351,6 +384,23 @@ const MENSAGENS = {
         recusar: 'Recusar',
         natAtivado: 'Ativado',
         natDesativado: 'Desativado',
+        perfisIndividuais: 'Perfis individuais',
+        semPerfis: 'Nenhum',
+        // T1 fase 2: chamado novo bloqueado (sem o script).
+        bloqueadoTitulo: 'Chamado bloqueado por dependência',
+        dependeDe:
+          'Este chamado depende do chamado {chamado} (criação do objeto {objeto}), ainda não concluído. Conclua-o antes de aplicar {alvo}.',
+        alvoRegra: 'esta regra',
+        alvoGrupo: 'este grupo',
+        bloqueadoScript:
+          'Por isso o script não vai neste e-mail. Ele fica disponível no iSendIt quando as dependências forem concluídas.',
+      },
+      desbloqueio: {
+        assunto: 'Chamado {chamado} liberado: {nome}',
+        intro: 'O chamado {chamado} ({nome}) não depende mais de nenhum chamado pendente.',
+        script: 'O script já pode ser aplicado e está no iSendIt (por segurança, ele não vai neste e-mail).',
+        botao: 'Abrir o chamado',
+        rodape: 'Para não receber estes avisos, desligue em Configurações > Preferências.',
       },
     },
   },
@@ -400,6 +450,13 @@ const MENSAGENS = {
       portaOrigem: 'the source port',
       icmpTipo: 'the ICMP type',
       protocoloNumero: 'the protocol number',
+      perfilSsl: 'the SSL/SSH inspection profile',
+      perfilAv: 'the antivirus profile',
+      perfilWeb: 'the Web Filter profile',
+      perfilDns: 'the DNS Filter profile',
+      perfilApp: 'the Application Control profile',
+      perfilIps: 'the IPS profile',
+      profileGroup: 'the Profile Group',
       nomeLocalidade: 'the site name',
       novoNome: 'the new name',
       nomeInterface: 'the interface name',
@@ -444,6 +501,10 @@ const MENSAGENS = {
       portaOrigem: 'Invalid source port. Use a port from 0 to 65535 or a range like 1024-2000.',
       icmpTipo: 'The ICMP type must be a number from 0 to 255.',
       protocoloNumero: 'Enter the IP protocol number, from 0 to 255.',
+      perfisTipo: 'Choose individual profiles or a Profile Group.',
+      inspecao: 'The inspection mode must be flow or proxy.',
+      perfilAlemDoSsl:
+        'Choose at least one profile besides SSL/SSH inspection: antivirus, Web Filter, DNS Filter, Application Control or IPS.',
       idioma: 'Invalid language. Use pt-BR, en or null (automatic).',
       senhaObrigatoria: 'The password is required.',
       novaSenha: 'Enter the new password.',
@@ -498,6 +559,15 @@ const MENSAGENS = {
       inventarioDesatualizado:
         'This site must be imported again with the new commands before new policies can be requested. Ask your provider.',
       objetoInexistente: "Not found in this site's inventory: {itens}.",
+      // T1: security profiles on the rule.
+      perfisDeny: 'Security profiles only apply to rules with the Allow (accept) action.',
+      perfisPolicyBased:
+        'This firewall is in NGFW policy-based mode. Per-rule security profiles are not supported yet.',
+      perfisReimportar: 'Re-import this site with the new commands to use security profiles.',
+      perfilProxy: 'Proxy profiles can only be used with proxy inspection mode: {itens}.',
+      dependenciaPendente:
+        'This ticket depends on an object ticket that is not completed yet. Complete it before completing this ticket.',
+      temDependentes: 'Other tickets depend on this object. Cancel or complete them before deleting this ticket.',
     },
     rede: {
       localidadeNaoEncontrada: 'Site not found.',
@@ -592,6 +662,9 @@ const MENSAGENS = {
         introAguardando:
           '{empresa} changed task {chamado} ({nome}) to "Waiting on client": you need to check or do something.',
         introStatusCliente: '{empresa} changed the status of task {chamado} ({nome}) to "{status}".',
+        assuntoDependencia: 'Ticket {chamado} needs your action: an object was cancelled',
+        introDependencia:
+          'An object that ticket {chamado} ({nome}) depends on was cancelled. Open the ticket to choose another object or request the object again.',
         localidade: 'Site: {localidade}',
         botao: 'Open the task',
         privacidade: 'For security, the text is not included in this email: open the task to read the conversation.',
@@ -665,6 +738,15 @@ const MENSAGENS = {
           portaOrigem: 'Source port',
           icmpTipo: 'ICMP type',
           protocoloNumero: 'Protocol number',
+          perfis: 'Security profiles',
+          inspecao: 'Inspection mode',
+          perfilSsl: 'SSL/SSH inspection',
+          perfilAv: 'Antivirus',
+          perfilWeb: 'Web Filter',
+          perfilDns: 'DNS Filter',
+          perfilApp: 'Application Control',
+          perfilIps: 'IPS',
+          profileGroup: 'Profile Group',
         },
         tipos: {
           ip: 'IP',
@@ -678,6 +760,22 @@ const MENSAGENS = {
         recusar: 'deny',
         natAtivado: 'Enabled',
         natDesativado: 'Disabled',
+        perfisIndividuais: 'Individual profiles',
+        semPerfis: 'None',
+        bloqueadoTitulo: 'Ticket blocked by a dependency',
+        dependeDe:
+          'This ticket depends on ticket {chamado} (creation of object {objeto}), which is not completed yet. Complete it before applying {alvo}.',
+        alvoRegra: 'this policy',
+        alvoGrupo: 'this group',
+        bloqueadoScript:
+          'That is why the script is not in this email. It will be available in iSendIt once the dependencies are completed.',
+      },
+      desbloqueio: {
+        assunto: 'Ticket {chamado} unblocked: {nome}',
+        intro: 'Ticket {chamado} ({nome}) no longer depends on any pending ticket.',
+        script: 'The script can now be applied and is available in iSendIt (for security, it is not in this email).',
+        botao: 'Open the ticket',
+        rodape: 'To stop receiving these notices, turn them off in Settings > Preferences.',
       },
     },
   },

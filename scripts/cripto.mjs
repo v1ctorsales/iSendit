@@ -12,6 +12,7 @@
  *   npm run cripto -- liberar-conta --email x@y.com --plano pro (--ate AAAA-MM-DD | --sem-limite) [--aplicar]
  *   npm run cripto -- listar-contas [--testes] [--expiradas] [--nao-confirmadas]
  *   npm run cripto -- limpar-cadastros [--dias 30] [--aplicar]
+ *   npm run cripto -- dependencias [--aplicar] [--lote 200]
  *
  * Sem --aplicar, todo comando que escreve só mostra o que faria. Com --aplicar, mostra o kid ativo e o host do Supabase e
  * pede "SIM". Nunca imprime valores, chaves nem hashes: só tabelas, colunas, ids e contagens.
@@ -25,6 +26,7 @@ import { createClient } from '@supabase/supabase-js';
 import { CAMPOS, INDICES, indiceObjetoNoEspaco, pendenciasDaLinha } from '../server/campos-cifrados.js';
 import { lerChavesCripto } from '../server/cripto-chaves.js';
 import { conferirImpressoes, criarCripto, ehCifrado, impressao, kidDe, normalizarEmail } from '../server/cripto.js';
+import { separarLista } from '../server/fortios/script.js';
 import { usuarioProprietarioDe } from '../server/usuario-proprietario.js';
 
 const vazio = (v) => v === null || v === undefined || v === '';
@@ -639,6 +641,101 @@ export async function limparCadastros({ supabase, dias = 30, aplicar = false, lo
 }
 
 /* ------------------------------------------------------------------ */
+/* dependencias (T1 fase 2)                                            */
+/* ------------------------------------------------------------------ */
+
+const STATUS_PENDENTES = ['aberto', 'em_andamento', 'aguardando_cliente'];
+const ENDERECOS = ['endereco', 'grupo_endereco'];
+const SERVICOS = ['servico', 'grupo_servico'];
+/** Campos de cada tipo de chamado que usam objetos pedidos pelo iSendIt (os mesmos de server/regra-inventario.js). */
+const CAMPOS_DEPENDENCIA = {
+  regrafw: [
+    ['objeto_origem', ENDERECOS],
+    ['objeto_destino', ENDERECOS],
+    ['porta', SERVICOS],
+  ],
+  addressGroup: [['membros', ENDERECOS]],
+  grupoServico: [['membros', SERVICOS]],
+};
+
+/**
+ * Backfill das dependências (018) dos chamados que já existiam: para cada chamado de regra ou de grupo ainda pendente
+ * (aberto, em andamento ou aguardando o cliente), os nomes usados (decifrados) que estão no inventário da localidade
+ * como objeto de um chamado ainda pendente viram linhas de tarefa_dependencias (as que faltam: idempotente). Devolve só
+ * números de chamado e contagens; nomes nunca saem.
+ */
+export async function backfillDependencias({ supabase, cripto, aplicar = false, lote = 200 }) {
+  const claro = (tabela, coluna, linha) =>
+    ehCifrado(linha[coluna]) ? cripto.decifrar(linha[coluna], { tabela, coluna, id: linha.id }) : linha[coluna];
+
+  const tarefas = new Map();
+  const colsTasks =
+    'id, numero, type, status, localidade, empresa_destino_uuid, objeto_origem, objeto_destino, porta, membros';
+  for await (const t of linhasDe(supabase, 'tasks', lote, colsTasks)) tarefas.set(Number(t.id), t);
+
+  // Inventário: objetos de chamados ainda pendentes, por (empresa, localidade).
+  const inventario = new Map();
+  for await (const o of linhasDe(
+    supabase,
+    'objetos',
+    lote,
+    'id, empresa, localidade, categoria, nome, origem, tarefa_id'
+  )) {
+    if (o.origem !== 'tarefa' || o.tarefa_id == null) continue;
+    const dona = tarefas.get(Number(o.tarefa_id));
+    if (!dona || !STATUS_PENDENTES.includes(dona.status)) continue;
+    const chave = `${o.empresa}|${o.localidade}`;
+    if (!inventario.has(chave)) inventario.set(chave, []);
+    inventario.get(chave).push({
+      nome: claro('objetos', 'nome', o),
+      categoria: o.categoria ?? 'endereco',
+      tarefaId: Number(o.tarefa_id),
+    });
+  }
+
+  const existentes = new Set();
+  for await (const d of linhasDe(supabase, 'tarefa_dependencias', lote, 'id, tarefa_id, depende_de')) {
+    existentes.add(`${d.tarefa_id}|${d.depende_de}`);
+  }
+
+  const resultado = { chamadosVerificados: 0, novas: [], gravadas: 0 };
+  for (const t of tarefas.values()) {
+    const campos = CAMPOS_DEPENDENCIA[t.type];
+    if (!campos || !STATUS_PENDENTES.includes(t.status)) continue;
+    resultado.chamadosVerificados++;
+    const objetos = inventario.get(`${t.empresa_destino_uuid}|${t.localidade}`) ?? [];
+    const alvos = new Set();
+    for (const [coluna, categorias] of campos) {
+      const nomes = new Set(separarLista(claro('tasks', coluna, t)));
+      for (const o of objetos) {
+        if (o.tarefaId !== Number(t.id) && categorias.includes(o.categoria) && nomes.has(o.nome)) alvos.add(o.tarefaId);
+      }
+    }
+    for (const alvo of alvos) {
+      if (existentes.has(`${t.id}|${alvo}`)) continue;
+      existentes.add(`${t.id}|${alvo}`);
+      resultado.novas.push({
+        tarefaId: Number(t.id),
+        tarefa: t.numero ?? null,
+        dependeDe: tarefas.get(alvo)?.numero ?? null,
+        dependeDeId: alvo,
+      });
+    }
+  }
+  if (!aplicar) return resultado;
+  for (const n of resultado.novas) {
+    const { error } = await supabase
+      .from('tarefa_dependencias')
+      .insert([{ tarefa_id: n.tarefaId, depende_de: n.dependeDeId }]);
+    // 23505: alguém gravou a mesma dependência no meio (o servidor no ar): já está lá.
+    if (error && error.code !== '23505')
+      throw new Error(`erro ao gravar a dependência (${error.code || 'sem código'})`);
+    if (!error) resultado.gravadas++;
+  }
+  return resultado;
+}
+
+/* ------------------------------------------------------------------ */
 /* CLI                                                                 */
 /* ------------------------------------------------------------------ */
 
@@ -714,6 +811,7 @@ async function main() {
     'liberar-conta',
     'listar-contas',
     'limpar-cadastros',
+    'dependencias',
   ];
   if (!COMANDOS.includes(comando)) {
     console.error(`Uso: npm run cripto -- <${COMANDOS.join('|')}> [--aplicar] (ver docs/cripto.md)`);
@@ -852,6 +950,20 @@ async function main() {
         opcoes.aplicar
           ? `\n${r.apagadas} cadastro(s) apagado(s).`
           : `\n${r.candidatas.length} cadastro(s) seriam apagados. Prévia: rode com --aplicar.`
+      );
+      break;
+    }
+    case 'dependencias': {
+      const r = await backfillDependencias(ctx);
+      for (const n of r.novas) {
+        console.log(
+          `chamado ${n.tarefa ? `#${n.tarefa}` : `id=${n.tarefaId}`} depende de ${n.dependeDe ? `#${n.dependeDe}` : `id=${n.dependeDeId}`}`
+        );
+      }
+      console.log(
+        `
+${r.chamadosVerificados} chamado(s) de regra ou grupo pendentes verificados; ${r.novas.length} dependência(s) faltando` +
+          (opcoes.aplicar ? `; ${r.gravadas} gravada(s).` : '. Prévia: nada foi gravado. Rode de novo com --aplicar.')
       );
       break;
     }

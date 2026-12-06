@@ -265,7 +265,8 @@ Enviar regra → localidade → interfaces (any + as da localidade, zonas com se
   no painel da localidade)
   campos restritos (ChipsInput allowFreeText=false): endereço origem/destino (destino sem MAC), serviço, usuários, grupos;
   digitar filtra sem diferenciar maiúsculas, entra o nome do inventário; o que não existe fica no campo com o aviso
-  endereço/serviço não encontrado → "Abrir Enviar objeto" em aba nova (/objetos?localidade=&tipo=ip|servico&nome=)
+  endereço/serviço não encontrado → "Abrir Enviar objeto" em aba nova (/objetos?localidade=&tipo=ip|servico&nome=); desde a T1
+    fase 3, "Criar novo objeto" abre o painel Novo objeto na própria regra (fluxo 27)
   nome (35, contador) → 300 ms → POST /api/tasks {type:'verificarNome', localidade, espaco:'regra', nome}
      → { livre } | { livre: false, motivo: firewall | chamado } → mensagem no campo e envio bloqueado
   enviar → POST {type:'createRegra', …} → 409 inventario_desatualizado | 409 nome_duplicado | 400 objeto_inexistente | 200
@@ -273,7 +274,7 @@ Enviar regra → localidade → interfaces (any + as da localidade, zonas com se
 
 ## 24. Cliente pede um objeto: MAC, serviço ou grupo de serviços (T0 fase 3)
 ```
-Enviar objeto (/objetos?localidade=&tipo=&nome= pré-preenche; o link "Abrir Enviar objeto" da regra manda tipo=ip|servico)
+Enviar objeto (/objetos?localidade=&tipo=&nome= pré-preenche; o link "Abrir Enviar objeto" da regra mandava tipo=ip|servico até a T1 fase 3; links antigos continuam valendo)
   tipo em dois grupos: Endereços (IP/Subnet, FQDN, MAC, Grupo) | Serviços (Serviço, Grupo); trocar mantém nome, localidade,
   comentário e observação (trocar entre os dois grupos limpa os membros)
   nome (79, contador) → 300 ms → POST /api/tasks {type:'verificarNome', localidade, espaco:'endereco'|'servico', nome}
@@ -289,3 +290,66 @@ Enviar objeto (/objetos?localidade=&tipo=&nome= pré-preenche; o link "Abrir Env
   ← "Chamado #N enviado!"; invalida tarefas, objetos da localidade e as verificações de nome
 Cancelar o chamado tira o objeto do inventário (tarefa_id); a próxima importação substitui o de um chamado aplicado.
 ```
+
+## 25. Perfis de segurança na regra (T1 fase 1, migration 017)
+```
+Importação: SCRIPT_EXPORTACAO com show system settings (ngfw-mode) e os 7 shows de perfis
+  → parser: ngfwModo (sem a linha ou sem a seção = profile-based; settingsPresente avisa), perfis por categoria (só os edit
+     de primeiro nível; AV/Web info = proxy | flow) → importar_config_t1 (+ localidades.ngfw_modo)
+  ← contagens das 7 categorias, ngfwModo, settingsPresente → quadro + "Modo NGFW: …" (aviso âmbar sem system settings)
+Painel da localidade: "Modo NGFW: profile-based | policy-based | ainda não lido"
+Enviar regra → seção "Perfis de segurança" (depois de Serviço, desligada) ← inventarioStatus { ngfwModo, temPerfis } + useObjetos
+  Negar: seção fechada com "só valem para Permitir" (e os valores limpos) · policy-based: aviso, sem perfis ·
+  ngfwModo null ou sem perfis importados: "Reimporte esta localidade…" (a regra segue sem perfis nos dois casos)
+  ligar → Perfis individuais (inspeção flow padrão; SSL/SSH obrigatório, pré-seleciona certificate-inspection se existir;
+     AV, Web Filter, DNS Filter, Application Control, IPS: ao menos um) ou Profile Group (só o grupo)
+  AV/Web proxy só aparecem no modo proxy; voltar para flow limpa o proxy escolhido, com aviso
+  enviar → createRegra { ..., perfis } → 400 perfis_deny | perfis_indisponiveis | objeto_inexistente (perfis.x) | perfil_proxy
+  → script com utm-status … antes de set nat → tasks.perfis cifrado → e-mail com os perfis → detalhe do chamado mostra os perfis
+Profile Group: o script NÃO leva inspection-mode nem ssl-ssh-profile (a especificação só pede utm-status, profile-type group e
+profile-group: o grupo já traz o SSL dele). Decisão registrada aqui de propósito (T1 fase 1).
+```
+
+## 26. Dependência de objeto pendente (T1 fase 2, migration 018)
+```
+Cliente pede o objeto X (chamado A, origem 'tarefa' no inventário) → abre uma regra (ou grupo) que usa X (chamado B)
+  createRegra/createObjeto → dependenciasCandidatas (endereços origem/destino e serviços; membros do grupo; nome exato)
+  → criar_chamado (uma transação: B + tarefa_dependencias B→A + objeto + religação) ← { taskId, numero, bloqueado }
+  → e-mail à Administradora SEM o script, com "depende do chamado #A (criação do objeto X)…" e o link
+Lista: cadeado em B (bloqueado). Detalhe de B (todos): aviso com a frase e o link; Pai e Admin do cliente: bloco do script sem
+  o texto e Copiar desabilitado; Select sem Concluído. get de B nunca traz script/script_formato.
+updateStatus(B, concluido) → mudar_status_chamado → IS409 → 409 dependencia_pendente (nada muda)
+updateStatus(A, concluido) → evento 'desbloqueada' em B → e-mail "Chamado #B liberado" ao responsável de B (ou aos
+  usuários da Administradora com email_tarefas), sem script, 10 min por chamado → B mostra o script
+Reabrir A → B volta a ficar bloqueado (calculado)
+updateStatus(A, cancelado) → objeto sai do inventário; B (aberto/em andamento) → aguardando_cliente (evento automático) +
+  evento 'cancelada' → aviso forçado ao cliente
+Cliente pede de novo o mesmo nome (sem diferenciar maiúsculas, mesmo espaço e localidade) = chamado C → B passa a depender de C
+  (evento 'religada'; aguardando_cliente → em_andamento)
+delete(A) com dependentes → 409 tem_dependentes
+Chamados de antes da 018: npm run cripto -- dependencias [--aplicar]
+```
+
+## 27. Novo objeto sem sair da regra (T1 fase 3)
+```
+Enviar regra (localidade escolhida) → botão "Novo objeto" ao lado de Endereço de origem / Endereço de destino / Serviço
+  (ou "Criar novo objeto" na mensagem "Objeto não encontrado" da lista, ou abaixo do campo; antes abria Enviar objeto em outra aba)
+  → NovoObjetoPainel (Sheet à direita; tela cheia no celular com "Voltar à regra") → ObjetoForm (o mesmo de Enviar objeto)
+     localidade da regra (fixa) · tipo sugerido: endereço → IP/sub-rede, serviço → Serviço (pode trocar para os 6)
+     · nome = o texto da pesquisa do campo (último item, aparado; vazio sem texto)
+     O estado da regra fica no reducer da página: abrir, fechar ou enviar pelo painel não mexe nele. Fechar com alterações
+     = "Descartar o novo objeto?". Esc fecha; o foco volta a quem abriu.
+  enviar → POST /api/tasks {type:'createObjeto', …} (o mesmo da página) ← { taskId, numero }
+     → objeto entra na lista em cache com pendente (setQueryData) + invalida os objetos da localidade
+     → painel fecha, toast "Objeto enviado: chamado #N", foco no campo que abriu
+     → cabe no campo (endereço/grupo de endereços nos endereços, MAC só na origem, serviço/grupo de serviços no Serviço)?
+         sim: selecionado no campo, com o selo "Pendente – chamado #N" (o nome sai do texto pendente)
+         não: "Objeto criado. Ele já pode ser escolhido no campo Endereço | Endereço de origem | Serviço."
+Enviar a regra → createRegra → criar_chamado grava a dependência (fluxo 26) ← { numero, bloqueado, dependencias: [{ id, numero }] }
+  → "Regra enviada (#M). Ela fica bloqueada até o chamado #N ser concluído."  = dois chamados vinculados
+objetos.list: pendente { tarefaId, numero, status } em todo objeto de chamado não concluído (sugestões e chips de endereço,
+  serviço e membros de grupo), dica "A regra ficará bloqueada até este chamado ser concluído."
+```
+"Vinculado à regra" (⚠ decisão da fase 3): a especificação fala em vínculo já no envio do objeto, mas a regra ainda não existe
+nesse momento. O vínculo é a dependência gravada quando a regra é enviada. Se a pessoa desistir da regra, o chamado do objeto
+fica sozinho, como qualquer outro chamado de objeto.

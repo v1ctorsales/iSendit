@@ -1,0 +1,106 @@
+/*
+ * T1 fase 3: regras puras do painel Novo objeto (item 2 / testes 5.2 da especificação, a parte sem DOM): nome da pesquisa,
+ * tipo sugerido pelo campo, o objeto novo selecionado no campo (com o `pendente` do selo) e o aviso quando o tipo não cabe.
+ */
+import { describe, expect, it } from 'vitest';
+import { sugestoesDoCampo } from '@/lib/inventario';
+import { contextoDoCampo, nomeDaPesquisa, resultadoDoPainel, selecionarNoCampo } from './novo-objeto';
+
+const CAMPO = {
+  origem: { chave: 'origem', id: 'regra-obj-origem', campo: 'enderecoOrigem', pedir: 'ip' },
+  destino: { chave: 'destino', id: 'regra-obj-destino', campo: 'enderecoDestino', pedir: 'ip' },
+  portas: { chave: 'portas', id: 'regra-portas', campo: 'servico', pedir: 'servico' },
+};
+const resposta = { taskId: 41, numero: 7 };
+
+describe('abertura: nome pesquisado e tipo sugerido', () => {
+  it('o nome é o texto da pesquisa, aparado (o último item, se houver vírgulas); sem texto, vazio', () => {
+    expect(nomeDaPesquisa('  SRV-NOVO  ')).toBe('SRV-NOVO');
+    expect(nomeDaPesquisa('all, SRV-NOVO ')).toBe('SRV-NOVO');
+    expect(nomeDaPesquisa('')).toBe('');
+    expect(nomeDaPesquisa(undefined)).toBe('');
+  });
+
+  it('endereço sugere IP/sub-rede; serviço sugere Serviço', () => {
+    expect(contextoDoCampo(CAMPO.origem, ' web01 ')).toEqual({
+      chave: 'origem',
+      id: 'regra-obj-origem',
+      campo: 'enderecoOrigem',
+      tipo: 'ip',
+      nome: 'web01',
+    });
+    expect(contextoDoCampo(CAMPO.destino, '').tipo).toBe('ip');
+    expect(contextoDoCampo(CAMPO.portas, 'HTTPS-8443')).toMatchObject({ tipo: 'servico', nome: 'HTTPS-8443' });
+  });
+});
+
+describe('depois de enviar: seleção no campo', () => {
+  const estado = {
+    origem: ['all'],
+    origemText: 'srv-novo, outro',
+    destino: [],
+    destinoText: 'x',
+    portas: ['HTTPS'],
+    portasText: '',
+    nomeRegra: 'R1',
+    obs: 'preservada',
+  };
+
+  it('entra nos chips, sai do texto pendente (sem diferenciar maiúsculas) e o resto da regra não muda', () => {
+    const novo = selecionarNoCampo(estado, 'origem', 'SRV-NOVO');
+    expect(novo.origem).toEqual(['all', 'SRV-NOVO']);
+    expect(novo.origemText).toBe('outro');
+    expect(novo).toMatchObject({
+      destino: [],
+      destinoText: 'x',
+      portas: ['HTTPS'],
+      nomeRegra: 'R1',
+      obs: 'preservada',
+    });
+    // Sem repetir.
+    expect(selecionarNoCampo(novo, 'origem', 'SRV-NOVO').origem).toEqual(['all', 'SRV-NOVO']);
+  });
+
+  it('serviço criado pelo campo Serviço cabe; o objeto vem com o pendente do selo', () => {
+    const r = resultadoDoPainel(contextoDoCampo(CAMPO.portas, ''), {
+      formType: 'servico',
+      nome: 'WEB-8443',
+      resposta,
+    });
+    expect(r.cabe).toBe(true);
+    expect(r.objeto).toEqual({
+      nome: 'WEB-8443',
+      info: null,
+      categoria: 'servico',
+      pendente: { tarefaId: 41, numero: 7, status: 'aberto' },
+    });
+    // A sugestão do campo leva o pendente (o ChipsInput mostra "Pendente – chamado #7" na lista e no chip).
+    expect(sugestoesDoCampo([r.objeto], 'servico')).toEqual([
+      { nome: 'WEB-8443', info: null, grupo: false, pendente: { tarefaId: 41, numero: 7, status: 'aberto' } },
+    ]);
+  });
+
+  it('cada tipo no campo certo: endereços e grupo nos endereços; MAC só na origem; serviços no Serviço', () => {
+    const cabe = (cfg, formType) =>
+      resultadoDoPainel(contextoDoCampo(cfg, ''), { formType, nome: 'N', macs: 'aa:bb:cc:dd:ee:ff', resposta });
+    for (const tipo of ['ip', 'fqdn', 'addressGroup']) {
+      expect(cabe(CAMPO.origem, tipo).cabe).toBe(true);
+      expect(cabe(CAMPO.destino, tipo).cabe).toBe(true);
+      expect(cabe(CAMPO.portas, tipo)).toMatchObject({ cabe: false, outroCampo: 'endereco' });
+    }
+    expect(cabe(CAMPO.origem, 'mac').cabe).toBe(true);
+    expect(cabe(CAMPO.destino, 'mac')).toMatchObject({ cabe: false, outroCampo: 'enderecoOrigem' });
+    for (const tipo of ['servico', 'grupoServico']) {
+      expect(cabe(CAMPO.portas, tipo).cabe).toBe(true);
+      expect(cabe(CAMPO.origem, tipo)).toMatchObject({ cabe: false, outroCampo: 'servico' });
+    }
+  });
+
+  it('objetos importados não têm pendente', () => {
+    const lista = sugestoesDoCampo(
+      [{ nome: 'all', info: 'set subnet 0.0.0.0 0.0.0.0', categoria: 'endereco' }],
+      'enderecoOrigem'
+    );
+    expect(lista[0]).not.toHaveProperty('pendente');
+  });
+});

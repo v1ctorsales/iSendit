@@ -415,3 +415,36 @@ Uma migration só para as 3 fases da T0 (inventário do FortiGate por categoria)
 |---|---|---|
 | `importar_config_cifrado` (recriada) | igual à da 011 (mesma assinatura e retorno), com o `on conflict` no índice novo (o código no ar continua importando) | `IS404` |
 | `importar_config_t0(p_empresa uuid, p_localidade text, p_interfaces jsonb, p_objetos jsonb, p_regras_nomes text) → jsonb` | numa transação, com a localidade travada: apaga interfaces e objetos de import, mantém os objetos de tarefas `aberto`/`em_andamento`/`aguardando_cliente`, insere interfaces `{ nome, tipo, membros }` e objetos `{ nome, nome_hash, tipo, info, categoria }` (dedup e upsert por `(espaco, nome_hash)`) e grava `regras_nomes` e `importado_em = now()` na localidade. Devolve `{ interfaces, objetos, objetos_de_tarefa_mantidos, importado_em }` | `IS404` |
+
+## Migration 017 `t1` (pendente: rodar antes do deploy da T1)
+
+Uma migration só para as 3 fases da T1 (`docs/deploy-t1.md`). Só aditiva, compatível com o código no ar (o da T0). Nenhuma
+função existente é recriada.
+
+| Tabela | Coluna | Tipo | |
+|---|---|---|---|
+| `objetos` | `categoria` | CHECK `objetos_categoria_check` mais largo: as 6 da 016 + `grupo_perfis \| perfil_ssl \| perfil_av \| perfil_web \| perfil_dns \| perfil_app \| perfil_ips` | perfis de segurança (só o nome; `info` = `flow`/`proxy` em AV e Web Filter, null nos outros). A coluna gerada `espaco` devolve a própria categoria: cada categoria de perfil é o seu espaço de nomes (sem mudar a coluna nem o índice) |
+| `localidades` | `ngfw_modo` | text null, CHECK `localidades_ngfw_modo_check` (`profile-based \| policy-based`) | null = ainda não importada com o TXT da T1 |
+| `tasks` | `perfis` | text null, **cifrado** (CHECK `tasks_perfis_cifrado_check`) | JSON com os perfis da regra: `{ tipo: 'individual', inspecao, ssl, av?, web?, dns?, app?, ips? }` ou `{ tipo: 'grupo', grupo }`; null = sem perfis |
+| `tarefa_mensagens` | `dependencia_tarefa_id` | bigint null, FK `tasks(id) on delete set null` (índice parcial `tarefa_mensagens_dependencia_idx`) | **fase 2**: o chamado referido por um evento `'dependencia'` |
+| `tarefa_mensagens` | `evento` | text null, CHECK `tarefa_mensagens_evento_check` (`cancelada \| religada \| desbloqueada`, só com `tipo = 'dependencia'`) | **fase 2**: o texto do evento não é gravado (o front monta a frase com o `numero` e o `nome` do chamado referido) |
+
+- `tarefa_mensagens_tipo_check`: `'mensagem' | 'status' | 'responsavel' | 'dependencia'`.
+- Tabela nova **`tarefa_dependencias`** (fase 2; RLS ligado, sem policies): `id` bigint identity, `created_at`, `tarefa_id` bigint
+  not null → `tasks(id) on delete cascade` (o chamado bloqueado), `depende_de` bigint not null → `tasks(id) on delete restrict`
+  (o chamado do objeto), `unique (tarefa_id, depende_de)` (`tarefa_dependencias_unica`), `check (tarefa_id <> depende_de)`, índices
+  `tarefa_dependencias_tarefa_idx` e `tarefa_dependencias_depende_de_idx`.
+
+| Função | Faz | Erros |
+|---|---|---|
+| `importar_config_t1(p_empresa uuid, p_localidade text, p_interfaces jsonb, p_objetos jsonb, p_regras_nomes text, p_ngfw_modo text) → jsonb` | a `importar_config_t0`, com o mesmo retorno, gravando também `localidades.ngfw_modo` (vazio/null = `profile-based`). A da T0 continua (o código no ar a chama) | `IS404` |
+
+## Migration 018 `dependencias` (pendente: rodar antes do deploy da T1 fase 2)
+
+Só funções (nenhuma coluna nem tabela; a estrutura veio na 017). Compatível com o código no ar: ele não grava dependências, então
+a `mudar_status_chamado` recriada se comporta como a da 014 (o retorno só ganha chaves).
+
+| Função | Faz | Erros |
+|---|---|---|
+| `criar_chamado(p_empresa uuid, p_tarefa jsonb, p_depende_de bigint[], p_objeto jsonb) → jsonb` (nova) | numa transação: insere o chamado (linha já cifrada pelo servidor; `empresa_destino_uuid` tem que ser `p_empresa`), as dependências confirmadas no banco (mesma Administradora e localidade, chamado `aberto`/`em_andamento`/`aguardando_cliente`, travados `for share`), o objeto no inventário (`origem 'tarefa'`, `tarefa_id` = o novo) e a religação (dependências de chamados não concluídos nem cancelados que apontavam para um chamado **cancelado** com o mesmo nome sem diferenciar maiúsculas, mesmo espaço e localidade passam para o novo; evento `religada`; `aguardando_cliente` → `em_andamento` com evento automático). Devolve `{ id, numero, dependencias, religadas }` | `IS422` (outra Administradora), `23505` (objeto repetido no espaço) |
+| `mudar_status_chamado` (recriada, mesma assinatura) | como na 014 e: `concluido` com dependência não concluída = `IS409`; `concluido` = evento `desbloqueada` nos dependentes abertos que ficaram sem pendência (retorno `desbloqueados`); `cancelado` = dependentes `aberto`/`em_andamento` → `aguardando_cliente` (evento automático) e evento `cancelada` em todo dependente aberto (retorno `afetados`) | `IS404`, `IS409`, `IS422` |

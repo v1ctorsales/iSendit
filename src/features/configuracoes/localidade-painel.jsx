@@ -51,6 +51,25 @@ function AvisoReimportar({ localidade, onImportar }) {
   );
 }
 
+/**
+ * T1: o modo NGFW lido na última importação (`localidades.ngfw_modo`). Null = ainda não importada com os comandos da
+ * T1: os clientes não conseguem usar perfis de segurança até reimportar. policy-based: perfis por regra fora do escopo.
+ */
+function ModoNgfw({ localidade }) {
+  const { t } = useI18n();
+  const { data } = useInventarioStatus(localidade);
+  if (!data) return null;
+  const modo = data.ngfwModo;
+  return (
+    <p className="border-b px-4 py-2 text-xs text-muted-foreground sm:px-6">
+      {t('configuracoes.localidades.ngfw.rotulo')}{' '}
+      <span className="font-mono text-foreground">{modo ?? t('configuracoes.localidades.ngfw.desconhecido')}</span>
+      {modo === 'policy-based' && ` · ${t('configuracoes.localidades.ngfw.policyBased')}`}
+      {(!modo || !data.temPerfis) && modo !== 'policy-based' && ` · ${t('configuracoes.localidades.ngfw.reimportar')}`}
+    </p>
+  );
+}
+
 /** Seções do painel (?secao=). Desconhecida = geral. */
 const SECOES = [
   { value: 'geral', icon: Settings2 },
@@ -389,6 +408,7 @@ export function LocalidadePainel({
                 {ativa !== 'importar' && (
                   <AvisoReimportar localidade={localidade.nome} onImportar={() => onSecao('importar')} />
                 )}
+                <ModoNgfw localidade={localidade.nome} />
 
                 <TabsContent value="geral" className="flex min-h-0 flex-1 flex-col">
                   <Geral

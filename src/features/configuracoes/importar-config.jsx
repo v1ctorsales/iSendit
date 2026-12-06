@@ -160,6 +160,12 @@ export function ImportarConfig({ localidade }) {
             {t('configuracoes.importar.ultimaImportacao', { data: formatarData(result.importadoEm, formatoData) })}
           </p>
         )}
+        <p className="text-sm">
+          {t('configuracoes.importar.ngfwModo', {
+            modo: t(`configuracoes.importar.ngfwModos.${result.ngfwModo ?? 'profile-based'}`),
+          })}
+        </p>
+        {!result.settingsPresente && <AvisoAmbar>{t('configuracoes.importar.semSettings')}</AvisoAmbar>}
         <ResumoImportacao contagem={result.contagem} />
         {/* Todo FortiGate tem serviços; zero nomes de regras pode ser legítimo (firewall novo), por isso só avisa. */}
         {(result.contagem.servicos === 0 || result.contagem.regras === 0) && (

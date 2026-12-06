@@ -1,7 +1,19 @@
 import { useCallback, useMemo, useState } from 'react';
 import { Link, useSearchParams } from 'react-router-dom';
 import { toast } from 'sonner';
-import { Box, ChevronRight, Flame, Inbox, Loader2, RotateCw, Search, SearchX, TriangleAlert, X } from 'lucide-react';
+import {
+  Box,
+  ChevronRight,
+  Flame,
+  Inbox,
+  Loader2,
+  Lock,
+  RotateCw,
+  Search,
+  SearchX,
+  TriangleAlert,
+  X,
+} from 'lucide-react';
 import { useAuth } from '@/contexts/AuthContext';
 import { PageContainer, PageHeader } from '@/components/layout/page-header';
 import { Button, buttonVariants } from '@/components/ui/button';
@@ -213,6 +225,21 @@ function Numero({ numero, className }) {
   );
 }
 
+/** Cadeado de chamado bloqueado por dependência (T1 fase 2), com o motivo no title e para leitor de tela. */
+function Cadeado({ bloqueado }) {
+  const { t } = useI18n();
+  if (!bloqueado) return null;
+  return (
+    <span
+      className="inline-flex shrink-0 text-amber-600 dark:text-amber-400"
+      title={t('tarefas.dependencias.bloqueadoAjuda')}
+    >
+      <Lock className="size-3.5" aria-hidden="true" />
+      <span className="sr-only">{t('tarefas.dependencias.bloqueadoAjuda')}</span>
+    </span>
+  );
+}
+
 /** Ponto de "mensagem nova" na conversa (cor primária) + texto só para leitor de tela. */
 function PontoNaoLida({ naoLida }) {
   const { t } = useI18n();
@@ -271,6 +298,7 @@ function TasksTable({ tasks, isPai, onOpen, onPreview }) {
                 <TableCell className="max-w-[16rem] px-4 py-3 font-medium" title={task.nome}>
                   <span className="flex min-w-0 items-center gap-2">
                     <PontoNaoLida naoLida={task.naoLida} />
+                    <Cadeado bloqueado={task.bloqueado} />
                     <span className="truncate">{task.nome}</span>
                   </span>
                 </TableCell>
@@ -324,6 +352,7 @@ function TasksCards({ tasks, isPai, onOpen, onPreview }) {
               <span className="min-w-0 flex-1 space-y-1.5">
                 <span className="flex min-w-0 items-center gap-2 font-medium">
                   <Numero numero={task.numero} className="shrink-0 text-sm" />
+                  <Cadeado bloqueado={task.bloqueado} />
                   <span className="truncate">{task.nome || t('app.semNome')}</span>
                   <PontoNaoLida naoLida={task.naoLida} />
                 </span>

@@ -32,7 +32,16 @@ const VAZIO = {
     usuarios: 0,
     gruposUsuario: 0,
     regras: 0,
+    gruposPerfis: 0,
+    perfisSsl: 0,
+    perfisAv: 0,
+    perfisWeb: 0,
+    perfisDns: 0,
+    perfisApp: 0,
+    perfisIps: 0,
   },
+  ngfwModo: 'profile-based',
+  settingsPresente: false,
 };
 
 describe('parseFortigateConfig', () => {
@@ -498,5 +507,137 @@ describe('parseFortigateConfig: T0 (serviços, usuários, MAC, SD-WAN e nomes de
 
   it('CRLF dá o mesmo resultado', () => {
     expect(parseFortigateConfig(t0.replace(/\n/g, '\r\n'))).toEqual(r);
+  });
+});
+
+/*
+ * T1: system settings (ngfw-mode) e os perfis de segurança. config-t1.txt é a saída completa do SCRIPT_EXPORTACAO da
+ * T1 (o da T0 + system settings sem ngfw-mode, como o `show` mostra o padrão, e os 7 shows de perfis, com edit internos
+ * numéricos em config entries/filters/ssl-exempt, AV e Web Filter com e sem feature-set proxy, profile-group e
+ * ssl-ssh-profile padrão e custom). As variações de system settings são montadas nos testes.
+ */
+describe('parseFortigateConfig: T1 (system settings e perfis de segurança)', () => {
+  const lerFixture = (nome) => fs.readFileSync(path.join(__dirname, '__fixtures__', nome), 'utf8');
+  const t1 = lerFixture('config-t1.txt');
+  const r = parseFortigateConfig(t1);
+  const daCategoria = (res, categoria) => res.objetos.filter((o) => o.categoria === categoria);
+  const nomesDe = (categoria) => daCategoria(r, categoria).map((o) => o.nome);
+  const settings = (...linhas) => ['config system settings', ...linhas, 'end'].join('\n');
+  const ehPerfil = (o) => o.categoria.startsWith('perfil_') || o.categoria === 'grupo_perfis';
+
+  it('saída completa', () => {
+    expect(r).toMatchSnapshot();
+  });
+
+  it('o arquivo da T1 traz tudo o que a T0 trazia, igual', () => {
+    const t0 = parseFortigateConfig(lerFixture('config-t0.txt'));
+    expect(r.interfaces).toEqual(t0.interfaces);
+    expect(r.regras).toEqual(t0.regras);
+    expect(r.sdwan).toEqual(t0.sdwan);
+    expect(r.objetos.filter((o) => !ehPerfil(o))).toEqual(t0.objetos);
+  });
+
+  it('nomes dos perfis de primeiro nível, por categoria; os edit internos numéricos ficam de fora', () => {
+    expect(nomesDe('grupo_perfis')).toEqual(['PG_PADRAO', 'PG_WEB_PROXY']);
+    expect(nomesDe('perfil_ssl')).toEqual(['certificate-inspection', 'deep-inspection', 'SSL_CUSTOM']);
+    expect(nomesDe('perfil_av')).toEqual(['default', 'AV_FLOW', 'AV_PROXY']);
+    expect(nomesDe('perfil_web')).toEqual(['default', 'WF_PROXY']);
+    expect(nomesDe('perfil_dns')).toEqual(['default', 'DNS_FILIAL']);
+    expect(nomesDe('perfil_app')).toEqual(['default', 'APP_BLOQUEIO']);
+    // "default" repetido na mesma seção: vale o primeiro.
+    expect(nomesDe('perfil_ips')).toEqual(['default', 'IPS_SERVIDORES']);
+    expect(r.objetos.some((o) => /^\d+$/.test(o.nome))).toBe(false);
+    // O edit "#" de um sub-bloco de system settings também não vira nada.
+    expect(r.objetos.some((o) => o.nome === '#')).toBe(false);
+  });
+
+  it('feature-set proxy vira info "proxy" (AV e Web Filter); sem a linha, "flow"; os outros perfis, null', () => {
+    expect(daCategoria(r, 'perfil_av').map((o) => o.info)).toEqual(['flow', 'flow', 'proxy']);
+    expect(daCategoria(r, 'perfil_web').map((o) => o.info)).toEqual(['flow', 'proxy']);
+    for (const c of ['grupo_perfis', 'perfil_ssl', 'perfil_dns', 'perfil_app', 'perfil_ips']) {
+      expect(daCategoria(r, c).every((o) => o.info === null)).toBe(true);
+    }
+  });
+
+  it('perfis com o mesmo nome em categorias diferentes entram todos', () => {
+    const defaults = r.objetos.filter((o) => o.nome === 'default').map((o) => o.categoria);
+    expect(defaults).toEqual(['perfil_av', 'perfil_web', 'perfil_dns', 'perfil_app', 'perfil_ips']);
+  });
+
+  it('contagens das 7 categorias', () => {
+    expect(r.contagem).toMatchObject({
+      gruposPerfis: 2,
+      perfisSsl: 3,
+      perfisAv: 3,
+      perfisWeb: 2,
+      perfisDns: 2,
+      perfisApp: 2,
+      perfisIps: 2,
+    });
+  });
+
+  it('system settings sem a linha ngfw-mode: profile-based (padrão), com a seção presente', () => {
+    expect(r.ngfwModo).toBe('profile-based');
+    expect(r.settingsPresente).toBe(true);
+  });
+
+  it('system settings com ngfw-mode policy-based ou profile-based', () => {
+    const comPolicy = t1.replace(
+      '    set gui-dns-database enable',
+      '    set ngfw-mode policy-based\n    set gui-dns-database enable'
+    );
+    expect(parseFortigateConfig(comPolicy)).toMatchObject({ ngfwModo: 'policy-based', settingsPresente: true });
+    expect(parseFortigateConfig(settings('    set ngfw-mode profile-based')).ngfwModo).toBe('profile-based');
+  });
+
+  it('sem a seção system settings: profile-based e settingsPresente false', () => {
+    expect(parseFortigateConfig(lerFixture('config-t0.txt'))).toMatchObject({
+      ngfwModo: 'profile-based',
+      settingsPresente: false,
+    });
+  });
+
+  it('ngfw-mode só vale no nível da seção (sub-bloco não conta); valor desconhecido = padrão', () => {
+    const sub = settings('    config gui-x', '        set ngfw-mode policy-based', '    end');
+    expect(parseFortigateConfig(sub).ngfwModo).toBe('profile-based');
+    expect(parseFortigateConfig(settings('    set ngfw-mode outro')).ngfwModo).toBe('profile-based');
+  });
+
+  it('edit de primeiro nível só com dígitos e sem aspas é ignorado; entre aspas, entra', () => {
+    const texto = [
+      'config ips sensor',
+      '    edit 7',
+      '    next',
+      '    edit "2024"',
+      '    next',
+      '    edit "IPS_OK"',
+      '        config entries',
+      '            edit 1',
+      '                set action block',
+      '            next',
+      '        end',
+      '    next',
+      'end',
+    ].join('\n');
+    expect(daCategoria(parseFortigateConfig(texto), 'perfil_ips').map((o) => o.nome)).toEqual(['2024', 'IPS_OK']);
+  });
+
+  it('feature-set dentro de um sub-bloco não conta', () => {
+    const texto = [
+      'config antivirus profile',
+      '    edit "AV"',
+      '        config http',
+      '            set feature-set proxy',
+      '        end',
+      '    next',
+      'end',
+    ].join('\n');
+    expect(daCategoria(parseFortigateConfig(texto), 'perfil_av')).toEqual([
+      { nome: 'AV', categoria: 'perfil_av', info: 'flow' },
+    ]);
+  });
+
+  it('CRLF dá o mesmo resultado', () => {
+    expect(parseFortigateConfig(t1.replace(/\n/g, '\r\n'))).toEqual(r);
   });
 });

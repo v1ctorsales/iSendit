@@ -3,6 +3,7 @@ import { toast } from 'sonner';
 import { useAuth } from '@/contexts/AuthContext';
 import { api } from '@/lib/api';
 import { chaves } from '@/lib/query-keys';
+import { objetoDoChamado } from '@/lib/inventario';
 import { useI18n } from '@/i18n';
 import { getStatus } from './constants';
 
@@ -72,10 +73,17 @@ export function useAtualizarStatus() {
     onSuccess: (_data, { status }) => {
       toast.success(t('tarefas.statusAlterado', { status: t(getStatus(status).chave) }));
     },
-    onSettled: (_data, _error, { taskId, status }) => {
+    onSettled: (_data, _error, { taskId, status, anterior }) => {
       queryClient.invalidateQueries({ queryKey: listas });
-      queryClient.invalidateQueries({ queryKey: chaves.tarefa(uuid, taskId) });
-      queryClient.invalidateQueries({ queryKey: chaves.conversa(uuid, taskId) });
+      // T1 fase 2: concluir, cancelar ou reabrir um objeto muda os chamados que dependem dele (bloqueio, status e
+      // eventos): todos os detalhes e conversas em cache. Nos outros casos, só o deste chamado.
+      const mexeEmDependentes = ['concluido', 'cancelado'].includes(status) || anterior === 'concluido';
+      queryClient.invalidateQueries({
+        queryKey: mexeEmDependentes ? chaves.tarefa(uuid) : chaves.tarefa(uuid, taskId),
+      });
+      queryClient.invalidateQueries({
+        queryKey: mexeEmDependentes ? chaves.conversa(uuid) : chaves.conversa(uuid, taskId),
+      });
       // Cancelar apaga do inventário o objeto criado pela tarefa (B14).
       if (status === 'cancelado') queryClient.invalidateQueries({ queryKey: chaves.objetos(uuid) });
     },
@@ -157,8 +165,10 @@ export function useCriarRegra() {
   const queryClient = useQueryClient();
   return useMutation({
     mutationFn: (payload) => api('tasks', 'createRegra', payload, { fallback: 'app.erros.enviarRegra' }),
-    onSuccess: () => {
+    onSuccess: (data) => {
       queryClient.invalidateQueries({ queryKey: chaves.tarefas(uuid) });
+      // T1 fase 3: a regra depende de objetos pendentes; os detalhes deles ganham "Chamados que dependem deste".
+      if (data?.dependencias?.length) queryClient.invalidateQueries({ queryKey: chaves.tarefa(uuid) });
       // O nome acabou de ser pedido: as verificações em cache ("livre") não valem mais.
       queryClient.invalidateQueries({ queryKey: chaves.nomes(uuid) });
     },
@@ -166,7 +176,9 @@ export function useCriarRegra() {
       invalidarRedeSe404(queryClient, uuid, err);
       // T0 fase 2: o servidor recusou pelo inventário ou pelo nome; o que está em cache pode estar velho.
       if (err.code === 'nome_duplicado') queryClient.invalidateQueries({ queryKey: chaves.nomes(uuid) });
-      if (err.code === 'inventario_desatualizado' || err.code === 'objeto_inexistente') {
+      // T1: perfis recusados (localidade reimportada, modo NGFW mudou, perfil proxy): idem.
+      const deInventario = ['inventario_desatualizado', 'objeto_inexistente', 'perfis_indisponiveis', 'perfil_proxy'];
+      if (deInventario.includes(err.code)) {
         queryClient.invalidateQueries({ queryKey: chaves.inventario(uuid, payload.localidade) });
         queryClient.invalidateQueries({ queryKey: chaves.objetos(uuid, payload.localidade) });
         queryClient.invalidateQueries({ queryKey: chaves.interfaces(uuid, payload.localidade) });
@@ -177,15 +189,36 @@ export function useCriarRegra() {
 
 /**
  * Filha abre um objeto. O objeto já entra no inventário da Pai (origem 'tarefa'), então os objetos da
- * localidade também são invalidados (aparece no autocomplete). mutateAsync(payload) → { message, taskId }.
+ * localidade também são invalidados (aparece no autocomplete). mutateAsync(payload) → { message, taskId, numero,
+ * bloqueado, dependencias }.
  */
 export function useCriarObjeto() {
   const { uuid } = useAuth();
   const queryClient = useQueryClient();
   return useMutation({
     mutationFn: (payload) => api('tasks', 'createObjeto', payload, { fallback: 'app.erros.enviarObjeto' }),
-    onSuccess: (_data, payload) => {
+    onSuccess: (data, payload) => {
+      // T1 fase 3: o objeto entra já na lista em cache (com `pendente`), para o painel Novo objeto selecioná-lo na regra
+      // com o selo antes de a lista voltar do servidor (invalidada logo abaixo).
+      const nome = String(payload.nomeObj ?? '').trim();
+      queryClient.setQueryData(chaves.objetos(uuid, payload.localidade), (lista) =>
+        Array.isArray(lista) && nome && !lista.some((o) => o.nome === nome)
+          ? [
+              ...lista,
+              objetoDoChamado({
+                formType: payload.formType,
+                nome,
+                macs: payload.macs,
+                taskId: data?.taskId,
+                numero: data?.numero,
+              }),
+            ]
+          : lista
+      );
       queryClient.invalidateQueries({ queryKey: chaves.tarefas(uuid) });
+      // T1 fase 2: pedir de novo um objeto cancelado religa os chamados que esperavam por ele (dependência e status).
+      queryClient.invalidateQueries({ queryKey: chaves.tarefa(uuid) });
+      queryClient.invalidateQueries({ queryKey: chaves.conversa(uuid) });
       queryClient.invalidateQueries({ queryKey: chaves.objetos(uuid, payload.localidade) });
       // T0 fase 3: o nome acabou de ser pedido (as verificações "livre" em cache não valem mais).
       queryClient.invalidateQueries({ queryKey: chaves.nomes(uuid) });

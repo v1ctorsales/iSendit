@@ -10,7 +10,7 @@ import { falhaNoBanco } from './supabase.js';
  * Ficam LEGÍVEIS no banco, de propósito: nomes de localidade e as colunas `localidade`, `interfaces.nome`, `tasks.nome`
  * (a busca usa), `empresa_origem`/`empresa_destino`, `empresas.nome`, `usuarios.nome`, `tasks.autor_nome` e
  * `tarefa_mensagens.autor_nome` (o nome da pessoa aparece na conversa, como o da empresa), status, type, nat, acao,
- * script_formato, perfis, datas e uuids.
+ * script_formato, `usuarios.perfil`, `localidades.ngfw_modo`, datas e uuids.
  *
  * `tasks.mascara` é smallint (não cabe texto cifrado): o valor vai para `mascara_cifrada` (texto) e `mascara` fica null.
  */
@@ -33,6 +33,8 @@ export const CAMPOS = Object.freeze({
     'autor',
     // T0 (016): protocolo do pedido de serviço (fase 3). Nasce cifrada (CHECK no banco).
     'protocolo',
+    // T1 (017): perfis de segurança da regra (JSON). Nasce cifrada (CHECK no banco).
+    'perfis',
   ]),
   objetos: Object.freeze(['nome', 'info']),
   empresas: Object.freeze(['email']),

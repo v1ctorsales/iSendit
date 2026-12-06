@@ -78,6 +78,15 @@ function cascata(banco) {
   if (t.tarefa_mensagens) {
     const tarefas = new Set((t.tasks ?? []).map((x) => x.id));
     t.tarefa_mensagens = t.tarefa_mensagens.filter((m) => tarefas.has(m.tarefa_id));
+    // 017: tarefa_mensagens.dependencia_tarefa_id → tasks.id on delete set null.
+    for (const m of t.tarefa_mensagens) {
+      if (m.dependencia_tarefa_id != null && !tarefas.has(m.dependencia_tarefa_id)) m.dependencia_tarefa_id = null;
+    }
+  }
+  // 017: tarefa_dependencias.tarefa_id → tasks.id on delete cascade (o depende_de é restrict: ver executar()).
+  if (t.tarefa_dependencias) {
+    const tarefas = new Set((t.tasks ?? []).map((x) => x.id));
+    t.tarefa_dependencias = t.tarefa_dependencias.filter((d) => tarefas.has(d.tarefa_id));
   }
   // 012: usuarios.empresa_uuid → empresas.uuid on delete cascade; autor_usuario e convidado_por → set null.
   if (t.usuarios) {
@@ -356,6 +365,14 @@ class Consulta {
       resultado.forEach((l) => Object.assign(l, this.valores));
     } else if (this.op === 'delete') {
       resultado = tabela.filter(casa);
+      // 017: tarefa_dependencias.depende_de → tasks.id on delete restrict (o próprio dependente apagado junto não conta).
+      if (this.tabela === 'tasks') {
+        const apagadas = new Set(resultado.map((l) => l.id));
+        const presa = (this.banco.tabelas.tarefa_dependencias ?? []).some(
+          (d) => apagadas.has(d.depende_de) && !apagadas.has(d.tarefa_id)
+        );
+        if (presa) return { data: null, error: { code: '23503', message: 'foreign key violation' } };
+      }
       if (this.banco.tabelas[this.tabela]) this.banco.tabelas[this.tabela] = tabela.filter((l) => !casa(l));
       cascata(this.banco);
     } else {
@@ -424,6 +441,28 @@ function inserirEvento(banco, linha) {
   const { autor_uuid: _a, ...semAutor } = evento;
   return semAutor;
 }
+
+/** Tipos de chamado de objeto por espaço de nomes (religação da 018). */
+const TIPOS_POR_ESPACO = {
+  endereco: ['ip', 'fqdn', 'mac', 'addressGroup'],
+  servico: ['servico', 'grupoServico'],
+};
+
+/** Chamados que dependem de `id` (tarefa_dependencias.depende_de = id). */
+const dependentesDe = (banco, id) => {
+  const ids = new Set(
+    (banco.tabelas.tarefa_dependencias ?? []).filter((d) => d.depende_de === id).map((d) => d.tarefa_id)
+  );
+  return (banco.tabelas.tasks ?? []).filter((x) => ids.has(x.id));
+};
+
+/** Dependências de `id` cujo chamado não está concluído. */
+const dependenciasPendentes = (banco, id) => {
+  const ids = new Set(
+    (banco.tabelas.tarefa_dependencias ?? []).filter((d) => d.tarefa_id === id).map((d) => d.depende_de)
+  );
+  return (banco.tabelas.tasks ?? []).filter((x) => ids.has(x.id) && x.status !== 'concluido');
+};
 
 const tarefaDoPapel = (banco, empresa, papel, id) =>
   (banco.tabelas.tasks ?? []).find(
@@ -668,74 +707,14 @@ const FUNCOES = {
    * upsert por espaço + hash) e, na localidade, `regras_nomes` (cifrado) e `importado_em`. Os CHECKs de valor cifrado
    * e de categoria da 016 também valem aqui.
    */
-  importar_config_t0(banco, { p_empresa: e, p_localidade: loc, p_interfaces, p_objetos, p_regras_nomes }) {
-    const t = banco.tabelas;
-    if (banco.falharImport) return erroSql('XX000');
-    const localidade = (t.localidades ?? []).find((l) => l.empresa === e && l.nome === loc);
-    if (!localidade) return erroSql('IS404');
-    const cifradoOuVazio = (v) => v == null || v === '' || String(v).startsWith('enc:v');
-    if (!cifradoOuVazio(p_regras_nomes) || p_interfaces.some((i) => !cifradoOuVazio(i.membros))) {
-      return erroSql('23514');
-    }
-    if (p_objetos.some((o) => o.categoria && !CATEGORIAS.includes(o.categoria))) return erroSql('23514');
-    const daLocalidade = (x) => x.empresa === e && x.localidade === loc;
-    const tarefaAberta = (o) =>
-      o.origem === 'tarefa' &&
-      (t.tasks ?? []).some((tk) => tk.id === o.tarefa_id && STATUS_ABERTOS.includes(tk.status));
+  importar_config_t0(banco, args) {
+    return importarT0OuT1(banco, args);
+  },
 
-    t.interfaces = (t.interfaces ?? []).filter((i) => !daLocalidade(i));
-    t.objetos = (t.objetos ?? []).filter((o) => !daLocalidade(o) || tarefaAberta(o));
-
-    const vistosIf = new Set();
-    for (const i of p_interfaces) {
-      if (!i.nome || vistosIf.has(i.nome)) continue;
-      vistosIf.add(i.nome);
-      t.interfaces.push({
-        id: ++banco.seq,
-        nome: i.nome,
-        tipo: i.tipo || 'interface',
-        membros: i.membros || null,
-        localidade: loc,
-        empresa: e,
-      });
-    }
-
-    const vistos = new Set();
-    let objetos = 0;
-    for (const o of p_objetos) {
-      const categoria = o.categoria || 'endereco';
-      const chave = `${espacoDe(categoria)}|${o.nome_hash}`;
-      if (!o.nome || !o.nome_hash || vistos.has(chave)) continue;
-      vistos.add(chave);
-      const existente = t.objetos.find(
-        (x) => daLocalidade(x) && x.nome_hash === o.nome_hash && espacoDe(x.categoria) === espacoDe(categoria)
-      );
-      const linha = {
-        nome: o.nome,
-        nome_hash: o.nome_hash,
-        tipo: o.tipo,
-        info: o.info,
-        categoria,
-        localidade: loc,
-        empresa: e,
-        origem: 'import',
-      };
-      if (existente) Object.assign(existente, linha, { tarefa_id: null });
-      else t.objetos.push({ id: ++banco.seq, ...linha, tarefa_id: null });
-      objetos++;
-    }
-    const mantidos = t.objetos.filter((x) => daLocalidade(x) && x.origem === 'tarefa').length;
-    localidade.regras_nomes = p_regras_nomes || null;
-    localidade.importado_em = new Date().toISOString();
-    return {
-      data: {
-        interfaces: vistosIf.size,
-        objetos,
-        objetos_de_tarefa_mantidos: mantidos,
-        importado_em: localidade.importado_em,
-      },
-      error: null,
-    };
+  /** 017: a importar_config_t0 + `ngfw_modo` na localidade (CHECK profile-based | policy-based). */
+  importar_config_t1(banco, args) {
+    if (args.p_ngfw_modo && !['profile-based', 'policy-based'].includes(args.p_ngfw_modo)) return erroSql('23514');
+    return importarT0OuT1(banco, { ...args, t1: true });
   },
 
   /** 011: status + evento (+ remoção dos objetos ao cancelar) numa transação. */
@@ -757,6 +736,8 @@ const FUNCOES = {
     const anterior = tarefa.status;
     let evento = null;
     let mudou = false;
+    const desbloqueados = [];
+    const afetados = [];
     if (anterior === status) {
       if (!texto) return { data: { mudou: false, anterior, status, numero: tarefa.numero, evento: null }, error: null };
       evento = inserirEvento(banco, {
@@ -770,6 +751,8 @@ const FUNCOES = {
     } else {
       if (papel === 'filha' && status === 'aguardando_cliente') return erroSql('IS422');
       if (status === 'aguardando_cliente' && !texto) return erroSql('IS422');
+      // 018: concluir com dependência não concluída (inclusive cancelada) = IS409.
+      if (status === 'concluido' && dependenciasPendentes(banco, tarefa.id).length) return erroSql('IS409');
       tarefa.status = status;
       mudou = true;
       evento = inserirEvento(banco, {
@@ -788,6 +771,55 @@ const FUNCOES = {
           (o) => !(o.origem === 'tarefa' && o.tarefa_id === tarefa.id && o.empresa === dona)
         );
       }
+      const quemEvento = { autor_papel: papel, autor_uuid: e, automatico: true, ...quem };
+      // 018: concluído → desbloqueia quem ficou sem dependência pendente.
+      if (status === 'concluido') {
+        for (const dep of dependentesDe(banco, tarefa.id)) {
+          if (!STATUS_ABERTOS.includes(dep.status) || dependenciasPendentes(banco, dep.id).length) continue;
+          inserirEvento(banco, {
+            tarefa_id: dep.id,
+            tipo: 'dependencia',
+            evento: 'desbloqueada',
+            dependencia_tarefa_id: tarefa.id,
+            ...quemEvento,
+          });
+          desbloqueados.push({
+            id: dep.id,
+            numero: dep.numero,
+            nome: dep.nome,
+            responsavel_usuario: dep.responsavel_usuario ?? null,
+            empresa_destino_uuid: dep.empresa_destino_uuid,
+          });
+        }
+      }
+      // 018: cancelado → dependentes abertos/em andamento vão para aguardando_cliente; todos ganham o evento.
+      if (status === 'cancelado') {
+        for (const dep of dependentesDe(banco, tarefa.id)) {
+          if (!STATUS_ABERTOS.includes(dep.status)) continue;
+          const statusMudou = dep.status !== 'aguardando_cliente';
+          if (statusMudou) {
+            inserirEvento(banco, {
+              tarefa_id: dep.id,
+              tipo: 'status',
+              status_anterior: dep.status,
+              status_novo: 'aguardando_cliente',
+              ...quemEvento,
+            });
+            dep.status = 'aguardando_cliente';
+          }
+          const ev = inserirEvento(banco, {
+            tarefa_id: dep.id,
+            tipo: 'dependencia',
+            evento: 'cancelada',
+            dependencia_tarefa_id: tarefa.id,
+            ...quemEvento,
+          });
+          if (papel === 'pai') {
+            Object.assign(dep, { ultima_msg_em: ev.created_at, ultima_msg_papel: 'pai', lida_pai_em: ev.created_at });
+          }
+          afetados.push({ id: dep.id, numero: dep.numero, status_mudou: statusMudou });
+        }
+      }
     }
     if (texto) {
       Object.assign(tarefa, {
@@ -796,7 +828,126 @@ const FUNCOES = {
         [`lida_${papel}_em`]: evento.created_at,
       });
     }
-    return { data: { mudou, anterior, status, numero: tarefa.numero, evento }, error: null };
+    return {
+      data: { mudou, anterior, status, numero: tarefa.numero, evento, desbloqueados, afetados },
+      error: null,
+    };
+  },
+
+  /**
+   * 018: chamado + dependências + objeto no inventário + religação, numa transação (aqui: nada é gravado se o objeto
+   * colidir no unique).
+   */
+  criar_chamado(banco, { p_empresa: e, p_tarefa: linha, p_depende_de: candidatos, p_objeto: objeto }) {
+    const t = banco.tabelas;
+    if (
+      String(linha?.empresa_destino_uuid) !== String(e) ||
+      !linha.empresa_origem_uuid ||
+      !linha.localidade ||
+      !linha.type
+    ) {
+      return erroSql('IS422');
+    }
+    // CHECKs de valor cifrado (os da 010/016/017 que valem para as colunas que o servidor grava).
+    for (const c of ['script', 'autor', 'perfis', 'protocolo']) {
+      if (linha[c] != null && linha[c] !== '' && !String(linha[c]).startsWith('enc:v')) return erroSql('23514');
+    }
+    const tarefa = {
+      ...linha,
+      id: ++banco.seq,
+      created_at: new Date().toISOString(),
+      status: 'aberto',
+      empresa_destino_uuid: e,
+      script_formato: linha.script_formato ?? 'texto',
+      responsavel_usuario: null,
+    };
+    if (objeto) {
+      const r = banco
+        .from('objetos')
+        .insert([{ ...objeto, localidade: linha.localidade, empresa: e, origem: 'tarefa', tarefa_id: tarefa.id }])
+        .executar();
+      if (r.error) return { data: null, error: r.error };
+    }
+    numerarTarefa(banco, tarefa);
+    (t.tasks ??= []).push(tarefa);
+
+    const deps = (t.tarefa_dependencias ??= []);
+    for (const id of new Set((candidatos ?? []).map(Number))) {
+      const alvo = t.tasks.find(
+        (x) =>
+          x.id === id &&
+          x.id !== tarefa.id &&
+          String(x.empresa_destino_uuid) === String(e) &&
+          x.localidade === linha.localidade &&
+          STATUS_ABERTOS.includes(x.status)
+      );
+      if (alvo)
+        deps.push({ id: ++banco.seq, created_at: new Date().toISOString(), tarefa_id: tarefa.id, depende_de: id });
+    }
+    const dependencias = deps
+      .filter((d) => d.tarefa_id === tarefa.id)
+      .map((d) => t.tasks.find((x) => x.id === d.depende_de))
+      .map(({ id, numero, nome, type, status }) => ({ id, numero, nome, type, status }));
+
+    const religadas = [];
+    const tipos = Object.values(TIPOS_POR_ESPACO).find((lista) => lista.includes(linha.type));
+    if (tipos) {
+      const norm = (s) =>
+        String(s ?? '')
+          .trim()
+          .toLowerCase();
+      const candidatas = deps
+        .filter((d) => {
+          const c = t.tasks.find((x) => x.id === d.depende_de);
+          const dep = t.tasks.find((x) => x.id === d.tarefa_id);
+          return (
+            c?.status === 'cancelado' &&
+            String(c.empresa_destino_uuid) === String(e) &&
+            c.localidade === linha.localidade &&
+            tipos.includes(c.type) &&
+            norm(c.nome) === norm(linha.nome) &&
+            dep &&
+            dep.id !== tarefa.id &&
+            STATUS_ABERTOS.includes(dep.status)
+          );
+        })
+        .sort((a, b) => a.tarefa_id - b.tarefa_id || a.id - b.id);
+      for (const d of candidatas) {
+        if (deps.some((x) => x.tarefa_id === d.tarefa_id && x.depende_de === tarefa.id)) {
+          deps.splice(deps.indexOf(d), 1);
+          continue;
+        }
+        d.depende_de = tarefa.id;
+        const dep = t.tasks.find((x) => x.id === d.tarefa_id);
+        const quem = {
+          autor_papel: 'filha',
+          autor_uuid: String(linha.empresa_origem_uuid),
+          automatico: true,
+          autor_usuario: linha.autor_usuario ?? null,
+          autor_nome: linha.autor_nome ?? null,
+        };
+        inserirEvento(banco, {
+          tarefa_id: dep.id,
+          tipo: 'dependencia',
+          evento: 'religada',
+          dependencia_tarefa_id: tarefa.id,
+          ...quem,
+        });
+        const statusMudou = dep.status === 'aguardando_cliente';
+        if (statusMudou) {
+          dep.status = 'em_andamento';
+          inserirEvento(banco, {
+            tarefa_id: dep.id,
+            tipo: 'status',
+            status_anterior: 'aguardando_cliente',
+            status_novo: 'em_andamento',
+            ...quem,
+          });
+        }
+        religadas.push({ id: dep.id, numero: dep.numero, status_mudou: statusMudou });
+      }
+    }
+    return { data: { id: tarefa.id, numero: tarefa.numero, dependencias, religadas }, error: null };
   },
 
   /** 011: mensagem; o Cliente respondendo aguardando_cliente volta o chamado para em_andamento. */
@@ -1126,6 +1277,78 @@ const FUNCOES = {
     return { data: Object.entries(totais).map(([status, total]) => ({ status, total })), error: null };
   },
 };
+
+/** Corpo de importar_config_t0 (016) e importar_config_t1 (017, com `t1`: grava também `ngfw_modo`). */
+function importarT0OuT1(banco, args) {
+  const t = banco.tabelas;
+  const { p_empresa: e, p_localidade: loc, p_interfaces, p_objetos, p_regras_nomes, p_ngfw_modo, t1 } = args;
+  if (banco.falharImport) return erroSql('XX000');
+  const localidade = (t.localidades ?? []).find((l) => l.empresa === e && l.nome === loc);
+  if (!localidade) return erroSql('IS404');
+  const cifradoOuVazio = (v) => v == null || v === '' || String(v).startsWith('enc:v');
+  if (!cifradoOuVazio(p_regras_nomes) || p_interfaces.some((i) => !cifradoOuVazio(i.membros))) {
+    return erroSql('23514');
+  }
+  if (p_objetos.some((o) => o.categoria && !CATEGORIAS.includes(o.categoria))) return erroSql('23514');
+  const daLocalidade = (x) => x.empresa === e && x.localidade === loc;
+  const tarefaAberta = (o) =>
+    o.origem === 'tarefa' && (t.tasks ?? []).some((tk) => tk.id === o.tarefa_id && STATUS_ABERTOS.includes(tk.status));
+
+  t.interfaces = (t.interfaces ?? []).filter((i) => !daLocalidade(i));
+  t.objetos = (t.objetos ?? []).filter((o) => !daLocalidade(o) || tarefaAberta(o));
+
+  const vistosIf = new Set();
+  for (const i of p_interfaces) {
+    if (!i.nome || vistosIf.has(i.nome)) continue;
+    vistosIf.add(i.nome);
+    t.interfaces.push({
+      id: ++banco.seq,
+      nome: i.nome,
+      tipo: i.tipo || 'interface',
+      membros: i.membros || null,
+      localidade: loc,
+      empresa: e,
+    });
+  }
+
+  const vistos = new Set();
+  let objetos = 0;
+  for (const o of p_objetos) {
+    const categoria = o.categoria || 'endereco';
+    const chave = `${espacoDe(categoria)}|${o.nome_hash}`;
+    if (!o.nome || !o.nome_hash || vistos.has(chave)) continue;
+    vistos.add(chave);
+    const existente = t.objetos.find(
+      (x) => daLocalidade(x) && x.nome_hash === o.nome_hash && espacoDe(x.categoria) === espacoDe(categoria)
+    );
+    const linha = {
+      nome: o.nome,
+      nome_hash: o.nome_hash,
+      tipo: o.tipo,
+      info: o.info,
+      categoria,
+      localidade: loc,
+      empresa: e,
+      origem: 'import',
+    };
+    if (existente) Object.assign(existente, linha, { tarefa_id: null });
+    else t.objetos.push({ id: ++banco.seq, ...linha, tarefa_id: null });
+    objetos++;
+  }
+  const mantidos = t.objetos.filter((x) => daLocalidade(x) && x.origem === 'tarefa').length;
+  localidade.regras_nomes = p_regras_nomes || null;
+  localidade.importado_em = new Date().toISOString();
+  if (t1) localidade.ngfw_modo = p_ngfw_modo || 'profile-based';
+  return {
+    data: {
+      interfaces: vistosIf.size,
+      objetos,
+      objetos_de_tarefa_mantidos: mantidos,
+      importado_em: localidade.importado_em,
+    },
+    error: null,
+  };
+}
 
 export function criarBancoFalso() {
   const banco = {

@@ -33,7 +33,9 @@ import { useTarefa } from '../queries';
 import { useAtualizarStatus } from '../mutations';
 import { getTipo, rotuloTipo, STATUS, STATUS_ORDEM } from '../constants';
 import { formatDate, formatKey, formatValue, isAccept, splitList } from '../format';
+import { estaBloqueado } from '../dependencias';
 import { Conversa } from './conversa';
+import { AvisoDeDependencias, ListaDeChamados, ScriptBloqueado } from './dependencias';
 import { ResponsavelCampo } from './responsavel';
 import { ScriptBlock } from './script-block';
 import { StatusBadge, TipoIcon } from './status-badge';
@@ -70,6 +72,10 @@ const OCULTOS = new Set([
   'lida_filha_em',
   'aviso_pai_em',
   'aviso_filha_em',
+  // T1 fase 2: aviso, listas próprias e o cadeado.
+  'bloqueado',
+  'dependencias',
+  'dependentes',
 ]);
 
 const LISTAS = new Set(['objeto_origem', 'objeto_destino', 'user', 'grupo', 'porta', 'membros']);
@@ -86,6 +92,8 @@ const ORDEM_REGRA = [
   'porta',
   'acao',
   'nat',
+  // T1: perfis de segurança (objeto `{ tipo, ... }` ou null).
+  'perfis',
   'descricao',
   'observacao',
 ];
@@ -128,6 +136,34 @@ function camposDoServico(task, t) {
   return out;
 }
 
+/** Chaves dos perfis individuais na ordem do script (T1). */
+const CHAVES_PERFIL = ['ssl', 'av', 'web', 'dns', 'app', 'ips'];
+
+/**
+ * Campos dos perfis de segurança da regra (T1): o modo (individuais + inspeção, ou Profile Group) e cada perfil
+ * escolhido. Sem perfis, nada.
+ */
+function camposDosPerfis(perfis, t) {
+  if (!perfis || typeof perfis !== 'object') return [];
+  const r = (chave) => t(`tarefas.detalhePerfis.${chave}`);
+  if (perfis.tipo === 'grupo') {
+    return [{ key: 'perfis.grupo', label: r('grupo'), value: perfis.grupo ?? '', mono: true }];
+  }
+  return [
+    {
+      key: 'perfis',
+      label: r('titulo'),
+      value: t('tarefas.detalhePerfis.individuais', { inspecao: perfis.inspecao ?? 'flow' }),
+    },
+    ...CHAVES_PERFIL.filter((chave) => perfis[chave]).map((chave) => ({
+      key: `perfis.${chave}`,
+      label: r(chave),
+      value: perfis[chave],
+      mono: true,
+    })),
+  ];
+}
+
 const vazio = (v) => v === null || v === undefined || (typeof v === 'string' && v.trim() === '');
 
 /** Monta a lista de campos { key, label, value, list?, wide? } na ordem certa para o tipo. `i18n` = useI18n(). */
@@ -162,6 +198,11 @@ function buildFields(task, i18n) {
       continue;
     }
     if (key === 'mascara' && usados.has('mascara')) continue;
+    if (key === 'perfis') {
+      usados.add(key);
+      if (isRegra) fields.push(...camposDosPerfis(raw, t));
+      continue;
+    }
     if (key === 'protocolo' || key === 'porta') {
       // Serviço (T0 fase 3): protocolo + portas/tipo ICMP/número num bloco só (só aparece no tipo servico).
       if (key === 'protocolo' && task.type === 'servico') fields.push(...camposDoServico(task, t));
@@ -353,7 +394,7 @@ function MudarStatusConteudo({ taskId, anterior, proximo, onClose, atualizar, cl
  * `cliente`: sem "Aguardando cliente" (é a administradora pedindo algo ao cliente); se o chamado já está nele, a opção
  * aparece só como o status atual (desabilitada).
  */
-function StatusSelect({ taskId, status, cliente = false, numero, semResponsavel = false }) {
+function StatusSelect({ taskId, status, cliente = false, numero, semResponsavel = false, bloqueado = false }) {
   const { t } = useI18n();
   const atualizar = useAtualizarStatus();
   const [proximo, setProximo] = useState(null);
@@ -369,6 +410,8 @@ function StatusSelect({ taskId, status, cliente = false, numero, semResponsavel 
 
   const conhecido = STATUS[status] ? status : undefined;
   const ajudaId = `status-${taskId}-sem-responsavel`;
+  const bloqueadoId = `status-${taskId}-bloqueado`;
+  const descritoPor = [semResponsavel && ajudaId, bloqueado && bloqueadoId].filter(Boolean).join(' ') || undefined;
 
   return (
     <div className="flex flex-wrap items-center gap-3">
@@ -381,7 +424,7 @@ function StatusSelect({ taskId, status, cliente = false, numero, semResponsavel 
           id={`status-${taskId}`}
           className="h-11 min-w-48 sm:h-10"
           aria-busy={saving}
-          aria-describedby={semResponsavel ? ajudaId : undefined}
+          aria-describedby={descritoPor}
         >
           <SelectValue placeholder={t('tarefas.detalhe.escolhaStatus')} />
         </SelectTrigger>
@@ -389,10 +432,17 @@ function StatusSelect({ taskId, status, cliente = false, numero, semResponsavel 
           {STATUS_ORDEM.map((value) => {
             const soAdministradora = cliente && value === 'aguardando_cliente';
             if (soAdministradora && status !== value) return null;
+            // T1 fase 2: bloqueado não conclui (o servidor recusa com 409 dependencia_pendente).
+            const semConcluir = bloqueado && value === 'concluido' && status !== value;
             const s = STATUS[value];
             const Icon = s.icon;
             return (
-              <SelectItem key={value} value={value} disabled={soAdministradora}>
+              <SelectItem
+                key={value}
+                value={value}
+                disabled={soAdministradora || semConcluir}
+                aria-describedby={semConcluir ? bloqueadoId : undefined}
+              >
                 <span className={cn('size-2 rounded-full', s.dot)} aria-hidden="true" />
                 <Icon className="size-4" aria-hidden="true" />
                 {t(s.chave)}
@@ -404,6 +454,11 @@ function StatusSelect({ taskId, status, cliente = false, numero, semResponsavel 
       {semResponsavel && (
         <p id={ajudaId} className="w-full text-xs text-muted-foreground">
           {t('tarefas.responsavel.antesDoStatus')}
+        </p>
+      )}
+      {bloqueado && (
+        <p id={bloqueadoId} className="w-full text-xs text-muted-foreground">
+          {t('tarefas.dependencias.concluirBloqueado')}
         </p>
       )}
       {saving && (
@@ -484,6 +539,8 @@ export function TaskDetailSheet({ task, role, open, onOpenChange, aba, onAba, on
   const fields = state === 'ready' ? buildFields(merged, i18n) : [];
   const ativa = ABAS_DETALHE.includes(aba) ? aba : 'detalhes';
   const numero = merged.numero ? `#${merged.numero}` : null;
+  // T1 fase 2: depende de chamado de objeto não concluído (o servidor não manda o script).
+  const bloqueado = estaBloqueado(merged);
 
   return (
     <Sheet open={open} onOpenChange={onOpenChange}>
@@ -565,6 +622,7 @@ export function TaskDetailSheet({ task, role, open, onOpenChange, aba, onAba, on
           </div>
 
           <TabsContent value="detalhes" className="min-h-0 flex-1 space-y-6 overflow-y-auto p-4 sm:p-6">
+            {state === 'ready' && <AvisoDeDependencias task={merged} />}
             {taskId !== undefined && !semResumo && (
               <section
                 aria-label={t(podeMudarStatus ? 'tarefas.detalhe.alterarStatus' : 'tarefas.responsavel.titulo')}
@@ -586,6 +644,7 @@ export function TaskDetailSheet({ task, role, open, onOpenChange, aba, onAba, on
                     cliente={clienteAdmin}
                     numero={merged.numero}
                     semResponsavel={!merged.responsavel}
+                    bloqueado={bloqueado}
                   />
                 )}
               </section>
@@ -623,7 +682,7 @@ export function TaskDetailSheet({ task, role, open, onOpenChange, aba, onAba, on
                   )}
                 </section>
 
-                {(isPai || clienteAdmin) && !vazio(merged.script) && (
+                {(isPai || clienteAdmin) && (bloqueado || !vazio(merged.script)) && (
                   <section aria-labelledby="detalhe-script" className="space-y-2">
                     <h3 id="detalhe-script" className="text-sm font-semibold">
                       {t('tarefas.detalhe.script')}
@@ -631,9 +690,25 @@ export function TaskDetailSheet({ task, role, open, onOpenChange, aba, onAba, on
                     {clienteAdmin && (
                       <p className="text-xs text-muted-foreground">{t('tarefas.detalhe.scriptCliente')}</p>
                     )}
-                    <ScriptBlock script={merged.script} formato={merged.script_formato} />
+                    {bloqueado ? (
+                      <ScriptBloqueado />
+                    ) : (
+                      <ScriptBlock script={merged.script} formato={merged.script_formato} />
+                    )}
                   </section>
                 )}
+
+                <ListaDeChamados
+                  id="detalhe-dependencias"
+                  titulo={t('tarefas.dependencias.listaDependencias')}
+                  itens={merged.dependencias}
+                />
+                <ListaDeChamados
+                  id="detalhe-dependentes"
+                  titulo={t('tarefas.dependencias.listaDependentes')}
+                  ajuda={t('tarefas.dependencias.listaDependentesAjuda')}
+                  itens={merged.dependentes}
+                />
               </>
             )}
           </TabsContent>

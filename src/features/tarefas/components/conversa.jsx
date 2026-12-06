@@ -3,6 +3,8 @@ import {
   ArrowDown,
   CirclePlus,
   Loader2,
+  Lock,
+  LockOpen,
   RefreshCw,
   RotateCw,
   SendHorizontal,
@@ -19,6 +21,8 @@ import { useI18n } from '@/i18n';
 import { cn } from '@/lib/utils';
 import { useConversa } from '../queries';
 import { useEnviarMensagem, useMarcarLida } from '../mutations';
+import { partesDoEvento } from '../dependencias';
+import { PartesDaFrase } from './dependencias';
 import { StatusBadge } from './status-badge';
 
 const MAX_MENSAGEM = 4000;
@@ -105,7 +109,13 @@ function EventoStatus({ evento, autor, locale }) {
       <div className="flex flex-wrap items-center justify-center gap-x-1.5 gap-y-1 text-xs text-muted-foreground">
         <RefreshCw className="size-3.5 shrink-0" aria-hidden="true" />
         {evento.automatico ? (
-          <span>{t('tarefas.conversa.automatico')}</span>
+          <span>
+            {t(
+              evento.statusNovo === 'aguardando_cliente'
+                ? 'tarefas.conversa.automaticoAguardando'
+                : 'tarefas.conversa.automatico'
+            )}
+          </span>
         ) : evento.statusAnterior ? (
           <>
             <span>{t('tarefas.conversa.mudouStatus', { empresa: autor })}</span>
@@ -145,6 +155,22 @@ function EventoResponsavel({ evento, autor, locale }) {
               autor,
               nome: evento.responsavelNome || t('tarefas.responsavel.semNome'),
             })}
+      </span>
+      <span aria-hidden="true">·</span>
+      <Hora iso={evento.created_at} locale={locale} />
+    </li>
+  );
+}
+
+/** Evento de dependência (T1 fase 2: cancelada, religada, desbloqueada), com o link do chamado referido. */
+function EventoDependencia({ evento, locale }) {
+  const { t } = useI18n();
+  const Icone = evento.evento === 'desbloqueada' ? LockOpen : Lock;
+  return (
+    <li className="flex flex-wrap items-center justify-center gap-x-1.5 gap-y-1 py-1 text-center text-xs text-muted-foreground">
+      <Icone className="size-3.5 shrink-0" aria-hidden="true" />
+      <span className="[overflow-wrap:anywhere]">
+        <PartesDaFrase partes={partesDoEvento(evento, t)} />
       </span>
       <span aria-hidden="true">·</span>
       <Hora iso={evento.created_at} locale={locale} />
@@ -411,6 +437,8 @@ export function Conversa({ taskId, createdAt, naoLida, isPai, nomes, ativa }) {
       itens.push(<EventoStatus key={e.id} evento={e} autor={quemDe(e).autor} locale={locale} />);
     } else if (e.tipo === 'responsavel') {
       itens.push(<EventoResponsavel key={e.id} evento={e} autor={quemDe(e).autor} locale={locale} />);
+    } else if (e.tipo === 'dependencia') {
+      itens.push(<EventoDependencia key={e.id} evento={e} locale={locale} />);
     } else {
       const quem = quemDe(e);
       itens.push(

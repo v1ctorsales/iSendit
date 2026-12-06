@@ -27,6 +27,8 @@ constraint/índice único vem com a consulta que confere os dados antes.
 | 014 | `014_cliente_status.sql` | função `mudar_status_chamado` (status por papel: o Admin do cliente muda o status dos chamados da empresa dele; cancelar limpa os objetos na Administradora) | **pendente**: antes do deploy (`docs/deploy-cliente-status.md`) |
 | 015 | `015_responsavel.sql` | `tasks.responsavel_usuario` (FK `usuarios` `on delete set null`, índice parcial), `tarefa_mensagens.responsavel_nome`, tipo de evento `responsavel`, função `definir_responsavel_chamado` | **pendente**: antes do deploy (`docs/deploy-responsavel.md`) |
 | 016 | `016_t0_inventario.sql` | T0: `objetos.categoria` + `espaco` (gerada) e o índice único por espaço (sai o da 010; `importar_config_cifrado` recriada para ele), `interfaces.tipo` + `membros` (cifrado), `localidades.regras_nomes` (cifrado) + `importado_em`, `tasks.protocolo` (cifrado), `tasks_type_check` com `mac`/`servico`/`grupoServico`, função `importar_config_t0` | aplicada (12/2026), antes do deploy da T0 (`docs/deploy-t0.md`) |
+| 017 | `017_t1.sql` | T1: categorias de perfil em `objetos.categoria`, `localidades.ngfw_modo`, `tasks.perfis` (cifrado), função `importar_config_t1`; para a fase 2: tabela `tarefa_dependencias` e os eventos `'dependencia'` em `tarefa_mensagens` (`dependencia_tarefa_id`, `evento`) | aplicada (06/12/2026) |
+| 018 | `018_dependencias.sql` | T1 fase 2: função `criar_chamado` (chamado + dependências + objeto + religação numa transação) e `mudar_status_chamado` recriada (409 ao concluir bloqueado, desbloqueio, cancelamento dos dependentes) | **pendente**: antes do deploy da fase 2 (`docs/deploy-t1.md`) |
 
 Depois do deploy: `supabase/sql/pos-deploy-rls.sql` (liga o RLS sem policies) e, conferida a 008 no ar,
 `supabase/sql/pos-deploy-localidades-filhas.sql` (apaga a tabela `localidades_filhas`, irreversível). Depois do backfill da
@@ -126,8 +128,8 @@ em `categoria`; o `nome_hash` é por espaço de nomes e o único é `(empresa, l
 | `account` setNewPassword | R, U(senha) | | | | |
 | `tasks` list | | R (+ `contar_tarefas`) | | | |
 | `tasks` get | | R | | | |
-| `tasks` createRegra | R | W | | | |
-| `tasks` createObjeto | R | W | | | R, W (`origem = 'tarefa'`) |
+| `tasks` createRegra (`criar_chamado`, 018) | R | W (+ W `tarefa_dependencias`) | | | R |
+| `tasks` createObjeto (`criar_chamado`, 018) | R | W (+ W/U `tarefa_dependencias` na religação, W `tarefa_mensagens`) | | | R, W (`origem = 'tarefa'`) |
 | `tasks` updateStatus (`mudar_status_chamado`, 014; Pai e Admin do cliente) | | U (+ W `tarefa_mensagens`) | | | D (se `cancelado`) |
 | `tasks` responsaveis, setResponsavel (`definir_responsavel_chamado`, 015) | | U (`responsavel_usuario`) + W `tarefa_mensagens` (+ R `usuarios`) | | | |
 | `tasks` mensagens, enviarMensagem, marcarLida | (R, aviso) | R/U (`ultima_msg_*`, `lida_*`, `aviso_*`, status automático) + R/W `tarefa_mensagens` | | | |
@@ -137,7 +139,7 @@ em `categoria`; o `nome_hash` é por espaço de nomes e o único é `(empresa, l
 | `localidades` update (`atualizar_localidade`) | R (confere a Filha) | U(localidade, se o nome muda) | U (nome, `filha_uuid`) | U (se o nome muda) | U (se o nome muda) |
 | `localidades` rename (`renomear_localidade`) | | U(localidade) | U | U | U |
 | `localidades` delete (`excluir_localidade`) | | | D | D | D |
-| `localidades` import (`importar_config_t0`, 016) | | R | R, U (`regras_nomes`, `importado_em`) | D, W | D, W |
+| `localidades` import (`importar_config_t1`, 017; antes `importar_config_t0`) | | R | R, U (`regras_nomes`, `importado_em`, `ngfw_modo`) | D, W | D, W |
 | `interfaces` list, create, rename, delete | | | (Filha: R `filha_uuid = sub`) | R, W, U, D | |
 | `objetos` list | | | (Filha: R `filha_uuid = sub`) | | R |
 | `tasks` createRegra / createObjeto | | | (R `filha_uuid = sub` antes de gravar) | | |

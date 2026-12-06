@@ -7,6 +7,8 @@
  * - `VERIFICADORES_DE_NOME`: o nome está livre? (`tasks.verificarNome`, `createRegra` e `createObjeto`). Por espaço:
  *   `regra`, `endereco` (address e addrgrp) e `servico` (service custom e service group) (fase 3).
  * - `conferirMembros` (fase 3): os membros de um grupo de endereços ou de serviços existem no inventário.
+ * - T1: perfis de segurança da regra (`CAMPOS_DE_PERFIL`, `lerNgfwModo`, `exigirPerfisDisponiveis`,
+ *   `conferirPerfisProxy`); os nomes dos perfis entram no mesmo `objeto_inexistente`, com o campo `perfis.<chave>`.
  *
  * Comparação de existência EXATA (o FortiOS diferencia maiúsculas em nomes de objeto). Nomes NOVOS (regra e objeto),
  * sem diferenciar maiúsculas (o FortiOS recusa a duplicata assim). Nunca loga nomes.
@@ -40,6 +42,20 @@ const CAMPOS_DE_OBJETO = [
 
 const CAMPOS_DE_INTERFACE = ['interfaceOrigem', 'interfaceDestino'];
 
+/** T1: chave de `perfis` → categoria do inventário (cada uma é o seu espaço de nomes). */
+export const CAMPOS_DE_PERFIL = Object.freeze({
+  ssl: 'perfil_ssl',
+  av: 'perfil_av',
+  web: 'perfil_web',
+  dns: 'perfil_dns',
+  app: 'perfil_app',
+  ips: 'perfil_ips',
+  grupo: 'grupo_perfis',
+});
+
+/** Perfis que podem ser `proxy` (`set feature-set proxy`): só valem com a inspeção proxy. */
+const PERFIS_COM_FEATURE_SET = ['av', 'web'];
+
 /** `%`, `_` e `\` literais no ilike. */
 const escaparLike = (s) => String(s).replace(/[\\%_]/g, (c) => `\\${c}`);
 
@@ -48,11 +64,11 @@ const normalizarNome = (s) =>
     .trim()
     .toLowerCase();
 
-/** Objetos da localidade decifrados (`{ nome, info, categoria, origem }`), numa consulta. */
+/** Objetos da localidade decifrados (`{ nome, info, categoria, origem, tarefa_id }`), numa consulta. */
 export async function carregarObjetos(empresa, localidade) {
   const { data, error } = await supabase
     .from('objetos')
-    .select('id, nome, info, categoria, origem')
+    .select('id, nome, info, categoria, origem, tarefa_id')
     .eq('empresa', empresa)
     .eq('localidade', localidade);
   if (error) throw falhaNoBanco('Erro ao ler os objetos da localidade', error);
@@ -94,7 +110,60 @@ export function nomesForaDoInventario(input, inventario) {
     const nomes = separarLista(input[campo]).filter((nome) => !validos.has(nome));
     if (nomes.length) faltando.push({ campo, nomes: [...new Set(nomes)] });
   }
+
+  // T1: cada perfil escolhido tem que existir na categoria dele (comparação exata, como os objetos).
+  for (const [chave, categoria] of Object.entries(CAMPOS_DE_PERFIL)) {
+    const nome = input.perfis?.[chave];
+    if (!nome) continue;
+    if (!inventario.objetos.some((o) => categoriaDe(o) === categoria && o.nome === nome)) {
+      faltando.push({ campo: `perfis.${chave}`, nomes: [nome] });
+    }
+  }
   return faltando;
+}
+
+/** `localidades.ngfw_modo` (T1; null = ainda não importada com o TXT da T1). */
+export async function lerNgfwModo(empresa, localidade) {
+  const { data, error } = await supabase
+    .from('localidades')
+    .select('ngfw_modo')
+    .eq('empresa', empresa)
+    .eq('nome', localidade)
+    .maybeSingle();
+  if (error) throw falhaNoBanco('Erro ao ler o modo NGFW da localidade', error);
+  return data?.ngfw_modo ?? null;
+}
+
+/**
+ * Perfis só numa localidade `profile-based` (T1). 400 `perfis_indisponiveis` com `motivo`: `policy_based` (fora do
+ * escopo da T1) ou `reimportar` (null: importada antes da T1).
+ */
+export function exigirPerfisDisponiveis(ngfwModo) {
+  if (ngfwModo === 'profile-based') return;
+  if (ngfwModo === 'policy-based') {
+    throw new HttpError(400, 'tarefas.perfisPolicyBased', 'perfis_indisponiveis', undefined, {
+      motivo: 'policy_based',
+    });
+  }
+  throw new HttpError(400, 'tarefas.perfisReimportar', 'perfis_indisponiveis', undefined, { motivo: 'reimportar' });
+}
+
+/**
+ * AV e Web Filter `proxy` (`info = 'proxy'` no inventário) só com `inspecao: 'proxy'` (T1). Senão 400 `perfil_proxy`
+ * com `campos: [{ campo: 'perfis.av' | 'perfis.web', nomes }]`. Roda depois de `conferirRegra` (os nomes já existem).
+ */
+export function conferirPerfisProxy(perfis, inventario) {
+  if (perfis?.tipo !== 'individual' || perfis.inspecao === 'proxy') return;
+  const campos = PERFIS_COM_FEATURE_SET.filter((chave) => perfis[chave])
+    .filter((chave) =>
+      inventario.objetos.some(
+        (o) => categoriaDe(o) === CAMPOS_DE_PERFIL[chave] && o.nome === perfis[chave] && o.info === 'proxy'
+      )
+    )
+    .map((chave) => ({ campo: `perfis.${chave}`, nomes: [perfis[chave]] }));
+  if (!campos.length) return;
+  const itens = campos.flatMap((c) => c.nomes).join(', ');
+  throw new HttpError(400, 'tarefas.perfilProxy', 'perfil_proxy', { itens }, { campos });
 }
 
 /** 400 `objeto_inexistente` com `campos: [{ campo, nomes }]` se algum nome não existe. */
@@ -256,3 +325,102 @@ export function conferirMembros({ formType, membros }, objetos) {
     { campos: [{ campo: 'membros', nomes }] }
   );
 }
+
+/* ------------------------------------------------------------------ */
+/* T1 fase 2: dependência de objeto pendente                           */
+/* ------------------------------------------------------------------ */
+
+/**
+ * Campos de cada tipo de chamado que podem usar um objeto PEDIDO pelo iSendIt (e o que eles aceitam). Usuários, grupos de
+ * usuário, interfaces e perfis não são pedidos pelo iSendIt: nunca geram dependência.
+ */
+const CAMPOS_COM_DEPENDENCIA = {
+  regrafw: [
+    { campo: 'objetoorigem', aceita: ehEndereco },
+    { campo: 'objetodestino', aceita: ehEndereco },
+    { campo: 'porta', aceita: ehServico },
+  ],
+  addressGroup: [{ campo: 'membros', aceita: ehEndereco }],
+  grupoServico: [{ campo: 'membros', aceita: ehServico }],
+};
+
+/** Tipos de chamado que podem depender de outro (regra e grupos). */
+export const TIPOS_COM_DEPENDENCIA = Object.freeze(Object.keys(CAMPOS_COM_DEPENDENCIA));
+
+/**
+ * Chamados de objeto dos quais o chamado novo depende: os nomes usados (comparação exata, como a conferência do
+ * inventário) que estão no inventário com `origem = 'tarefa'`. O banco (criar_chamado) confere que cada um é da mesma
+ * Administradora e localidade e ainda não está concluído; o resto é descartado lá.
+ */
+export function dependenciasCandidatas(type, input, objetos) {
+  const campos = CAMPOS_COM_DEPENDENCIA[type];
+  if (!campos) return [];
+  const ids = new Set();
+  for (const { campo, aceita } of campos) {
+    const nomes = new Set(separarLista(input[campo]));
+    for (const o of objetos) {
+      if (o.origem === 'tarefa' && o.tarefa_id != null && aceita(o) && nomes.has(o.nome)) ids.add(Number(o.tarefa_id));
+    }
+  }
+  return [...ids];
+}
+
+const COLUNAS_DA_DEPENDENCIA = 'id, numero, nome, type, status';
+const resumoDaTarefa = ({ id, numero, nome, type, status }) => ({
+  id,
+  numero: numero ?? null,
+  nome: nome ?? '',
+  type,
+  status,
+});
+const porNumero = (a, b) => (a.numero ?? 0) - (b.numero ?? 0) || a.id - b.id;
+
+/**
+ * Dependências dos chamados `ids`: `Map(tarefa_id → [{ id, numero, nome, type, status }])`, com DUAS consultas (as linhas
+ * de tarefa_dependencias e os chamados referidos), sem N+1. Os ids vêm de chamados que a sessão já pode ver; os
+ * referidos foram conferidos na criação (mesma Administradora e localidade).
+ */
+export async function dependenciasDos(ids) {
+  const mapa = new Map(ids.map((id) => [Number(id), []]));
+  if (!ids.length) return mapa;
+  const { data: linhas, error } = await supabase
+    .from('tarefa_dependencias')
+    .select('tarefa_id, depende_de')
+    .in('tarefa_id', ids);
+  if (error) throw falhaNoBanco('Erro ao ler as dependências', error);
+  if (!linhas?.length) return mapa;
+  const referidas = await tarefasPorId(linhas.map((l) => l.depende_de));
+  for (const l of linhas) {
+    // Sem a linha do chamado referido (não deveria acontecer: FK restrict) = pendente, por segurança.
+    const t = referidas.get(Number(l.depende_de)) ?? {
+      id: Number(l.depende_de),
+      numero: null,
+      nome: '',
+      type: null,
+      status: null,
+    };
+    mapa.get(Number(l.tarefa_id))?.push(t);
+  }
+  for (const lista of mapa.values()) lista.sort(porNumero);
+  return mapa;
+}
+
+/** Chamados que dependem do chamado `id` (o detalhe de um chamado de objeto): `[{ id, numero, nome, type, status }]`. */
+export async function dependentesDo(id) {
+  const { data: linhas, error } = await supabase.from('tarefa_dependencias').select('tarefa_id').eq('depende_de', id);
+  if (error) throw falhaNoBanco('Erro ao ler os dependentes', error);
+  if (!linhas?.length) return [];
+  const tarefas = await tarefasPorId(linhas.map((l) => l.tarefa_id));
+  return [...tarefas.values()].sort(porNumero);
+}
+
+async function tarefasPorId(ids) {
+  const unicos = [...new Set(ids.map(Number))];
+  if (!unicos.length) return new Map();
+  const { data, error } = await supabase.from('tasks').select(COLUNAS_DA_DEPENDENCIA).in('id', unicos);
+  if (error) throw falhaNoBanco('Erro ao ler os chamados das dependências', error);
+  return new Map((data ?? []).map((t) => [Number(t.id), resumoDaTarefa(t)]));
+}
+
+/** Bloqueado = alguma dependência cujo chamado não está concluído (aberto, em andamento, aguardando ou cancelado). */
+export const estaBloqueado = (dependencias) => (dependencias ?? []).some((d) => d.status !== 'concluido');

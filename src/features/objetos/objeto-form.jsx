@@ -1,0 +1,803 @@
+import { useEffect, useMemo, useReducer, useState } from 'react';
+import { Boxes, Cable, Combine, EthernetPort, FileText, Globe, Loader2, MapPin, Network } from 'lucide-react';
+import { toast } from 'sonner';
+import { PageContainer, PageHeader } from '@/components/layout/page-header';
+import { ChipsInput } from '@/components/forms/chips-input';
+import { mergeTokens, resolvedorDeNomes } from '@/components/forms/chips';
+import { FormField, FormSection, InlineError } from '@/components/forms/form-layout';
+import { fieldIds, focusField } from '@/components/forms/field-utils';
+import { LocalidadeSelect } from '@/components/forms/localidade-select';
+import { SubmitBar } from '@/components/forms/submit-bar';
+import { Input } from '@/components/ui/input';
+import { Label } from '@/components/ui/label';
+import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from '@/components/ui/select';
+import { Textarea } from '@/components/ui/textarea';
+import { ToggleGroup, ToggleGroupItem } from '@/components/ui/toggle-group';
+import { useSemLocalidadesTexto } from '@/features/conta/queries';
+import { useLocalidades, useObjetos, usePrefetchLocalidade } from '@/features/rede/hooks';
+import { useCriarObjeto } from '@/features/tarefas/mutations';
+import { useVerificarNome } from '@/features/tarefas/queries';
+import { useI18n } from '@/i18n';
+import { cn } from '@/lib/utils';
+import { sugestoesDoCampo } from '@/lib/inventario';
+import { isByte, isFaixaDePorta, isFqdn, normalizarMac, parseCidr, prefixToMask, separarPortas } from '@/lib/net';
+
+const MASCARA_PADRAO = '/32';
+const MAX_NOME_OBJETO = 79;
+/** Os mesmos limites do servidor (server/actions/tasks.js). */
+const MAX_MACS = 50;
+const MAX_FAIXAS_SERVICO = 16;
+
+/**
+ * Valores gravados em `formType`, agrupados pelo espaço de nomes do FortiOS (T0 fase 3): endereços (address + addrgrp)
+ * e serviços (service custom + service group). `membros`: categoria do inventário dos membros do grupo
+ * (src/lib/inventario.js). Rótulos em formularios.objeto.tipos/titulos.
+ */
+const GRUPOS_DE_TIPO = [
+  {
+    chave: 'enderecos',
+    espaco: 'endereco',
+    tipos: [
+      { value: 'ip', icon: Network },
+      { value: 'fqdn', icon: Globe },
+      { value: 'mac', icon: EthernetPort },
+      { value: 'addressGroup', icon: Boxes, membros: 'enderecoOrigem' },
+    ],
+  },
+  {
+    chave: 'servicos',
+    espaco: 'servico',
+    tipos: [
+      { value: 'servico', icon: Cable },
+      { value: 'grupoServico', icon: Combine, membros: 'servico' },
+    ],
+  },
+];
+const TIPOS = GRUPOS_DE_TIPO.flatMap((g) => g.tipos.map((tipo) => ({ ...tipo, espaco: g.espaco })));
+const tipoDe = (value) => TIPOS.find((t) => t.value === value) ?? TIPOS[0];
+
+const PROTOCOLOS = ['TCP', 'UDP', 'SCTP', 'ICMP', 'IP'];
+const COM_PORTAS = new Set(['TCP', 'UDP', 'SCTP']);
+
+/** Chip de MAC: normalizado quando válido (aa:bb:…); inválido fica como foi digitado, com o aviso no campo. */
+const macDoChip = (token) => normalizarMac(token) ?? token.trim();
+
+// /32 → /1, como o seletor antigo (/0 pode ser digitado como 0.0.0.0/0).
+const MASCARAS = Array.from({ length: 32 }, (_, i) => 32 - i).map((n) => ({
+  value: `/${n}`,
+  label: `/${n}`,
+  mask: prefixToMask(n),
+}));
+
+const INITIAL = {
+  tipo: 'ip',
+  localidade: '',
+  nomeObj: '',
+  ip: '',
+  masc: MASCARA_PADRAO,
+  fqdn: '',
+  membros: [],
+  membrosText: '',
+  macs: [],
+  macsText: '',
+  protocolo: 'TCP',
+  portas: '',
+  portaOrigem: '',
+  icmpTipo: '',
+  protocoloNumero: '',
+  desc: '',
+  obs: '',
+};
+
+function reducer(state, event) {
+  switch (event.type) {
+    case 'set':
+      return { ...state, [event.field]: event.value };
+    case 'tipo': {
+      // Trocar de tipo mantém os campos (localidade, nome, comentário, observação...). Os membros de um grupo de
+      // endereços não valem num grupo de serviços (e vice-versa): trocar entre os dois limpa a seleção.
+      if (event.value === state.tipo) return state;
+      const membrosValem = tipoDe(event.value).membros === tipoDe(state.tipo).membros;
+      return { ...state, tipo: event.value, ...(membrosValem ? {} : { membros: [], membrosText: '' }) };
+    }
+    case 'localidade':
+      if (event.value === state.localidade) return state;
+      // Os membros do grupo são objetos da localidade: trocar a localidade limpa a seleção.
+      return { ...state, localidade: event.value, membros: [], membrosText: '' };
+    case 'reset':
+      // Reset completo após o envio (inclui os membros: corrige B17). Mantém tipo e localidade.
+      return { ...INITIAL, tipo: state.tipo, localidade: state.localidade };
+    default:
+      return state;
+  }
+}
+
+/**
+ * Estado inicial a partir de `{ tipo, localidade, nome }`: a URL de Enviar objeto (T0 fase 2, `?localidade=&tipo=&nome=`,
+ * links antigos) ou o painel Novo objeto da regra (T1 fase 3). Tipo desconhecido = o padrão (IP).
+ */
+function estadoInicial({ tipo, localidade, nome } = {}) {
+  return {
+    ...INITIAL,
+    tipo: TIPOS.some((t) => t.value === tipo) ? tipo : INITIAL.tipo,
+    localidade: localidade ?? '',
+    nomeObj: (nome ?? '').trim().slice(0, MAX_NOME_OBJETO),
+  };
+}
+
+/** IP e máscara no formato que o backend espera: ip "10.0.0.0", masc "/24". */
+function ipEMascara(form) {
+  const parsed = parseCidr(form.ip);
+  if (!parsed) return null;
+  return { ip: parsed.ip, masc: parsed.prefix != null ? `/${parsed.prefix}` : form.masc, cidr: parsed.prefix != null };
+}
+
+/**
+ * Formulário de objeto (os 6 tipos), usado pela página Enviar objeto e pelo painel Novo objeto da regra (T1 fase 3):
+ * mesma validação, mesma checagem de nome em tempo real e o mesmo envio (`createObjeto`).
+ *
+ * - inicial: `{ tipo, localidade, nome }` (lido só na montagem; para recomeçar, troque a `key`).
+ * - localidadeFixa: a localidade aparece só para leitura (o painel: o objeto é da localidade da regra).
+ * - variante: 'pagina' (cabeçalho da página e a barra de envio presa ao rodapé) | 'painel' (só o conteúdo, com a barra
+ *   no fim do painel).
+ * - onEnviado({ resposta, formType, nome, macs }): depois do envio com sucesso (o toast é de quem usa). Na página, o
+ *   formulário é limpo em seguida (mantém tipo e localidade).
+ * - onSujoChange(sujo): avisa quando algo difere do estado inicial (o painel pede confirmação para descartar).
+ */
+export function ObjetoForm({
+  formId = 'form-objeto',
+  inicial,
+  localidadeFixa = false,
+  variante = 'pagina',
+  onEnviado,
+  onSujoChange,
+}) {
+  const { t } = useI18n();
+  const titulo = (tipo) => t(`formularios.objeto.titulos.${tipo}`);
+  const [estadoDeInicio] = useState(() => estadoInicial(inicial));
+  const [form, dispatch] = useReducer(reducer, estadoDeInicio);
+  const sujo = useMemo(
+    () => Object.keys(estadoDeInicio).some((k) => JSON.stringify(form[k]) !== JSON.stringify(estadoDeInicio[k])),
+    [form, estadoDeInicio]
+  );
+  useEffect(() => {
+    onSujoChange?.(sujo);
+  }, [sujo, onSujoChange]);
+  const { mutateAsync: criarObjeto, isPending: submitting } = useCriarObjeto();
+  // Só os grupos usam a lista de objetos (membros); os outros tipos não buscam nada da localidade.
+  const prefetchLocalidade = usePrefetchLocalidade({ interfaces: false });
+  const [showErrors, setShowErrors] = useState(false);
+  const [touched, setTouched] = useState({});
+  const set = (field) => (value) => dispatch({ type: 'set', field, value });
+  const touch = (field) => () => setTouched((t) => (t[field] ? t : { ...t, [field]: true }));
+
+  const tipo = tipoDe(form.tipo);
+  const ehGrupo = Boolean(tipo.membros);
+  const localidades = useLocalidades();
+  const semLocalidadesTexto = useSemLocalidadesTexto();
+  // Volta ao focar a janela: um serviço pedido em outra aba aparece aqui para o grupo.
+  const objetos = useObjetos(ehGrupo ? form.localidade : '', { refetchOnWindowFocus: 'always' });
+  // Nome único no espaço do tipo (7b): trocar entre endereço e serviço refaz a checagem (outra chave).
+  const nome = useVerificarNome({ localidade: form.localidade, espaco: tipo.espaco, nome: form.nomeObj });
+  const nomeRepetido = nome.livre === false;
+
+  // T0: membros de um grupo de endereços = endereços e grupos de endereço; de um grupo de serviços = serviços e grupos
+  // de serviço. Digitar em outra caixa resolve para o nome exato do inventário (o mesmo do formulário de regra).
+  const sugestoesMembros = useMemo(
+    () => (tipo.membros ? sugestoesDoCampo(objetos.data, tipo.membros) : []),
+    [objetos.data, tipo.membros]
+  );
+  const resolverMembro = useMemo(() => resolvedorDeNomes(sugestoesMembros.map((o) => o.nome)), [sugestoesMembros]);
+  const membrosMerge = useMemo(
+    () => mergeTokens(form.membros, form.membrosText, { resolve: resolverMembro }),
+    [form.membros, form.membrosText, resolverMembro]
+  );
+  const membrosFinal = membrosMerge.value;
+  const membrosRejeitados = ehGrupo && !objetos.loading ? membrosMerge.rejected : [];
+  const macsFinal = useMemo(
+    () => mergeTokens(form.macs, form.macsText, { transform: macDoChip }).value,
+    [form.macs, form.macsText]
+  );
+  const macsInvalidos = macsFinal.filter((m) => !normalizarMac(m));
+  const portas = separarPortas(form.portas);
+  const portasInvalidas = portas.filter((p) => !isFaixaDePorta(p, { min: 1 }));
+  const comPortas = COM_PORTAS.has(form.protocolo);
+
+  const endereco = ipEMascara(form);
+
+  // Erros por campo: { id: [texto do "Falta:", mensagem no campo, mostrar já?] }.
+  const falta = (chave) => t(`formularios.objeto.faltam.${chave}`);
+  const erro = (chave, vars) => t(`formularios.objeto.erros.${chave}`, vars);
+  const problems = [];
+  if (!form.localidade) problems.push(['obj-localidade', falta('localidade'), t('formularios.escolhaLocalidade')]);
+  if (!form.nomeObj.trim()) problems.push(['obj-nome', falta('nome'), erro('nome')]);
+  else if (nomeRepetido) problems.push(['obj-nome', falta('nomeRepetido'), t('formularios.objeto.nomeRepetido'), true]);
+  if (form.tipo === 'ip') {
+    if (!form.ip.trim()) problems.push(['obj-ip', falta('ip'), erro('ip')]);
+    else if (!endereco) problems.push(['obj-ip', falta('ipValido'), erro('ipInvalido'), true]);
+  }
+  if (form.tipo === 'fqdn') {
+    if (!form.fqdn.trim()) problems.push(['obj-fqdn', falta('fqdn'), erro('fqdn')]);
+    else if (!isFqdn(form.fqdn)) problems.push(['obj-fqdn', falta('fqdnValido'), erro('fqdnInvalido'), true]);
+  }
+  if (form.tipo === 'mac') {
+    if (!macsFinal.length) problems.push(['obj-macs', falta('macs'), erro('macs')]);
+    else if (macsInvalidos.length) {
+      problems.push([
+        'obj-macs',
+        falta('macsValidos'),
+        erro('macsInvalidos', { itens: macsInvalidos.join(', ') }),
+        true,
+      ]);
+    } else if (macsFinal.length > MAX_MACS) {
+      problems.push(['obj-macs', falta('macsValidos'), erro('macsMax', { max: MAX_MACS }), true]);
+    }
+  }
+  if (form.tipo === 'servico' && comPortas) {
+    if (!portas.length) problems.push(['obj-portas', falta('portas'), erro('portas')]);
+    else if (portasInvalidas.length) {
+      problems.push([
+        'obj-portas',
+        falta('portasValidas'),
+        erro('portasInvalidas', { itens: portasInvalidas.join(', ') }),
+        true,
+      ]);
+    } else if (new Set(portas).size > MAX_FAIXAS_SERVICO) {
+      problems.push(['obj-portas', falta('portasValidas'), erro('portasMax', { max: MAX_FAIXAS_SERVICO }), true]);
+    }
+    if (form.portaOrigem.trim() && !isFaixaDePorta(form.portaOrigem, { min: 0 })) {
+      problems.push(['obj-porta-origem', falta('portaOrigem'), erro('portaOrigem'), true]);
+    }
+  }
+  if (form.tipo === 'servico' && form.protocolo === 'ICMP' && form.icmpTipo.trim() && !isByte(form.icmpTipo)) {
+    problems.push(['obj-icmp-tipo', falta('icmpTipo'), erro('icmpTipo'), true]);
+  }
+  if (form.tipo === 'servico' && form.protocolo === 'IP' && !isByte(form.protocoloNumero)) {
+    const vazio = !form.protocoloNumero.trim();
+    problems.push(['obj-protocolo-numero', falta('protocoloNumero'), erro('protocoloNumero'), !vazio]);
+  }
+  if (ehGrupo) {
+    const erroVazio = erro(form.tipo === 'grupoServico' ? 'membrosServico' : 'membros');
+    if (membrosRejeitados.length) {
+      problems.push([
+        'obj-membros',
+        falta('corrigirMembros'),
+        t('formularios.regra.naoEncontrados', { itens: membrosRejeitados.join(', ') }),
+      ]);
+    } else if (!membrosFinal.length) problems.push(['obj-membros', falta('membros'), erroVazio]);
+    else if (membrosFinal.some((m) => m.toLowerCase() === form.nomeObj.trim().toLowerCase())) {
+      problems.push(['obj-membros', falta('membros'), erro('membroProprio'), true]);
+    }
+  }
+
+  const errorFor = (id) => {
+    const p = problems.find(([pid]) => pid === id);
+    if (!p) return undefined;
+    const [, , message, formato] = p;
+    return showErrors || (formato && (touched[id] || id === 'obj-nome')) ? message : undefined;
+  };
+  const described = (id, help) => fieldIds(id, { help, error: errorFor(id) });
+
+  const summary = (() => {
+    const nomeObj = form.nomeObj.trim() || t('formularios.objeto.semNome');
+    const partes = [titulo(form.tipo), nomeObj];
+    if (form.tipo === 'ip') partes.push(endereco ? `${endereco.ip}${endereco.masc}` : '?');
+    else if (form.tipo === 'fqdn') partes.push(form.fqdn.trim() || '?');
+    else if (form.tipo === 'mac') partes.push(t('formularios.objeto.resumoMacs', { n: macsFinal.length }));
+    else if (form.tipo === 'servico') {
+      const detalhe = comPortas
+        ? portas.join(' ')
+        : form.protocolo === 'ICMP'
+          ? form.icmpTipo.trim()
+          : form.protocoloNumero.trim();
+      partes.push([form.protocolo, detalhe].filter(Boolean).join(' '));
+    } else partes.push(t('formularios.objeto.resumoMembros', { n: membrosFinal.length }));
+    return partes.join(' · ');
+  })();
+
+  const handleSubmit = async (e) => {
+    e.preventDefault();
+    if (submitting) return;
+    if (problems.length) {
+      setShowErrors(true);
+      focusField(problems[0][0]);
+      return;
+    }
+
+    // Mesmas chaves e formatos do Form antigo (membros "a, b"). Cada tipo manda só os campos dele; a empresa e a Pai
+    // vêm do token no servidor (que valida e normaliza de novo).
+    const formType = form.tipo;
+    const servico = formType === 'servico';
+    const payload = {
+      formType,
+      nomeObj: form.nomeObj,
+      ip: formType === 'ip' ? endereco.ip : '',
+      masc: formType === 'ip' ? endereco.masc : '',
+      desc: form.desc,
+      obs: form.obs,
+      fqdn: formType === 'fqdn' ? form.fqdn.trim() : '',
+      membros: ehGrupo ? membrosFinal.join(', ') : '',
+      macs: formType === 'mac' ? macsFinal.join(', ') : '',
+      protocolo: servico ? form.protocolo : null,
+      portas: servico && comPortas ? portas.join(' ') : '',
+      portaOrigem: servico && comPortas ? form.portaOrigem.trim() : '',
+      icmpTipo: servico && form.protocolo === 'ICMP' ? form.icmpTipo.trim() : '',
+      protocoloNumero: servico && form.protocolo === 'IP' ? form.protocoloNumero.trim() : '',
+      localidade: form.localidade,
+    };
+
+    try {
+      const resposta = await criarObjeto(payload);
+      onEnviado?.({ resposta, formType, nome: form.nomeObj.trim(), macs: payload.macs });
+      if (variante === 'pagina') {
+        dispatch({ type: 'reset' });
+        setShowErrors(false);
+        setTouched({});
+      }
+    } catch (err) {
+      toast.error(err.message || t('app.erros.enviarObjeto'));
+      // T0 fase 3: nome repetido ou membro que saiu do inventário: os campos mostram o motivo.
+      if (err.code === 'nome_duplicado' || err.code === 'objeto_inexistente') setShowErrors(true);
+      // 404: a localidade deixou de ser desta Filha. Limpa só a localidade (e o que depende dela);
+      // o resto do que foi digitado fica.
+      // No painel a localidade é a da regra (fixa): fica o toast, e a regra trata o 404 no envio dela.
+      if (err.status === 404 && !localidadeFixa) dispatch({ type: 'localidade', value: '' });
+    }
+  };
+
+  const secoes = (
+    <div className="grid gap-4">
+      <FormSection icon={MapPin} title={t('formularios.objeto.tipoELocalidade')}>
+        <fieldset className="grid gap-3">
+          <legend className="mb-2 text-sm font-medium">{t('formularios.objeto.tipo')}</legend>
+          {/* Dois grupos (endereços e serviços), uma escolha só: o grupo sem o tipo atual fica sem item marcado. */}
+          <div className="grid gap-3 sm:grid-cols-[2fr_1fr]">
+            {GRUPOS_DE_TIPO.map((grupo) => (
+              <div key={grupo.chave} className="grid content-start gap-1.5">
+                <span id={`obj-tipo-${grupo.chave}`} className="text-xs font-medium text-muted-foreground">
+                  {t(`formularios.objeto.grupos.${grupo.chave}`)}
+                </span>
+                <ToggleGroup
+                  type="single"
+                  variant="outline"
+                  aria-labelledby={`obj-tipo-${grupo.chave}`}
+                  value={grupo.tipos.some((x) => x.value === form.tipo) ? form.tipo : ''}
+                  onValueChange={(value) => value && dispatch({ type: 'tipo', value })}
+                  className={cn('grid w-full', grupo.tipos.length === 4 ? 'grid-cols-2 sm:grid-cols-4' : 'grid-cols-2')}
+                >
+                  {grupo.tipos.map(({ value, icon: Icon }) => (
+                    <ToggleGroupItem
+                      key={value}
+                      value={value}
+                      className="h-10 w-full gap-2 px-2 data-[state=on]:border-primary/40 data-[state=on]:bg-primary/10 data-[state=on]:text-primary"
+                    >
+                      <Icon aria-hidden="true" />
+                      <span className="truncate">{t(`formularios.objeto.tipos.${value}`)}</span>
+                    </ToggleGroupItem>
+                  ))}
+                </ToggleGroup>
+              </div>
+            ))}
+          </div>
+        </fieldset>
+
+        {localidadeFixa ? (
+          // Painel Novo objeto (T1 fase 3): o objeto é da localidade da regra; não dá para trocar aqui.
+          <div className="grid gap-2">
+            <span className="text-sm font-medium">{t('formularios.localidade')}</span>
+            <p
+              id="obj-localidade"
+              tabIndex={-1}
+              className="flex min-h-10 items-center gap-2 rounded-md border border-dashed px-3 py-2 text-sm [overflow-wrap:anywhere] outline-none"
+              aria-describedby="obj-localidade-ajuda"
+            >
+              <MapPin className="size-4 shrink-0 text-muted-foreground" aria-hidden="true" />
+              {form.localidade}
+            </p>
+            <p id="obj-localidade-ajuda" className="text-xs text-muted-foreground">
+              {t('formularios.objeto.localidadeFixa')}
+            </p>
+          </div>
+        ) : localidades.error ? (
+          <InlineError message={localidades.error} onRetry={localidades.reload} />
+        ) : (
+          <FormField
+            id="obj-localidade"
+            label={t('formularios.localidade')}
+            required
+            error={errorFor('obj-localidade')}
+            help={!localidades.loading && !localidades.data.length ? semLocalidadesTexto : undefined}
+          >
+            <LocalidadeSelect
+              id="obj-localidade"
+              localidades={localidades.data}
+              loading={localidades.loading}
+              value={form.localidade}
+              onChange={(value) => dispatch({ type: 'localidade', value })}
+              onHighlight={ehGrupo ? prefetchLocalidade : undefined}
+              invalid={Boolean(errorFor('obj-localidade'))}
+              aria-describedby={described('obj-localidade')}
+            />
+          </FormField>
+        )}
+      </FormSection>
+
+      <FormSection icon={tipo.icon} title={titulo(form.tipo)}>
+        <FormField
+          id="obj-nome"
+          label={t('formularios.objeto.nome')}
+          required
+          // Nome único no espaço do tipo (T0 fase 3, 7b): verificado enquanto digita (300 ms depois da última tecla).
+          help={
+            <span className="flex items-center justify-between gap-2">
+              <span className="flex items-center gap-1">
+                {nome.verificando && (
+                  <>
+                    <Loader2 className="size-3 animate-spin" aria-hidden="true" />
+                    {t('formularios.objeto.verificandoNome')}
+                  </>
+                )}
+              </span>
+              <span aria-hidden="true" className="tabular-nums">
+                {form.nomeObj.length}/{MAX_NOME_OBJETO}
+              </span>
+            </span>
+          }
+          error={errorFor('obj-nome')}
+        >
+          <Input
+            id="obj-nome"
+            value={form.nomeObj}
+            maxLength={MAX_NOME_OBJETO}
+            onChange={(e) => set('nomeObj')(e.target.value)}
+            placeholder={t(ehGrupo ? 'formularios.objeto.nomePlaceholderGrupo' : 'formularios.objeto.nomePlaceholder')}
+            autoComplete="off"
+            className="h-10"
+            aria-invalid={Boolean(errorFor('obj-nome')) || undefined}
+            aria-describedby={described('obj-nome', true)}
+          />
+        </FormField>
+
+        {form.tipo === 'ip' && (
+          <div className="grid gap-4 sm:grid-cols-[minmax(0,1fr)_10rem]">
+            <FormField
+              id="obj-ip"
+              label={t('formularios.objeto.ip')}
+              required
+              help={t('formularios.objeto.ipAjuda')}
+              error={errorFor('obj-ip')}
+            >
+              <Input
+                id="obj-ip"
+                value={form.ip}
+                onChange={(e) => set('ip')(e.target.value)}
+                onBlur={touch('obj-ip')}
+                placeholder="10.0.0.0/24"
+                inputMode="decimal"
+                autoComplete="off"
+                spellCheck={false}
+                className="h-10 font-mono"
+                aria-invalid={Boolean(errorFor('obj-ip')) || undefined}
+                aria-describedby={described('obj-ip', true)}
+              />
+            </FormField>
+            {endereco?.cidr ? (
+              <div className="grid content-start gap-2">
+                <span className="text-sm font-medium">{t('formularios.objeto.mascara')}</span>
+                <p className="flex h-10 items-center rounded-md border border-dashed px-3 font-mono text-sm text-muted-foreground">
+                  {endereco.masc}
+                </p>
+                <p className="text-xs text-muted-foreground">{prefixToMask(endereco.masc.slice(1))}</p>
+              </div>
+            ) : (
+              <FormField
+                id="obj-mascara"
+                label={t('formularios.objeto.mascara')}
+                help={prefixToMask(form.masc.slice(1))}
+              >
+                <Select value={form.masc} onValueChange={set('masc')}>
+                  <SelectTrigger
+                    id="obj-mascara"
+                    className="h-10 w-full font-mono"
+                    aria-describedby={described('obj-mascara', true)}
+                  >
+                    {/* Só o prefixo no gatilho; a máscara decimal fica na ajuda e na lista. */}
+                    <SelectValue>{form.masc}</SelectValue>
+                  </SelectTrigger>
+                  <SelectContent position="popper" className="max-h-72">
+                    {MASCARAS.map((m) => (
+                      <SelectItem key={m.value} value={m.value} className="font-mono">
+                        {m.label}
+                        <span className="text-xs text-muted-foreground">{m.mask}</span>
+                      </SelectItem>
+                    ))}
+                  </SelectContent>
+                </Select>
+              </FormField>
+            )}
+          </div>
+        )}
+
+        {form.tipo === 'fqdn' && (
+          <FormField
+            id="obj-fqdn"
+            label="FQDN"
+            required
+            help={t('formularios.objeto.fqdnAjuda')}
+            error={errorFor('obj-fqdn')}
+          >
+            <Input
+              id="obj-fqdn"
+              value={form.fqdn}
+              onChange={(e) => set('fqdn')(e.target.value)}
+              onBlur={touch('obj-fqdn')}
+              placeholder={t('formularios.objeto.fqdnPlaceholder')}
+              inputMode="url"
+              autoComplete="off"
+              spellCheck={false}
+              className="h-10 font-mono"
+              aria-invalid={Boolean(errorFor('obj-fqdn')) || undefined}
+              aria-describedby={described('obj-fqdn', true)}
+            />
+          </FormField>
+        )}
+
+        {form.tipo === 'mac' && (
+          <FormField
+            id="obj-macs"
+            label={t('formularios.objeto.macs')}
+            required
+            labelFor={false}
+            help={t('formularios.objeto.macsAjuda', { max: MAX_MACS })}
+            error={errorFor('obj-macs')}
+          >
+            <ChipsInput
+              id="obj-macs"
+              label={t('formularios.objeto.macsRotulo')}
+              value={form.macs}
+              onChange={(value) => {
+                set('macs')(value);
+                touch('obj-macs')();
+              }}
+              inputValue={form.macsText}
+              onInputValueChange={set('macsText')}
+              transform={macDoChip}
+              placeholder={t('formularios.objeto.macsPlaceholder')}
+              invalid={Boolean(errorFor('obj-macs'))}
+              aria-describedby={described('obj-macs', true)}
+            />
+          </FormField>
+        )}
+
+        {form.tipo === 'servico' && (
+          <>
+            <div className="grid gap-2">
+              <Label id="obj-protocolo-label">
+                {t('formularios.objeto.protocolo')}
+                <span className="text-destructive" aria-hidden="true">
+                  *
+                </span>
+              </Label>
+              <ToggleGroup
+                type="single"
+                variant="outline"
+                aria-labelledby="obj-protocolo-label"
+                value={form.protocolo}
+                onValueChange={(value) => value && set('protocolo')(value)}
+                className="grid w-full grid-cols-5"
+              >
+                {PROTOCOLOS.map((p) => (
+                  <ToggleGroupItem
+                    key={p}
+                    value={p}
+                    className="h-10 w-full px-1 font-mono text-xs sm:text-sm data-[state=on]:border-primary/40 data-[state=on]:bg-primary/10 data-[state=on]:text-primary"
+                  >
+                    {p}
+                  </ToggleGroupItem>
+                ))}
+              </ToggleGroup>
+            </div>
+
+            {comPortas && (
+              <div className="grid gap-4 sm:grid-cols-[minmax(0,1fr)_12rem]">
+                <FormField
+                  id="obj-portas"
+                  label={t('formularios.objeto.portas')}
+                  required
+                  help={t('formularios.objeto.portasAjuda', { max: MAX_FAIXAS_SERVICO })}
+                  error={errorFor('obj-portas')}
+                >
+                  <Input
+                    id="obj-portas"
+                    value={form.portas}
+                    onChange={(e) => set('portas')(e.target.value)}
+                    onBlur={touch('obj-portas')}
+                    placeholder={t('formularios.objeto.portasPlaceholder')}
+                    autoComplete="off"
+                    spellCheck={false}
+                    className="h-10 font-mono"
+                    aria-invalid={Boolean(errorFor('obj-portas')) || undefined}
+                    aria-describedby={described('obj-portas', true)}
+                  />
+                </FormField>
+                <FormField
+                  id="obj-porta-origem"
+                  label={t('formularios.objeto.portaOrigem')}
+                  help={t('formularios.objeto.portaOrigemAjuda')}
+                  error={errorFor('obj-porta-origem')}
+                >
+                  <Input
+                    id="obj-porta-origem"
+                    value={form.portaOrigem}
+                    maxLength={11}
+                    onChange={(e) => set('portaOrigem')(e.target.value)}
+                    onBlur={touch('obj-porta-origem')}
+                    placeholder={t('formularios.objeto.portaOrigemPlaceholder')}
+                    autoComplete="off"
+                    spellCheck={false}
+                    className="h-10 font-mono"
+                    aria-invalid={Boolean(errorFor('obj-porta-origem')) || undefined}
+                    aria-describedby={described('obj-porta-origem', true)}
+                  />
+                </FormField>
+              </div>
+            )}
+
+            {form.protocolo === 'ICMP' && (
+              <FormField
+                id="obj-icmp-tipo"
+                label={t('formularios.objeto.icmpTipo')}
+                help={t('formularios.objeto.icmpTipoAjuda')}
+                error={errorFor('obj-icmp-tipo')}
+                className="sm:max-w-xs"
+              >
+                <Input
+                  id="obj-icmp-tipo"
+                  value={form.icmpTipo}
+                  maxLength={3}
+                  onChange={(e) => set('icmpTipo')(e.target.value)}
+                  onBlur={touch('obj-icmp-tipo')}
+                  placeholder="8"
+                  inputMode="numeric"
+                  autoComplete="off"
+                  className="h-10 font-mono"
+                  aria-invalid={Boolean(errorFor('obj-icmp-tipo')) || undefined}
+                  aria-describedby={described('obj-icmp-tipo', true)}
+                />
+              </FormField>
+            )}
+
+            {form.protocolo === 'IP' && (
+              <FormField
+                id="obj-protocolo-numero"
+                label={t('formularios.objeto.protocoloNumero')}
+                required
+                help={t('formularios.objeto.protocoloNumeroAjuda')}
+                error={errorFor('obj-protocolo-numero')}
+                className="sm:max-w-xs"
+              >
+                <Input
+                  id="obj-protocolo-numero"
+                  value={form.protocoloNumero}
+                  maxLength={3}
+                  onChange={(e) => set('protocoloNumero')(e.target.value)}
+                  onBlur={touch('obj-protocolo-numero')}
+                  placeholder="47"
+                  inputMode="numeric"
+                  autoComplete="off"
+                  className="h-10 font-mono"
+                  aria-invalid={Boolean(errorFor('obj-protocolo-numero')) || undefined}
+                  aria-describedby={described('obj-protocolo-numero', true)}
+                />
+              </FormField>
+            )}
+          </>
+        )}
+
+        {ehGrupo && (
+          <>
+            {form.localidade && objetos.error ? (
+              <InlineError message={objetos.error} onRetry={objetos.reload} />
+            ) : (
+              <FormField
+                id="obj-membros"
+                label={t('formularios.objeto.membros')}
+                required
+                labelFor={false}
+                help={
+                  !form.localidade
+                    ? t('formularios.objeto.membrosSemLocalidade')
+                    : t(
+                        form.tipo === 'grupoServico'
+                          ? 'formularios.objeto.membrosServicoAjuda'
+                          : 'formularios.objeto.membrosAjuda'
+                      )
+                }
+                error={errorFor('obj-membros')}
+              >
+                <ChipsInput
+                  // Outra chave por tipo: o grupo de serviços não herda o texto nem o aviso do de endereços.
+                  key={form.tipo}
+                  id="obj-membros"
+                  label={t(
+                    form.tipo === 'grupoServico'
+                      ? 'formularios.objeto.membrosServicoRotulo'
+                      : 'formularios.objeto.membrosRotulo'
+                  )}
+                  value={form.membros}
+                  onChange={set('membros')}
+                  inputValue={form.membrosText}
+                  onInputValueChange={set('membrosText')}
+                  suggestions={sugestoesMembros}
+                  allowFreeText={false}
+                  loading={Boolean(form.localidade) && objetos.loading}
+                  disabled={!form.localidade}
+                  placeholder={t(
+                    form.tipo === 'grupoServico'
+                      ? 'formularios.objeto.membrosServicoPlaceholder'
+                      : 'formularios.objeto.membrosPlaceholder'
+                  )}
+                  emptyText={t('formularios.objeto.membrosVazio')}
+                  notFound={() => t('formularios.regra.naoEncontradoInventario')}
+                  invalid={Boolean(errorFor('obj-membros'))}
+                  aria-describedby={described('obj-membros', true)}
+                />
+              </FormField>
+            )}
+          </>
+        )}
+      </FormSection>
+
+      <FormSection icon={FileText} title={t('formularios.identificacao')}>
+        <FormField id="obj-desc" label={t('formularios.descricao')} help={t('formularios.comentario')}>
+          <Input
+            id="obj-desc"
+            value={form.desc}
+            onChange={(e) => set('desc')(e.target.value)}
+            placeholder={t('formularios.comentarioPlaceholder')}
+            autoComplete="off"
+            className="h-10"
+            aria-describedby={described('obj-desc', true)}
+          />
+        </FormField>
+        <FormField id="obj-obs" label={t('formularios.observacao')} help={t('formularios.objeto.obsAjuda')}>
+          <Textarea
+            id="obj-obs"
+            value={form.obs}
+            onChange={(e) => set('obs')(e.target.value)}
+            rows={3}
+            aria-describedby={described('obj-obs', true)}
+          />
+        </FormField>
+      </FormSection>
+    </div>
+  );
+
+  const barra = (
+    <SubmitBar
+      summary={summary}
+      missing={problems.map(([, text]) => text)}
+      submitting={submitting}
+      width={variante === 'pagina' ? 'max-w-3xl' : 'max-w-none'}
+    />
+  );
+
+  if (variante === 'painel') {
+    return (
+      <form id={formId} onSubmit={handleSubmit} noValidate className="flex min-h-0 flex-1 flex-col">
+        <div className="min-h-0 flex-1 overflow-y-auto bg-muted/30 p-4 sm:p-6">{secoes}</div>
+        {barra}
+      </form>
+    );
+  }
+
+  return (
+    <form id={formId} onSubmit={handleSubmit} noValidate className="flex flex-1 flex-col">
+      <PageContainer size="md">
+        <PageHeader title={t('formularios.objeto.titulo')} description={t('formularios.objeto.descricao')} />
+        {secoes}
+      </PageContainer>
+      {barra}
+    </form>
+  );
+}

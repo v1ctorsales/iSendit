@@ -273,6 +273,107 @@ describe('buildObjetoScript (T0 fase 3)', () => {
   });
 });
 
+/* T1: perfis de segurança na policy. Os snapshots acima (regra sem perfis) não mudam. */
+const regraT1 = {
+  ...regraBase,
+  action: 'accept',
+  nat: 'enable',
+  objetouser: 'joao',
+  objetogrupo: 'GRP_TI',
+  desc: 'Com perfis',
+};
+
+const CASOS_PERFIS = {
+  'individual com todos (flow)': {
+    tipo: 'individual',
+    inspecao: 'flow',
+    ssl: 'certificate-inspection',
+    av: 'default',
+    web: 'default',
+    dns: 'default',
+    app: 'default',
+    ips: 'default',
+  },
+  'individual com alguns (só as linhas escolhidas)': {
+    tipo: 'individual',
+    inspecao: 'flow',
+    ssl: 'certificate-inspection',
+    app: 'APP_BLOQUEIO',
+    ips: 'IPS_SERVIDORES',
+  },
+  'individual proxy': { tipo: 'individual', inspecao: 'proxy', ssl: 'SSL_CUSTOM', av: 'AV_PROXY', web: 'WF_PROXY' },
+  'profile group': { tipo: 'grupo', grupo: 'PG_PADRAO' },
+};
+
+describe('buildPolicyScript (T1, perfis de segurança)', () => {
+  it.each(Object.entries(CASOS_PERFIS))('%s', (_nome, perfis) => {
+    expect(buildPolicyScript({ ...regraT1, perfis })).toMatchSnapshot();
+  });
+
+  it('as linhas entram depois de set users/groups e antes de set nat, na ordem da especificação', () => {
+    const linhas = buildPolicyScript({ ...regraT1, perfis: CASOS_PERFIS['individual com todos (flow)'] })
+      .split('\n')
+      .map((l) => l.trim());
+    const i = (prefixo) => linhas.findIndex((l) => l.startsWith(prefixo));
+    const ordem = [
+      'set users',
+      'set utm-status enable',
+      'set inspection-mode flow',
+      'set ssl-ssh-profile',
+      'set av-profile',
+      'set webfilter-profile',
+      'set dnsfilter-profile',
+      'set application-list',
+      'set ips-sensor',
+      'set nat',
+    ].map(i);
+    expect(ordem.every((pos) => pos >= 0)).toBe(true);
+    expect([...ordem].sort((a, b) => a - b)).toEqual(ordem);
+    expect(i('set groups')).toBeLessThan(i('set utm-status'));
+  });
+
+  it('individual com alguns: só as linhas dos perfis escolhidos', () => {
+    const script = buildPolicyScript({
+      ...regraT1,
+      perfis: CASOS_PERFIS['individual com alguns (só as linhas escolhidas)'],
+    });
+    expect(script).toContain('set application-list "APP_BLOQUEIO"');
+    expect(script).toContain('set ips-sensor "IPS_SERVIDORES"');
+    for (const ausente of ['av-profile', 'webfilter-profile', 'dnsfilter-profile'])
+      expect(script).not.toContain(ausente);
+  });
+
+  it('profile group: sem inspection-mode nem ssl-ssh-profile', () => {
+    const script = buildPolicyScript({ ...regraT1, perfis: CASOS_PERFIS['profile group'] });
+    expect(script).toContain(
+      '    set utm-status enable\n    set profile-type group\n    set profile-group "PG_PADRAO"'
+    );
+    expect(script).not.toContain('inspection-mode');
+    expect(script).not.toContain('ssl-ssh-profile');
+  });
+
+  it('valores com aspas e barra invertida ficam escapados', () => {
+    const script = buildPolicyScript({
+      ...regraT1,
+      perfis: { tipo: 'individual', inspecao: 'flow', ssl: 'a"b', av: 'c\\d" set action deny "' },
+    });
+    expect(script).toContain('set ssl-ssh-profile "a\\"b"');
+    expect(script).toContain('set av-profile "c\\\\d\\" set action deny \\""');
+    expect(buildPolicyScript({ ...regraT1, perfis: { tipo: 'grupo', grupo: 'G"1' } })).toContain(
+      'set profile-group "G\\"1"'
+    );
+  });
+
+  it('sem perfis (ausente ou null) o script é o de antes; deny nunca leva perfis', () => {
+    const { objetouser: _u, objetogrupo: _g, desc: _d, ...base } = regraT1;
+    const semPerfis = buildPolicyScript({ ...base, objetouser: '', objetogrupo: '', desc: '' });
+    expect(buildPolicyScript({ ...base, objetouser: '', objetogrupo: '', desc: '', perfis: null })).toBe(semPerfis);
+    expect(semPerfis).not.toContain('utm-status');
+    const deny = buildPolicyScript({ ...regraT1, action: 'deny', perfis: CASOS_PERFIS['profile group'] });
+    expect(deny).not.toContain('utm-status');
+  });
+});
+
 describe('auxiliares', () => {
   it('escapeFortiValue', () => {
     expect(escapeFortiValue('a"b\\c')).toBe('a\\"b\\\\c');

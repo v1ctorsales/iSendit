@@ -1,4 +1,4 @@
-import { espacoDe } from './inventario.js';
+import { espacoDe, NGFW_MODOS, NGFW_PADRAO, SECOES_DE_PERFIL } from './inventario.js';
 
 /**
  * Parser do config exportado do FortiGate (saída de `show ...` no console; comandos em src/config/fortigate.js).
@@ -16,6 +16,10 @@ import { espacoDe } from './inventario.js';
  *
  * Seções lidas: system zone, system interface, system sdwan, firewall address/addrgrp, firewall service custom/group,
  * user local/group e as linhas `set name "..."` soltas (saída de `show firewall policy | grep "set name"`).
+ * T1: system settings (só `ngfw-mode`) e os perfis de segurança (firewall profile-group, firewall ssl-ssh-profile,
+ * antivirus profile, webfilter profile, dnsfilter profile, application list, ips sensor): só o NOME de cada `edit` de
+ * primeiro nível (os `edit` numéricos de `config entries`, `config filters` etc. ficam nos sub-blocos e não contam) e,
+ * em AV e Web Filter, `proxy` se `set feature-set proxy`, senão `flow`.
  *
  * SEGURANÇA: de `user local` e `user group` só `type` e `member` são lidos (lista de permissão). Senhas (`passwd`),
  * tokens, e-mails, telefones e qualquer outro campo nunca chegam ao retorno, e o texto original não fica em nenhuma
@@ -29,6 +33,8 @@ import { espacoDe } from './inventario.js';
  * - `regras`: nomes de regras de firewall (sem repetição exata).
  * - `zonas`: só as zonas comuns (informativo).
  * - `sdwan`: { habilitado, zonas }.
+ * - `ngfwModo`: `profile-based` | `policy-based` (`set ngfw-mode` de `config system settings`; sem a linha ou sem a
+ *   seção, `profile-based`, o padrão do FortiOS). `settingsPresente`: a seção veio no arquivo.
  * - `contagem`: quantos de cada (números, nunca nomes).
  */
 export function parseFortigateConfig(texto) {
@@ -55,7 +61,8 @@ export function parseFortigateConfig(texto) {
     interfaces.push({ nome: alias ? `${nome} (alias: ${alias})` : nome, tipo: 'interface', membros: [] });
   }
 
-  const objetos = [...enderecos(linhas), ...servicos(linhas), ...usuarios(linhas)];
+  const objetos = [...enderecos(linhas), ...servicos(linhas), ...usuarios(linhas), ...perfis(linhas)];
+  const { ngfwModo, settingsPresente } = lerSettings(linhas);
   const unicosObjetos = unicos(objetos, (o) => `${espacoDe(o.categoria)}:${o.nome}`);
   const todasInterfaces = unicos([...zonas, ...sdwan.zonas, ...interfaces], (i) => i.nome);
   const regras = nomesDeRegras(linhas);
@@ -72,6 +79,8 @@ export function parseFortigateConfig(texto) {
       (z) => z
     ),
     sdwan: { habilitado: sdwan.habilitado, zonas: sdwan.zonas.map((z) => z.nome) },
+    ngfwModo,
+    settingsPresente,
     contagem: {
       interfaces: porTipo('interface'),
       zonas: porTipo('zona'),
@@ -83,6 +92,13 @@ export function parseFortigateConfig(texto) {
       usuarios: porCategoria('usuario'),
       gruposUsuario: porCategoria('grupo_usuario'),
       regras: regras.length,
+      gruposPerfis: porCategoria('grupo_perfis'),
+      perfisSsl: porCategoria('perfil_ssl'),
+      perfisAv: porCategoria('perfil_av'),
+      perfisWeb: porCategoria('perfil_web'),
+      perfisDns: porCategoria('perfil_dns'),
+      perfisApp: porCategoria('perfil_app'),
+      perfisIps: porCategoria('perfil_ips'),
     },
   };
 }
@@ -199,6 +215,36 @@ function usuarios(linhas) {
 }
 
 /**
+ * `config system settings` não tem `edit`: os `set` são do nível da seção (os de sub-blocos não contam). Vários VDOMs:
+ * vale o último `ngfw-mode` lido. Valor desconhecido = o padrão.
+ */
+function lerSettings(linhas) {
+  const blocos = blocosDaSecao(linhas, 'config system settings');
+  let ngfwModo = NGFW_PADRAO;
+  for (const b of blocos) {
+    const valor = valores(b.sets, 'ngfw-mode')[0];
+    if (valor) ngfwModo = NGFW_MODOS.includes(valor) ? valor : NGFW_PADRAO;
+  }
+  return { ngfwModo, settingsPresente: blocos.length > 0 };
+}
+
+/**
+ * Perfis de segurança (T1): só o nome dos `edit` de primeiro nível de cada seção. Por segurança, um `edit` de primeiro
+ * nível com nome só de dígitos e SEM aspas também é ignorado (os perfis vêm entre aspas; os ids internos, não).
+ */
+function perfis(linhas) {
+  const saida = [];
+  for (const { secao, categoria, featureSet } of SECOES_DE_PERFIL) {
+    for (const { nome, sets, entreAspas } of itensDaSecao(linhas, secao)) {
+      if (!entreAspas && /^\d+$/.test(nome)) continue;
+      const info = featureSet ? (valores(sets, 'feature-set')[0] === 'proxy' ? 'proxy' : 'flow') : null;
+      saida.push({ nome, categoria, info });
+    }
+  }
+  return saida;
+}
+
+/**
  * Nomes de regras: as linhas `set name "..."` de profundidade zero (fora de toda seção), que é a saída de
  * `show firewall policy | grep "set name"`. As de dentro de seções (ex.: `config service` do SD-WAN) não contam.
  */
@@ -263,7 +309,7 @@ const PALAVRAS_DE_COMANDO = /^(set|unset|edit|next|end|config|append|select|unse
 
 /**
  * Lê o corpo de um bloco `config ... end` a partir de `inicio` (a linha depois do cabeçalho), até o `end` do mesmo
- * nível. Devolve { sets (os do próprio nível, fora de itens), itens: [{ nome, sets, blocos }], blocos, fim }, com
+ * nível. Devolve { sets (os do próprio nível, fora de itens), itens: [{ nome, entreAspas, sets, blocos }], blocos, fim }, com
  * `blocos` = sub-blocos `{ cabecalho, sets, itens, blocos }`. Os `set` de um sub-bloco nunca entram no item/bloco pai.
  */
 function lerBloco(linhas, inicio) {
@@ -286,7 +332,8 @@ function lerBloco(linhas, inicio) {
 
     if (t.startsWith('edit ') || t === 'edit') {
       if (item) bloco.itens.push(item);
-      item = { nome: tokens(t.slice(4))[0] ?? '', sets: [], blocos: [] };
+      const resto = t.slice(4).trim();
+      item = { nome: tokens(resto)[0] ?? '', entreAspas: resto.startsWith('"'), sets: [], blocos: [] };
       setAtual = null;
     } else if (t === 'next') {
       if (item) bloco.itens.push(item);

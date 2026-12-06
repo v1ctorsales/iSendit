@@ -40,8 +40,8 @@ Gerar uma chave (PowerShell ou bash): `node -e "console.log(require('crypto').ra
 
 | Tabela | Colunas | Observação |
 |---|---|---|
-| `tasks` | `ip`, `mascara` (em `mascara_cifrada`), `membros`, `fqdn`, `porta`, `interface_origem`, `interface_destino`, `objeto_origem`, `objeto_destino`, `descricao`, `observacao`, `user`, `grupo`, `script`, `autor`, `protocolo` (016) | `mascara` é smallint: o valor vai para `mascara_cifrada` (texto) e `mascara` fica null. `protocolo` (pedido de serviço, fase 3 da T0) nasce cifrada: CHECK `tasks_protocolo_cifrado_check` na 016 |
-| `objetos` | `nome`, `info` | índice cego `nome_hash` (por espaço de nomes desde a 016, abaixo). Desde a 016 guarda também serviços e usuários do FortiGate (só nome, tipo e membros; **nunca senha**) |
+| `tasks` | `ip`, `mascara` (em `mascara_cifrada`), `membros`, `fqdn`, `porta`, `interface_origem`, `interface_destino`, `objeto_origem`, `objeto_destino`, `descricao`, `observacao`, `user`, `grupo`, `script`, `autor`, `protocolo` (016), `perfis` (017) | `mascara` é smallint: o valor vai para `mascara_cifrada` (texto) e `mascara` fica null. `protocolo` (pedido de serviço, fase 3 da T0) nasce cifrada: CHECK `tasks_protocolo_cifrado_check` na 016. `perfis` (T1: JSON com os perfis de segurança da regra, AAD `isendit:tasks.perfis`) nasce cifrada: CHECK `tasks_perfis_cifrado_check` na 017 |
+| `objetos` | `nome`, `info` | índice cego `nome_hash` (por espaço de nomes desde a 016, abaixo). Desde a 016 guarda também serviços e usuários do FortiGate (só nome, tipo e membros; **nunca senha**) e, desde a 017, os nomes dos perfis de segurança (`info` = `flow`/`proxy` em AV e Web Filter) |
 | `empresas` | `email` | índice cego `email_hash` |
 | `tarefa_mensagens` (011) | `texto` | mensagens e comentários de status da conversa. Nasce cifrada: CHECK `tarefa_mensagens_texto_cifrado_check` (`texto like 'enc:v%'`) já na 011 |
 | `interfaces` (016) | `membros` | JSON de array com as interfaces membro de uma zona ou zona SD-WAN (o arquivo importado não é guardado). AAD `isendit:interfaces.membros`. Nasce cifrada: CHECK `interfaces_membros_cifrado_check`. O `nome` da interface continua legível |
@@ -52,7 +52,7 @@ Gerar uma chave (PowerShell ou bash): `node -e "console.log(require('crypto').ra
 
 Nomes de localidade e toda coluna `localidade`, `interfaces.nome`, `tasks.nome` (a busca da lista usa), `empresa_origem`/`empresa_destino`,
 `empresas.nome`, `usuarios.nome` e `autor_nome` (012: aparecem na conversa e nos e-mails), `usuarios.perfil`, `status`, `type`, `nat`, `acao`, `script_formato`, `objetos.tipo`/`origem`/`tarefa_id`/`categoria`/`espaco`,
-`interfaces.tipo`, `localidades.importado_em`, datas, ids e uuids (a 016 revela quantos serviços e usuários cada localidade tem, não quais).
+`interfaces.tipo`, `localidades.importado_em`, `localidades.ngfw_modo` (017), `tarefa_mensagens.evento`/`dependencia_tarefa_id` (017), `tarefa_dependencias`, datas, ids e uuids (a 016 revela quantos serviços e usuários cada localidade tem, não quais; a 017, quantos perfis de cada categoria).
 A busca de tarefas (`nome`, `localidade`, `empresa_origem`) continua no banco porque não toca campo cifrado.
 
 O mapa é **um só**: `CAMPOS` em `server/campos-cifrados.js`. Servidor, script e testes usam esse mapa. **Nenhuma escrita numa coluna de
@@ -81,7 +81,7 @@ da de cifra (`CRIPTO_INDICE_CHAVE`, sem `kid`):
   `endereco` (address e addrgrp, o padrão e o de todas as linhas anteriores à 016) é exatamente o hash acima: nada muda nos hashes
   existentes. Nos outros, o nome ganha o prefixo do espaço: HMAC(`objeto:` + uuid + `:` + `servico:DNS`), `usuario:joao`,
   `grupo_usuario:VPN`. Espaços: `endereco` (endereco + grupo_endereco), `servico` (servico + grupo_servico), `usuario`, `grupo_usuario`
-  (`server/fortios/inventario.js`). O índice único passa a ser `(empresa, localidade, espaco, nome_hash)` (`espaco` é coluna gerada da
+  e, desde a 017, cada categoria de perfil (`perfil_av:default`, `grupo_perfis:PG`…) (`server/fortios/inventario.js`). O índice único passa a ser `(empresa, localidade, espaco, nome_hash)` (`espaco` é coluna gerada da
   `categoria`), então um address e um service com o mesmo nome convivem. `cifrarLinha('objetos', …)` calcula o hash do espaço da
   `categoria` da linha (sem `categoria` = `endereco`); `backfill`, `verificar` e `reindexar` leem a `categoria`.
 
@@ -145,7 +145,8 @@ ids e contagens.
 | `reindexar [--aplicar]` | recalcula `email_hash` e `nome_hash` com a `CRIPTO_INDICE_CHAVE` atual |
 | `criar-administradora --nome "X" --email y --nome-usuario "Ana" [--aplicar]` | cria uma Administradora (Pai) com o e-mail cifrado + hash **e o usuário proprietário** dela (012: admin, `dono`, `id = uuid` da empresa, a mesma senha); pede a senha no terminal (oculta, duas vezes, 6 a 200). Recusa e-mail usado por empresa ou usuário. **Depois do pós-backfill, é o único jeito**: um INSERT manual com e-mail em texto é recusado pelo CHECK |
 | `migrar-usuarios [--aplicar] [--lote 200]` | (012) cria o usuário **proprietário** de cada empresa sem usuário com `id = empresas.uuid`: decifra `empresas.email` (AAD de empresas), cifra para `usuarios.email` (AAD de usuarios), o mesmo `email_hash` e a mesma senha. Em lotes, `on conflict (id) do nothing` (**idempotente**, nunca altera um usuário existente). Empresa sem e-mail, sem hash (rode o `backfill` antes) ou sem senha é pulada e listada (uuid, nome e motivo). Sai com código 1 se, aplicado, sobrar empresa sem proprietário. Roteiro: `docs/deploy-usuarios.md` |
-| `decifrar-tudo --aplicar` | reversão (não mexe em `usuarios`, que nasce cifrada; a reversão da 012 apaga a tabela): decifra tudo de volta para texto puro (e a máscara para `tasks.mascara`). **Só** com o código novo fora do ar e os CHECKs do pós-backfill removidos (bloco "Reversão" de `supabase/sql/pos-backfill-cripto.sql`) e também `tarefa_mensagens_texto_cifrado_check` (`alter table public.tarefa_mensagens drop constraint tarefa_mensagens_texto_cifrado_check;`) e, com a 016, `interfaces_membros_cifrado_check`, `localidades_regras_nomes_cifrado_check` e `tasks_protocolo_cifrado_check` |
+| `dependencias [--aplicar] [--lote 200]` | (T1 fase 2, 018) grava em `tarefa_dependencias` as dependências dos chamados de antes do deploy: regra e grupos abertos que usam objeto de chamado não concluído (mesma regra do servidor). Decifra só os nomes necessários; imprime só números de chamado e contagens. **Idempotente** (23505 ignorado). Roteiro: `docs/deploy-t1.md` |
+| `decifrar-tudo --aplicar` | reversão (não mexe em `usuarios`, que nasce cifrada; a reversão da 012 apaga a tabela): decifra tudo de volta para texto puro (e a máscara para `tasks.mascara`). **Só** com o código novo fora do ar e os CHECKs do pós-backfill removidos (bloco "Reversão" de `supabase/sql/pos-backfill-cripto.sql`) e também `tarefa_mensagens_texto_cifrado_check` (`alter table public.tarefa_mensagens drop constraint tarefa_mensagens_texto_cifrado_check;`) e, com a 016, `interfaces_membros_cifrado_check`, `localidades_regras_nomes_cifrado_check` e `tasks_protocolo_cifrado_check` e, com a 017, `tasks_perfis_cifrado_check` |
 
 ## Para quem mexe no código
 
