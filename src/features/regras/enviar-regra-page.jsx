@@ -626,36 +626,37 @@ export function EnviarRegraPage() {
 
             {/* 5. Ação */}
             <FormSection icon={ShieldCheck} title={t('formularios.regra.acao')}>
-              <div className="flex flex-col gap-4 sm:flex-row sm:items-center sm:gap-8">
-                <div className="grid gap-2">
-                  <Label id="regra-acao-label">{t('formularios.regra.acao')}</Label>
-                  <ToggleGroup
-                    type="single"
-                    variant="outline"
-                    aria-labelledby="regra-acao-label"
-                    value={form.action}
-                    // Ignora o clique que "desmarcaria" o item ativo: sempre há uma ação.
-                    onValueChange={(value) => value && set('action')(value)}
-                    className="w-full sm:w-auto"
+              {/* Ação sozinha no topo; embaixo, os três interruptores num grid (3 colunas no desktop, 1 no celular). */}
+              <div className="grid gap-2">
+                <Label id="regra-acao-label">{t('formularios.regra.acao')}</Label>
+                <ToggleGroup
+                  type="single"
+                  variant="outline"
+                  aria-labelledby="regra-acao-label"
+                  value={form.action}
+                  // Ignora o clique que "desmarcaria" o item ativo: sempre há uma ação.
+                  onValueChange={(value) => value && set('action')(value)}
+                  className="w-full sm:w-auto sm:justify-self-start"
+                >
+                  <ToggleGroupItem
+                    value="accept"
+                    className="h-10 flex-1 gap-2 px-4 data-[state=on]:border-emerald-600/40 data-[state=on]:bg-emerald-600/10 data-[state=on]:text-emerald-700 dark:data-[state=on]:text-emerald-400"
                   >
-                    <ToggleGroupItem
-                      value="accept"
-                      className="h-10 flex-1 gap-2 px-4 data-[state=on]:border-emerald-600/40 data-[state=on]:bg-emerald-600/10 data-[state=on]:text-emerald-700 dark:data-[state=on]:text-emerald-400"
-                    >
-                      <Check aria-hidden="true" /> {t('formularios.regra.permitir')}
-                    </ToggleGroupItem>
-                    <ToggleGroupItem
-                      value="deny"
-                      className="h-10 flex-1 gap-2 px-4 data-[state=on]:border-destructive/40 data-[state=on]:bg-destructive/10 data-[state=on]:text-destructive"
-                    >
-                      <Ban aria-hidden="true" /> {t('formularios.regra.negar')}
-                    </ToggleGroupItem>
-                  </ToggleGroup>
-                </div>
+                    <Check aria-hidden="true" /> {t('formularios.regra.permitir')}
+                  </ToggleGroupItem>
+                  <ToggleGroupItem
+                    value="deny"
+                    className="h-10 flex-1 gap-2 px-4 data-[state=on]:border-destructive/40 data-[state=on]:bg-destructive/10 data-[state=on]:text-destructive"
+                  >
+                    <Ban aria-hidden="true" /> {t('formularios.regra.negar')}
+                  </ToggleGroupItem>
+                </ToggleGroup>
+              </div>
 
+              <div className="grid gap-4 sm:grid-cols-3">
                 {/* NAT só faz sentido com Permitir; com Negar o valor atual segue no payload, como antes. */}
                 {form.action === 'accept' && (
-                  <div className="flex min-h-10 items-center gap-3">
+                  <div className="flex items-start gap-3">
                     <Switch
                       id="regra-nat"
                       checked={form.nat === 'enable'}
@@ -670,14 +671,10 @@ export function EnviarRegraPage() {
                     </div>
                   </div>
                 )}
-              </div>
-
-              {/* Log e status: sempre explícitos no script (set logtraffic e set status). */}
-              <div className="grid gap-4 sm:grid-cols-2">
+                {/* Log e status: sempre explícitos no script (set logtraffic e set status). */}
                 <div className="flex items-start gap-3">
                   <Switch
                     id="regra-log"
-                    className="mt-0.5"
                     checked={form.logTodo}
                     onCheckedChange={set('logTodo')}
                     aria-describedby="regra-log-ajuda"
@@ -692,7 +689,6 @@ export function EnviarRegraPage() {
                 <div className="flex items-start gap-3">
                   <Switch
                     id="regra-habilitada"
-                    className="mt-0.5"
                     checked={form.habilitada}
                     onCheckedChange={set('habilitada')}
                     aria-describedby="regra-habilitada-ajuda"
