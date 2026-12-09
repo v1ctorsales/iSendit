@@ -121,7 +121,7 @@ describe('createObjeto: MAC', () => {
         '    edit "CAMERAS"',
         '    set type mac',
         '    set macaddr "aa:bb:cc:00:11:22" "aa:bb:cc:00:11:33"',
-        '    set comment "Câmeras"',
+        '    set comment "Câmeras | ISendIt#1"',
         'next',
         'end',
       ].join('\n')
@@ -180,7 +180,7 @@ describe('createObjeto: serviço com vários protocolos (linhas)', () => {
         'config firewall service custom',
         '    edit "APP_MULTI"',
         '    set tcp-portrange 443 8443',
-        '    set comment "multi"',
+        '    set comment "multi | ISendIt#1"',
         'next',
         'end',
       ].join('\n')
@@ -202,7 +202,7 @@ describe('createObjeto: serviço com vários protocolos (linhas)', () => {
         '    edit "APP_MULTI"',
         '    set tcp-portrange 2222 8443:1024-65535',
         '    set udp-portrange 2222',
-        '    set comment "multi"',
+        '    set comment "multi | ISendIt#1"',
         'next',
         'end',
       ].join('\n')

@@ -427,7 +427,7 @@ função existente é recriada.
 | `localidades` | `ngfw_modo` | text null, CHECK `localidades_ngfw_modo_check` (`profile-based \| policy-based`) | null = ainda não importada com o TXT da T1 |
 | `tasks` | `perfis` | text null, **cifrado** (CHECK `tasks_perfis_cifrado_check`) | JSON com os perfis da regra: `{ tipo: 'individual', inspecao, ssl, av?, web?, dns?, app?, ips? }` ou `{ tipo: 'grupo', grupo }`; null = sem perfis |
 | `tarefa_mensagens` | `dependencia_tarefa_id` | bigint null, FK `tasks(id) on delete set null` (índice parcial `tarefa_mensagens_dependencia_idx`) | **fase 2**: o chamado referido por um evento `'dependencia'` |
-| `tarefa_mensagens` | `evento` | text null, CHECK `tarefa_mensagens_evento_check` (`cancelada \| religada \| desbloqueada`, só com `tipo = 'dependencia'`) | **fase 2**: o texto do evento não é gravado (o front monta a frase com o `numero` e o `nome` do chamado referido) |
+| `tarefa_mensagens` | `evento` | text null, CHECK `tarefa_mensagens_evento_check` (`cancelada \| religada \| desbloqueada` e, desde a 021, `cancelada_cascata`; só com `tipo = 'dependencia'`) | **fase 2**: o texto do evento não é gravado (o front monta a frase com o `numero` e o `nome` do chamado referido) |
 
 - `tarefa_mensagens_tipo_check`: `'mensagem' | 'status' | 'responsavel' | 'dependencia'`.
 - Tabela nova **`tarefa_dependencias`** (fase 2; RLS ligado, sem policies): `id` bigint identity, `created_at`, `tarefa_id` bigint
@@ -448,3 +448,27 @@ a `mudar_status_chamado` recriada se comporta como a da 014 (o retorno só ganha
 |---|---|---|
 | `criar_chamado(p_empresa uuid, p_tarefa jsonb, p_depende_de bigint[], p_objeto jsonb) → jsonb` (nova) | numa transação: insere o chamado (linha já cifrada pelo servidor; `empresa_destino_uuid` tem que ser `p_empresa`), as dependências confirmadas no banco (mesma Administradora e localidade, chamado `aberto`/`em_andamento`/`aguardando_cliente`, travados `for share`), o objeto no inventário (`origem 'tarefa'`, `tarefa_id` = o novo) e a religação (dependências de chamados não concluídos nem cancelados que apontavam para um chamado **cancelado** com o mesmo nome sem diferenciar maiúsculas, mesmo espaço e localidade passam para o novo; evento `religada`; `aguardando_cliente` → `em_andamento` com evento automático). Devolve `{ id, numero, dependencias, religadas }` | `IS422` (outra Administradora), `23505` (objeto repetido no espaço) |
 | `mudar_status_chamado` (recriada, mesma assinatura) | como na 014 e: `concluido` com dependência não concluída = `IS409`; `concluido` = evento `desbloqueada` nos dependentes abertos que ficaram sem pendência (retorno `desbloqueados`); `cancelado` = dependentes `aberto`/`em_andamento` → `aguardando_cliente` (evento automático) e evento `cancelada` em todo dependente aberto (retorno `afetados`) | `IS404`, `IS409`, `IS422` |
+
+## Migration 020 `marcador_auditoria` (pendente: rodar antes do deploy da auditoria)
+
+Só funções (nenhuma coluna nem tabela). Compatível com o código no ar: ele não manda `numero` em `p_tarefa`, e o trigger
+`tasks_atribuir_numero` da 011 continua numerando como antes. O trigger, `tarefas_numeracao` e o índice único
+`tasks_destino_numero_key` não mudam.
+
+| Função | Faz | Erros |
+|---|---|---|
+| `reservar_numero_chamado(p_empresa uuid) → integer` (nova) | o mesmo upsert do trigger em `tarefas_numeracao` (`ultimo + 1`) e devolve o número. O servidor reserva depois de toda validação e antes de gerar o script com o marcador `ISendIt#<nº>`. Reserva sem chamado (o `criar_chamado` falhou depois) = buraco na sequência, como os de chamados apagados | `IS422` (empresa nula) |
+| `criar_chamado` (recriada a partir da 019, mesma assinatura e retorno) | o insert grava `numero` de `p_tarefa`: preenchido, tem que ser `> 0` e `<=` o `ultimo` da empresa (reservado por ela); null = o trigger numera | `IS422` (outra Administradora ou número não reservado), `23505` (objeto repetido no espaço ou número repetido, `tasks_destino_numero_key`) |
+
+## Migration 021 `cancelamento_cascata` (pendente: rodar LOGO ANTES do deploy da auditoria fase 2)
+
+Nenhuma coluna nem tabela. Entre a migration e o deploy, o código no ar já cancela em cascata (é o banco), mas sem o e-mail
+novo (e `afetados` vem vazio, então também sem o aviso antigo de `aguardando_cliente`). Nenhum chamado existente muda: os que
+já estão em `aguardando_cliente` por um objeto cancelado antes dela ficam assim (prévia 2 da migration) e a religação continua
+valendo para eles.
+
+| Objeto | Faz | Erros |
+|---|---|---|
+| CHECK `tarefa_mensagens_evento_check` (recriado, `not valid` + `validate`) | `evento in ('cancelada', 'cancelada_cascata', 'religada', 'desbloqueada')`, só com `tipo = 'dependencia'` | |
+| `dependentes_em_cascata(p_tarefa bigint) → table (id bigint, numero integer, nome text, type text, status text, via bigint)` (nova, `stable`) | CTE recursiva sobre `tarefa_dependencias`: os dependentes diretos e indiretos de `p_tarefa` que estão `aberto`/`em_andamento`/`aguardando_cliente` (concluído e cancelado param a cadeia), sem repetição (`union`). `via` = o chamado da cadeia (ou `p_tarefa`) do qual cada um depende direto; o de menor `numero` se forem vários. Ordem por `numero`. Usada pelo `tasks.get` (`cascata`) e pelo cancelamento | |
+| `mudar_status_chamado` (recriada a partir da 018, mesma assinatura) | o bloco "cancelado → dependentes em `aguardando_cliente`" saiu. Com `cancelado` e o status mudando: trava os chamados de `dependentes_em_cascata` em ordem de `id` (`for update`), e cada um ainda aberto vira `cancelado`, perde os objetos `origem 'tarefa'` dele na Administradora, ganha **um** evento `'dependencia'`/`'cancelada_cascata'` (`automatico`, `dependencia_tarefa_id` = `via`, autor = quem cancelou, sem texto) e a conversa fica nova para o outro lado (`ultima_msg_papel`/`lida_<papel>_em` de quem cancelou). Retorno ganha `cancelados_em_cascata: [{ id, numero, nome, type, status_anterior, via, via_numero, via_nome, responsavel_usuario, empresa_origem_uuid, empresa_destino_uuid }]`; `afetados` continua, sempre `[]` | `IS404`, `IS409`, `IS422` |

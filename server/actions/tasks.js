@@ -19,6 +19,9 @@ import {
   CHAVE_PORTRANGE,
   cleanAlias,
   escapeFortiValue,
+  MARCADOR_REGEX,
+  MAX_COMENTARIO_OBJETO,
+  MAX_COMENTARIO_REGRA,
   separarLista,
 } from '../fortios/script.js';
 import { emSegundoPlano } from '../segundo-plano.js';
@@ -108,12 +111,12 @@ const colunaDona = (papel) => (papel === 'pai' ? 'empresa_destino_uuid' : 'empre
 
 /**
  * Limites de nome do FortiOS (FortiOS 7.x, `config firewall policy` / `address` / `addrgrp`):
- * nome de policy até 35 caracteres; nome de address e de addrgrp até 79; comentário de address até 255
- * (o de policy aceita 1023; aqui o limite é 1000, como na fase 1).
+ * nome de policy até 35 caracteres; nome de address e de addrgrp até 79. Comentário (auditoria, 020): o texto do
+ * usuário até MAX_COMENTARIO_REGRA (1000) e MAX_COMENTARIO_OBJETO (235), de server/fortios/script.js, porque o marcador
+ * ` | ISendIt#<nº>` (até 20) entra no mesmo `set comment` (FortiOS 7.4: policy 1023, objetos 255).
  */
 const MAX_NOME_POLICY = 35;
 const MAX_NOME_OBJETO = 79;
-const MAX_COMENTARIO_OBJETO = 255;
 
 /** Tipos de objeto (`formType` = `tasks.type`). T0 fase 3: `mac`, `servico` e `grupoServico`. */
 const TIPOS_OBJETO = ['ip', 'fqdn', 'mac', 'addressGroup', 'servico', 'grupoServico'];
@@ -464,10 +467,16 @@ async function gravarChamado({ pai, linha, dependeDe = [], objeto = null, contex
     p_depende_de: dependeDe,
     p_objeto: objeto,
   });
-  if (error?.code === '23505') {
+  // 23505 no índice do número (tasks_destino_numero_key) não é nome duplicado: é erro interno (500), como os outros.
+  if (error?.code === '23505' && !String(error.message ?? '').includes('numero')) {
     throw new HttpError(409, 'tarefas.nomeObjetoDuplicado', 'nome_duplicado', undefined, { motivo: 'chamado' });
   }
   if (error) throw erroDaTarefa(contexto, error);
+  // Auditoria (020): o número do marcador no script é o reservado; o banco tem que gravar exatamente ele.
+  if (linha.numero != null && data?.numero !== linha.numero) {
+    // Vira 500 "Erro interno" no defineEndpoint (o log leva só esta frase, sem dados do chamado).
+    throw new Error(`${contexto}: número gravado diferente do reservado`);
+  }
   return {
     id: data.id,
     numero: data.numero ?? null,
@@ -476,9 +485,34 @@ async function gravarChamado({ pai, linha, dependeDe = [], objeto = null, contex
   };
 }
 
+/**
+ * Auditoria (020): reserva o número do chamado na Administradora ANTES do script (o marcador `ISendIt#<nº>` precisa dele).
+ * Chamada só depois de toda validação, para um 400/409 não gastar número. Se o criar_chamado falhar depois, o número fica
+ * sem chamado (buraco na sequência), como os de chamados apagados.
+ */
+async function reservarNumeroChamado(pai, contexto) {
+  const { data, error } = await supabase.rpc('reservar_numero_chamado', { p_empresa: pai.uuid });
+  if (error) throw erroDaTarefa(contexto, error);
+  const numero = Number(data);
+  if (!Number.isInteger(numero) || numero <= 0) {
+    throw new Error(`${contexto}: reserva de número inválida`);
+  }
+  return numero;
+}
+
 /** Valor que vai para uma linha do script: sem quebra de linha nem caractere de controle (S8). */
 const linha = (rotulo, opts) => texto(rotulo, { ...opts, linha: true });
 const linhaOpcional = (rotulo, opts) => textoOpcional(rotulo, { ...opts, linha: true });
+
+/**
+ * Comentário que vai para o `set comment` (auditoria, 020): uma linha, sem `ISendIt#` (qualquer caixa: ninguém forja o
+ * marcador) e com no máximo `max` caracteres DEPOIS do escape (`"` e `\` dobram no script: um texto todo de aspas
+ * estouraria o limite do FortiOS). A mensagem de tamanho é a mesma de sempre.
+ */
+const comentarioDoScript = (max) =>
+  linhaOpcional('descricao', { max })
+    .refine((v) => !MARCADOR_REGEX.test(v), m('validacao.comentarioMarcador'))
+    .refine((v) => escapeFortiValue(v).length <= max, m('validacao.max', { rotulo: 'descricao', max }));
 
 /**
  * Perfis de segurança da regra (T1, opcional). Nomes até 200 (o FortiOS limita a 35/47 conforme o perfil; o que vale é
@@ -531,7 +565,7 @@ const regraSchema = z.object({
   objetodestino: linha('objetoDestino', { max: 4000 }),
   objetouser: linhaOpcional('usuarios', { max: 4000 }),
   objetogrupo: linhaOpcional('grupos', { max: 4000 }),
-  desc: linhaOpcional('descricao', { max: 1000 }),
+  desc: comentarioDoScript(MAX_COMENTARIO_REGRA),
   // A observação só vai para o e-mail e a tarefa (nunca para o script): aceita várias linhas.
   obs: textoOpcional('observacao', { max: 4000 }),
   action: z.enum(['accept', 'deny'], { error: m('validacao.acao') }),
@@ -612,7 +646,7 @@ const objetoSchema = z
       .nullish(),
     icmpTipo: numeroComoTexto('icmpTipo'),
     protocoloNumero: numeroComoTexto('protocoloNumero'),
-    desc: linhaOpcional('descricao', { max: MAX_COMENTARIO_OBJETO }),
+    desc: comentarioDoScript(MAX_COMENTARIO_OBJETO),
     obs: textoOpcional('observacao', { max: 4000 }),
     localidade: chave('localidade'),
   })
@@ -808,7 +842,8 @@ function eventoDaResposta(linha, sessao) {
     meuUsuario: Boolean(e.autor_usuario) && String(e.autor_usuario) === sessao.usuario,
     // 015: evento 'responsavel' (o nome gravado na hora; null = removeu o responsável; '' = usuário sem nome).
     responsavelNome: e.responsavel_nome ?? null,
-    // T1 fase 2: evento 'dependencia' (cancelada | religada | desbloqueada) e o chamado referido (o front monta a frase).
+    // T1 fase 2: evento 'dependencia' (cancelada | religada | desbloqueada; 021: cancelada_cascata) e o chamado
+    // referido (o front monta a frase).
     evento: e.evento ?? null,
     dependencia: e.dependencia ?? null,
   };
@@ -848,7 +883,6 @@ export function emailDeConversa(idioma, { motivo, tarefa, autor, status }) {
       comentario: 'Comentario',
       aguardando: 'Aguardando',
       statusCliente: 'StatusCliente',
-      dependencia: 'Dependencia',
     }[motivo] ?? 'Mensagem';
   const assunto = f(b[`assunto${sufixo}`]);
   const link = `${env.BASE_URL}/tarefas?chamado=${encodeURIComponent(tarefa.id)}&aba=conversa`;
@@ -1081,6 +1115,124 @@ function avisarDesbloqueio(desbloqueados) {
   );
 }
 
+/**
+ * E-mail "Chamado #N cancelado" (auditoria fase 2, 021), no idioma da pessoa: a frase do evento da conversa ("Cancelado
+ * automaticamente porque o chamado #10 (objeto X)…") e o botão para o chamado. Sem o script.
+ */
+export function emailDeCancelamentoEmCascata(idioma, { tarefa, via }) {
+  const b = bloco(idioma, 'email.cancelamentoCascata');
+  const vars = {
+    chamado: tarefa.numero ? `#${tarefa.numero}` : '',
+    nome: tarefa.nome || '',
+    via: via?.numero ? `#${via.numero}` : '',
+    objeto: via?.nome || '',
+  };
+  const f = (modelo) => modelo.replace(/\{(\w+)\}/g, (inteiro, k) => (k in vars ? vars[k] : inteiro));
+  const assunto = f(b.assunto).replace(/\s{2,}/g, ' ');
+  const link = linkDoChamado(tarefa.id);
+  const linhas = [f(b.intro), f(b.detalhe)];
+  return {
+    subject: assunto,
+    html: `
+<div style="font-family: Arial, Helvetica, sans-serif; color: #1f1f1f; line-height: 1.5; max-width: 560px;">
+  <h1 style="font-size: 20px; color: #7D33A3;">${escapeHtml(assunto)}</h1>
+  ${linhas.map((l) => `<p>${escapeHtml(l)}</p>`).join('')}
+  <p style="margin: 24px 0;">
+    <a href="${escapeHtml(link)}" style="background: #AD49E1; color: #ffffff; padding: 12px 20px; border-radius: 6px; text-decoration: none; font-weight: bold; display: inline-block;">${escapeHtml(b.botao)}</a>
+  </p>
+  <p style="color: #555;">${escapeHtml(b.rodape)}</p>
+</div>`,
+    text: `${assunto}\n\n${linhas.join('\n')}\n\n${link}\n\n${b.rodape}\n`,
+  };
+}
+
+/** O responsável do chamado, se está ativo e com o aviso de mensagens ligado (decifrado), ou null. */
+async function responsavelParaAviso(id) {
+  const { data: u, error } = await supabase
+    .from('usuarios')
+    .select('id, email, idioma, convite_pendente, email_mensagens')
+    .eq('id', id)
+    .maybeSingle();
+  if (error) throw falhaNoBanco('Erro ao ler o responsável do aviso', error);
+  if (!u || u.convite_pendente !== false || u.email_mensagens === false) return null;
+  const linha = decifrarLinha('usuarios', u);
+  return linha.email ? linha : null;
+}
+
+/**
+ * Quem recebe o aviso de um chamado cancelado em cascata: os usuários do cliente com o aviso de mensagens ligado (a
+ * lista do aviso de conversa) + o responsável do chamado (de qualquer lado) ou, sem responsável, os usuários da
+ * Administradora com o aviso de chamado novo (a lista do desbloqueio). Sem repetir endereço.
+ */
+async function destinatariosDoCancelamento(tarefa) {
+  const [cliente, outros] = await Promise.all([
+    tarefa.empresa_origem_uuid ? destinatarios(tarefa.empresa_origem_uuid, 'email_mensagens') : [],
+    tarefa.responsavel_usuario
+      ? responsavelParaAviso(tarefa.responsavel_usuario).then((u) => (u ? [u] : []))
+      : tarefa.empresa_destino_uuid
+        ? destinatarios(tarefa.empresa_destino_uuid, 'email_tarefas')
+        : [],
+  ]);
+  const vistos = new Set();
+  return [...cliente, ...outros].filter((u) => {
+    const chaveEmail = String(u.email).trim().toLowerCase();
+    if (vistos.has(chaveEmail)) return false;
+    vistos.add(chaveEmail);
+    return true;
+  });
+}
+
+/**
+ * Avisa cada chamado cancelado em cascata (021), depois da resposta e sem nunca falhar a requisição. Cancelamento é
+ * forçado: não passa pelo limite de 10 min da conversa. Logs sem e-mail nem nome.
+ */
+function avisarCancelamentoEmCascata(cancelados) {
+  const enviar = async () => {
+    const mensagens = [];
+    for (const c of cancelados) {
+      const lista = await destinatariosDoCancelamento(c);
+      if (!lista.length) {
+        // eslint-disable-next-line no-console
+        console.log('[tasks] updateStatus: aviso de cancelamento em cascata não enviado (ninguém com o aviso ligado)');
+        continue;
+      }
+      const tarefa = { id: c.id, numero: c.numero, nome: c.nome };
+      const via = { numero: c.via_numero, nome: c.via_nome };
+      for (const u of lista) {
+        mensagens.push({
+          to: u.email,
+          ...emailDeCancelamentoEmCascata(idiomaValido(u.idioma), { tarefa, via }),
+          tipo: 'cancelamento_cascata',
+        });
+      }
+    }
+    if (mensagens.length) await enviarEmails(mensagens);
+  };
+  return emSegundoPlano(
+    enviar().catch((err) => {
+      const st = err?.status ? `, status ${err.status}` : '';
+      console.error(
+        `[tasks] updateStatus: o aviso de cancelamento em cascata falhou (${err?.code || err?.name || 'erro'}${st})`
+      );
+    })
+  );
+}
+
+/**
+ * Quem seria cancelado junto com o chamado `id` (021, `dependentes_em_cascata`): `[{ id, numero, nome, type }]`, a
+ * mesma lista que o cancelamento usa. Só chamados de objeto têm dependentes (as dependências apontam para objetos).
+ */
+async function cascataDo(id) {
+  const { data, error } = await supabase.rpc('dependentes_em_cascata', { p_tarefa: id });
+  if (error) throw falhaNoBanco('Erro ao ler a cascata do chamado', error);
+  return decifrarLinhas('tasks', data ?? []).map((t) => ({
+    id: t.id,
+    numero: t.numero ?? null,
+    nome: t.nome ?? '',
+    type: t.type,
+  }));
+}
+
 /* ------------------------------------------------------------------ */
 /* Ações                                                               */
 /* ------------------------------------------------------------------ */
@@ -1165,10 +1317,13 @@ export const tasksActions = {
         ...task
       } = decifrarLinha('tasks', data);
       // T1 fase 2: dependências (e, num chamado de objeto, quem espera por ele) para todos que veem o chamado.
-      const [[comResponsavel], dependencias, dependentes] = await Promise.all([
+      // 021: `cascata` = quem seria cancelado junto (o diálogo de cancelar mostra), só em chamado ainda em aberto.
+      const temCascata = TIPOS_OBJETO.includes(task.type) && !['concluido', 'cancelado'].includes(task.status);
+      const [[comResponsavel], dependencias, dependentes, cascata] = await Promise.all([
         comResponsaveis(sessao, [task]),
         dependenciasDos([task.id]).then((mapa) => mapa.get(Number(task.id)) ?? []),
         TIPOS_OBJETO.includes(task.type) ? dependentesDo(task.id) : [],
+        temCascata ? cascataDo(task.id) : [],
       ]);
       const bloqueado = estaBloqueado(dependencias);
       return {
@@ -1181,6 +1336,7 @@ export const tasksActions = {
           bloqueado,
           dependencias,
           ...(TIPOS_OBJETO.includes(task.type) ? { dependentes } : {}),
+          cascata,
         },
       };
     },
@@ -1236,11 +1392,14 @@ export const tasksActions = {
       const interfaceDestino = cleanAlias(input.interfaceDestino);
       const natBinary = input.nat === 'enable' ? 1 : 0;
 
-      const script = buildPolicyScript({ ...input, interfaceOrigem, interfaceDestino });
+      // Auditoria (020): toda validação já passou; reserva o número e gera o script com o marcador.
+      const numero = await reservarNumeroChamado(pai, 'Erro ao salvar a tarefa de regra');
+      const script = buildPolicyScript({ ...input, interfaceOrigem, interfaceDestino, numeroChamado: numero });
 
       // O script é gerado do texto puro (server/fortios não muda); a linha é cifrada só para gravar.
       const linhaRegra = await paraGravar(supabase, 'tasks', {
         status: 'aberto',
+        numero,
         // Quem abriu (012): e-mail do usuário (cifrado), o id e o nome gravado na hora.
         autor: autorEmail,
         autor_usuario: sessao.usuario,
@@ -1349,11 +1508,14 @@ export const tasksActions = {
       exigirNomeLivre(situacaoNome, espaco); // 409 nome_duplicado
       conferirMembros(input, inventario); // 400 objeto_inexistente (grupos)
 
-      const script = buildObjetoScript(input);
+      // Auditoria (020): toda validação já passou; reserva o número e gera o script com o marcador.
+      const numero = await reservarNumeroChamado(pai, 'Erro ao salvar a tarefa de objeto');
+      const script = buildObjetoScript({ ...input, numeroChamado: numero });
       const servico = formType === 'servico';
 
       const linhaObjeto = await paraGravar(supabase, 'tasks', {
         status: 'aberto',
+        numero,
         autor: autorEmail,
         autor_usuario: sessao.usuario,
         autor_nome: sessao.nomeUsuario ?? null,
@@ -1490,20 +1652,11 @@ export const tasksActions = {
       // De outra empresa ou inexistente: mesma resposta (S2).
       if (error) throw erroDaTarefa('Erro ao atualizar a tarefa', error);
 
-      // Concluído: os chamados desbloqueados avisam o responsável (ou a Administradora). Cancelado: os dependentes foram
-      // para aguardando_cliente e o cliente recebe o aviso forçado, como num aguardando_cliente normal.
+      // Concluído: os chamados desbloqueados avisam o responsável (ou a Administradora). Cancelado (021): os dependentes
+      // foram cancelados junto, na mesma transação; cada um avisa o cliente e o responsável (ou a Administradora).
       if (data?.desbloqueados?.length) await avisarDesbloqueio(data.desbloqueados);
-      for (const afetado of data?.afetados ?? []) {
-        await avisarConversa({
-          tarefaId: afetado.id,
-          destino: 'filha',
-          motivo: 'dependencia',
-          status: 'aguardando_cliente',
-          forcar: true,
-          acao: 'updateStatus',
-          autorUsuario: sessao.usuario,
-        });
-      }
+      const cancelados = data?.cancelados_em_cascata ?? [];
+      if (cancelados.length) await avisarCancelamentoEmCascata(cancelados);
 
       const evento = data?.evento ? eventoDaResposta(data.evento, sessao) : null;
       if (cliente) {
@@ -1529,6 +1682,12 @@ export const tasksActions = {
         task: { id: input.taskId, status: data?.status ?? input.status },
         mudou: Boolean(data?.mudou),
         evento,
+        // 021: os chamados cancelados junto (o front marca como cancelados nas listas em cache).
+        canceladosEmCascata: cancelados.map((c) => ({
+          id: c.id,
+          numero: c.numero ?? null,
+          statusAnterior: c.status_anterior ?? null,
+        })),
       };
     },
   },

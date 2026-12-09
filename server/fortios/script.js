@@ -10,6 +10,10 @@
  * Quebras de linha e caracteres de controle nunca chegam aqui: a validação (zod) recusa com 400.
  *
  * T0 fase 3: MAC, serviço e grupo de serviços seguem o mesmo formato (edit/set com 4 espaços, next/end na coluna 0).
+ *
+ * Auditoria (020): todo script sai SEMPRE com `set comment`, terminando no marcador `ISendIt#<número do chamado>`
+ * (`comentarioComMarcador`). O texto do usuário vem antes, separado por " | "; sem texto, só o marcador. O número é
+ * obrigatório: um script sem marcador não pode existir.
  */
 
 import { entradasPorProtocolo } from './servico.js';
@@ -24,6 +28,42 @@ export function escapeFortiValue(valor) {
 }
 
 const aspas = (valor) => `"${escapeFortiValue(valor)}"`;
+
+/** Marcador de auditoria no fim do comentário de todo script (exatamente esta grafia). */
+export const MARCADOR = 'ISendIt#';
+
+/** O texto do usuário não pode conter o marcador, em nenhuma caixa (ninguém forja o marcador de outro chamado). */
+export const MARCADOR_REGEX = /isendit#/i;
+
+/**
+ * Limites do texto do usuário no comentário (FortiOS 7.4: policy 1023, objetos 255; o marcador com o separador ocupa até
+ * 20). Espelho no front: src/lib/comentario.js (src/lib/comentario.test.js confere que são iguais).
+ */
+export const MAX_COMENTARIO_REGRA = 1000;
+export const MAX_COMENTARIO_OBJETO = 235;
+
+/** Limites do FortiOS 7.4 para o comentário inteiro (já escapado): policy e objetos. */
+export const MAX_COMENTARIO_FORTIOS_REGRA = 1023;
+export const MAX_COMENTARIO_FORTIOS_OBJETO = 255;
+
+function exigirNumero(numeroChamado) {
+  if (!Number.isInteger(numeroChamado) || numeroChamado <= 0) {
+    throw new Error('numeroChamado obrigatório (inteiro positivo): um script sem o marcador não pode existir');
+  }
+}
+
+/**
+ * Comentário do script: `ISendIt#123` sem texto; `Texto | ISendIt#123` com. Sem escape aqui: a linha inteira passa por
+ * `escapeFortiValue` uma única vez (`aspas`).
+ */
+export function comentarioComMarcador(texto, numero) {
+  exigirNumero(numero);
+  const t = String(texto ?? '').trim();
+  return t === '' ? `${MARCADOR}${numero}` : `${t} | ${MARCADOR}${numero}`;
+}
+
+const linhaComentario = (desc, numeroChamado) =>
+  `${IND}set comment ${aspas(comentarioComMarcador(desc, numeroChamado))}`;
 
 /** "a, b" → ['a', 'b'] (sem itens vazios). */
 export function separarLista(valor) {
@@ -104,7 +144,9 @@ export function buildPolicyScript({
   perfis,
   logTodo = false,
   habilitada = true,
+  numeroChamado,
 }) {
+  exigirNumero(numeroChamado);
   const accept = action === 'accept';
   return linhas(
     'config firewall policy',
@@ -127,7 +169,8 @@ export function buildPolicyScript({
     // padrão do firewall e não aparecem.
     `${IND}set logtraffic ${logTodo ? 'all' : 'utm'}`,
     `${IND}set status ${habilitada === false ? 'disable' : 'enable'}`,
-    (desc ?? '').trim() !== '' && `${IND}set comment ${aspas(desc)}`,
+    // Auditoria (020): sempre, com o marcador do chamado no fim.
+    linhaComentario(desc, numeroChamado),
     'next',
     'end'
   );
@@ -170,8 +213,11 @@ export function buildObjetoScript({
   icmpTipo,
   protocoloNumero,
   desc,
+  numeroChamado,
 }) {
-  const comentario = (desc ?? '').trim() !== '' && `${IND}set comment ${aspas(desc)}`;
+  exigirNumero(numeroChamado);
+  // Auditoria (020): sempre, com o marcador do chamado no fim.
+  const comentario = linhaComentario(desc, numeroChamado);
 
   if (formType === 'mac') {
     return linhas(

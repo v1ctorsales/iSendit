@@ -4,6 +4,7 @@ import { toast } from 'sonner';
 import { PageContainer, PageHeader } from '@/components/layout/page-header';
 import { ChipsInput } from '@/components/forms/chips-input';
 import { mergeTokens, resolvedorDeNomes } from '@/components/forms/chips';
+import { AjudaDoComentario } from '@/components/forms/ajuda-do-comentario';
 import { FormField, FormSection, InlineError } from '@/components/forms/form-layout';
 import { fieldIds, focusField } from '@/components/forms/field-utils';
 import { LocalidadeSelect } from '@/components/forms/localidade-select';
@@ -19,6 +20,7 @@ import { useCriarObjeto } from '@/features/tarefas/mutations';
 import { useVerificarNome } from '@/features/tarefas/queries';
 import { useI18n } from '@/i18n';
 import { cn } from '@/lib/utils';
+import { MAX_COMENTARIO_OBJETO, problemaDoComentario } from '@/lib/comentario';
 import { sugestoesDoCampo } from '@/lib/inventario';
 import { isByte, isFaixaDePorta, isFqdn, normalizarMac, parseCidr, prefixToMask, separarPortas } from '@/lib/net';
 import { idsDaLinha, MAX_FAIXAS_POR_PROTOCOLO, novaLinha, problemasDasLinhas, resumoDasLinhas } from '@/lib/servico';
@@ -280,11 +282,25 @@ export function ObjetoForm({
     }
   }
 
+  // Auditoria (020): o comentário não pode ter ISendIt# nem passar do limite (contado escapado, como no servidor).
+  const comentarioProblema = problemaDoComentario(form.desc, MAX_COMENTARIO_OBJETO);
+  if (comentarioProblema) {
+    problems.push([
+      'obj-desc',
+      falta('comentario'),
+      comentarioProblema === 'marcador'
+        ? t('formularios.comentarioMarcadorErro')
+        : t('formularios.comentarioMax', { max: MAX_COMENTARIO_OBJETO }),
+      true,
+    ]);
+  }
+
   const errorFor = (id) => {
     const p = problems.find(([pid]) => pid === id);
     if (!p) return undefined;
     const [, , message, formato] = p;
-    return showErrors || (formato && (touched[id] || id === 'obj-nome')) ? message : undefined;
+    // Nome e comentário avisam enquanto digita (antes do envio).
+    return showErrors || (formato && (touched[id] || id === 'obj-nome' || id === 'obj-desc')) ? message : undefined;
   };
   const described = (id, help) => fieldIds(id, { help, error: errorFor(id) });
 
@@ -732,14 +748,21 @@ export function ObjetoForm({
       </FormSection>
 
       <FormSection icon={FileText} title={t('formularios.identificacao')}>
-        <FormField id="obj-desc" label={t('formularios.descricao')} help={t('formularios.comentario')}>
+        <FormField
+          id="obj-desc"
+          label={t('formularios.descricao')}
+          help={<AjudaDoComentario texto={form.desc} max={MAX_COMENTARIO_OBJETO} />}
+          error={errorFor('obj-desc')}
+        >
           <Input
             id="obj-desc"
             value={form.desc}
+            maxLength={MAX_COMENTARIO_OBJETO}
             onChange={(e) => set('desc')(e.target.value)}
             placeholder={t('formularios.comentarioPlaceholder')}
             autoComplete="off"
             className="h-10"
+            aria-invalid={Boolean(errorFor('obj-desc')) || undefined}
             aria-describedby={described('obj-desc', true)}
           />
         </FormField>

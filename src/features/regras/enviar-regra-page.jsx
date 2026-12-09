@@ -17,6 +17,7 @@ import { ChipsInput } from '@/components/forms/chips-input';
 import { mergeTokens, resolvedorDeNomes } from '@/components/forms/chips';
 import { FormField, FormSection, InlineError } from '@/components/forms/form-layout';
 import { fieldIds, focusField } from '@/components/forms/field-utils';
+import { AjudaDoComentario } from '@/components/forms/ajuda-do-comentario';
 import { InterfaceSelect } from '@/components/forms/interface-select';
 import { splitAlias } from '@/lib/interfaces';
 import { LocalidadeSelect } from '@/components/forms/localidade-select';
@@ -39,6 +40,7 @@ import {
 import { useCriarRegra } from '@/features/tarefas/mutations';
 import { useVerificarNome } from '@/features/tarefas/queries';
 import { useI18n } from '@/i18n';
+import { MAX_COMENTARIO_REGRA, problemaDoComentario } from '@/lib/comentario';
 import { sugestoesDoCampo } from '@/lib/inventario';
 import { faltasDosPerfis, idDoPerfil, PERFIS_INICIAL, perfisDoPayload, situacaoDosPerfis } from '@/lib/perfis';
 import { NovoObjetoPainel } from './novo-objeto-painel';
@@ -148,6 +150,8 @@ function missingFields(form, lists, { rejeitados, nomeRepetido, faltasPerfis }) 
   for (const falta of faltasPerfis) out.push([ID_DA_FALTA[falta], f(`perfis.${falta}`)]);
   if (!form.nomeRegra.trim()) out.push(['regra-nome', f('nome')]);
   else if (nomeRepetido) out.push(['regra-nome', f('nomeRepetido')]);
+  // Auditoria (020): sem ISendIt# e dentro do limite (contado escapado, como no servidor).
+  if (problemaDoComentario(form.desc, MAX_COMENTARIO_REGRA)) out.push(['regra-desc', f('comentario')]);
   return out;
 }
 
@@ -224,6 +228,14 @@ export function EnviarRegraPage() {
   const errosPerfis = Object.fromEntries(
     showErrors ? faltasPerfis.map((falta) => [falta, t(`formularios.regra.perfis.erros.${falta}`)]) : []
   );
+  // Auditoria (020): o erro do comentário aparece enquanto digita, antes do envio.
+  const comentarioProblema = problemaDoComentario(form.desc, MAX_COMENTARIO_REGRA);
+  const comentarioErro =
+    comentarioProblema === 'marcador'
+      ? t('formularios.comentarioMarcadorErro')
+      : comentarioProblema === 'tamanho'
+        ? t('formularios.comentarioMax', { max: MAX_COMENTARIO_REGRA })
+        : undefined;
   const nomeErro = nomeRepetido
     ? t(`formularios.regra.nomeRepetido.${nome.motivo === 'chamado' ? 'chamado' : 'firewall'}`)
     : errorFor('regra-nome', t('formularios.regra.informeNome'));
@@ -739,15 +751,22 @@ export function EnviarRegraPage() {
                   aria-describedby={fieldIds('regra-nome', { help: true, error: nomeErro })}
                 />
               </FormField>
-              <FormField id="regra-desc" label={t('formularios.descricao')} help={t('formularios.comentario')}>
+              <FormField
+                id="regra-desc"
+                label={t('formularios.descricao')}
+                help={<AjudaDoComentario texto={form.desc} max={MAX_COMENTARIO_REGRA} />}
+                error={comentarioErro}
+              >
                 <Input
                   id="regra-desc"
                   value={form.desc}
+                  maxLength={MAX_COMENTARIO_REGRA}
                   onChange={(e) => set('desc')(e.target.value)}
                   placeholder={t('formularios.comentarioPlaceholder')}
                   autoComplete="off"
                   className="h-10"
-                  aria-describedby={fieldIds('regra-desc', { help: true })}
+                  aria-invalid={Boolean(comentarioErro) || undefined}
+                  aria-describedby={fieldIds('regra-desc', { help: true, error: comentarioErro })}
                 />
               </FormField>
               <FormField

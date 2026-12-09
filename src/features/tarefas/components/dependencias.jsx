@@ -1,10 +1,10 @@
-import { Copy, Link2, Lock } from 'lucide-react';
+import { Ban, Copy, Link2, Lock } from 'lucide-react';
 import { Link } from 'react-router-dom';
 import { Button } from '@/components/ui/button';
 import { Tooltip, TooltipContent, TooltipTrigger } from '@/components/ui/tooltip';
 import { useI18n } from '@/i18n';
 import { cn } from '@/lib/utils';
-import { dependenciasPendentes, linkDoChamado, partesDaDependencia } from '../dependencias';
+import { dependenciasPendentes, linkDoChamado, partesDaCascata, partesDaDependencia } from '../dependencias';
 import { StatusBadge, TipoIcon } from './status-badge';
 
 /**
@@ -37,6 +37,27 @@ export function PartesDaFrase({ partes }) {
     }
     return <span key={i}>{p.texto}</span>;
   });
+}
+
+/**
+ * 021: no diálogo de cancelar (Administradora e Admin do cliente), quem será cancelado junto: "Os chamados #11 e #12
+ * dependem deste objeto e também serão cancelados.". Nada se a cascata está vazia (chamados de regra, por exemplo).
+ */
+export function AvisoDeCascata({ cascata, id }) {
+  const { t, locale } = useI18n();
+  const partes = partesDaCascata(cascata, t, locale);
+  if (!partes.length) return null;
+  return (
+    <p
+      id={id}
+      className="flex items-start gap-2 rounded-lg border border-destructive/50 bg-destructive/10 p-3 text-sm font-medium leading-relaxed text-destructive"
+    >
+      <Ban className="mt-0.5 size-4 shrink-0" aria-hidden="true" />
+      <span>
+        <PartesDaFrase partes={partes} />
+      </span>
+    </p>
+  );
 }
 
 /**

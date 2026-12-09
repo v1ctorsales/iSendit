@@ -1,8 +1,8 @@
 /*
  * T1, fase 2: bloqueio por dependência de objeto pendente (item 3 e testes 5.3 da especificação). Um chamado de regra ou
  * de grupo que usa um objeto pedido pelo iSendIt e ainda não concluído fica bloqueado: sem script (get, e-mail), sem
- * "Concluído"; concluir o objeto desbloqueia (evento + e-mail), cancelar põe a regra em aguardando_cliente e pedir de novo
- * o mesmo nome religa. Supabase falso em memória (criar_chamado e mudar_status_chamado da 018 reescritas em JS).
+ * "Concluído"; concluir o objeto desbloqueia (evento + e-mail), cancelar cancela a regra junto (021; a cascata completa está
+ * em cancelamento-cascata.test.js) e pedir de novo o mesmo nome religa os chamados antigos em aguardando_cliente. Supabase falso em memória (criar_chamado e mudar_status_chamado da 018 reescritas em JS).
  */
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 
@@ -353,22 +353,18 @@ describe('dependência em cadeia', () => {
 });
 
 describe('cancelamento do objeto e religação', () => {
-  it('a regra vai para aguardando_cliente com os eventos, continua bloqueada e o objeto sai do inventário', async () => {
+  it('021: a regra é cancelada junto (cascata), com o evento cancelada_cascata, e o objeto sai do inventário', async () => {
     const { objeto, regra } = await regraComObjetoPendente();
     emails.length = 0;
     expect((await status(objeto.taskId, 'cancelado')).status).toBe(200);
 
-    expect(tarefa(regra.taskId).status).toBe('aguardando_cliente');
+    // Antes (018) ia para aguardando_cliente; desde a 021, cancelada em cascata.
+    expect(tarefa(regra.taskId).status).toBe('cancelado');
     const evs = eventos(regra.taskId);
-    expect(evs.find((e) => e.tipo === 'status')).toMatchObject({
-      status_anterior: 'aberto',
-      status_novo: 'aguardando_cliente',
-      automatico: true,
-    });
-    expect(evs.find((e) => e.tipo === 'dependencia')).toMatchObject({
-      evento: 'cancelada',
-      dependencia_tarefa_id: objeto.taskId,
-    });
+    expect(evs.filter((e) => e.tipo === 'status')).toEqual([]);
+    expect(evs.filter((e) => e.tipo === 'dependencia')).toEqual([
+      expect.objectContaining({ evento: 'cancelada_cascata', dependencia_tarefa_id: objeto.taskId, automatico: true }),
+    ]);
     const r = await get(regra.taskId);
     expect(r.bloqueado).toBe(true);
     expect(r.script).toBeUndefined();
@@ -378,14 +374,29 @@ describe('cancelamento do objeto e religação', () => {
         .linhas('objetos')
         .some((o) => o.tarefa_id === objeto.taskId)
     ).toBe(false);
-    // O cliente recebe o aviso (forçado), como num aguardando_cliente.
-    expect(emailsDoTipo('conversa').map((e) => e.to)).toEqual(expect.arrayContaining(['a@filha', 'caio@filha']));
-    expect((await status(regra.taskId, 'concluido')).body.code).toBe('dependencia_pendente');
+    // O aviso agora é o do cancelamento em cascata (não o de aguardando_cliente).
+    expect(emailsDoTipo('conversa')).toEqual([]);
+    expect(emailsDoTipo('cancelamento_cascata').map((e) => e.to)).toEqual(
+      expect.arrayContaining(['a@filha', 'caio@filha'])
+    );
   });
 
-  it('pedir de novo o mesmo nome (outra caixa) religa, volta a em_andamento, e concluir o novo desbloqueia', async () => {
+  /**
+   * O cenário de antes da 021: o objeto cancelado e a regra em aguardando_cliente (o que a 018 fazia). Montado direto no
+   * banco falso: a religação continua valendo para esses chamados antigos.
+   */
+  async function cenarioAntigoAguardando() {
     const { objeto, regra } = await regraComObjetoPendente();
-    await status(objeto.taskId, 'cancelado');
+    tarefa(objeto.taskId).status = 'cancelado';
+    db().tabelas.objetos = db()
+      .linhas('objetos')
+      .filter((o) => o.tarefa_id !== objeto.taskId);
+    tarefa(regra.taskId).status = 'aguardando_cliente';
+    return { objeto, regra };
+  }
+
+  it('pedir de novo o mesmo nome (outra caixa) religa, volta a em_andamento, e concluir o novo desbloqueia', async () => {
+    const { regra } = await cenarioAntigoAguardando();
 
     const novo = await pedirObjeto('srv1');
     expect(tarefa(regra.taskId).status).toBe('em_andamento');
@@ -413,8 +424,7 @@ describe('cancelamento do objeto e religação', () => {
   });
 
   it('outro espaço de nomes não religa (um serviço com o nome do endereço cancelado)', async () => {
-    const { objeto, regra } = await regraComObjetoPendente();
-    await status(objeto.taskId, 'cancelado');
+    const { objeto, regra } = await cenarioAntigoAguardando();
     const servico = await t({
       type: 'createObjeto',
       formType: 'servico',

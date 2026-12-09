@@ -5,8 +5,14 @@ import {
   buildObjetoScript,
   buildPolicyScript,
   cleanAlias,
+  comentarioComMarcador,
   escapeFortiValue,
   faixasDoServico,
+  MARCADOR,
+  MAX_COMENTARIO_FORTIOS_OBJETO,
+  MAX_COMENTARIO_FORTIOS_REGRA,
+  MAX_COMENTARIO_OBJETO,
+  MAX_COMENTARIO_REGRA,
   separarLista,
 } from './script.js';
 
@@ -17,7 +23,12 @@ import {
  * 2. A equivalência garante que o gerador novo (texto puro) produz exatamente o que o admin copiava antes
  *    (scriptToText do HTML), em todos esses casos.
  * 3. Os casos de escape só existem no gerador novo.
+ * 4. Auditoria (020): todo script novo leva `set comment` com o marcador `ISendIt#<nº>` no fim. A equivalência compara
+ *    com o legado + o marcador (`legadoComMarcador`); o fixture legado não muda.
  */
+
+/** Número de chamado dos casos (o marcador de todos os scripts abaixo). */
+const N = 7;
 
 const regraBase = {
   nomeRegra: 'FILIAL-RJ-PARA-ERP',
@@ -29,6 +40,7 @@ const regraBase = {
   objetogrupo: '',
   objetouser: '',
   desc: '',
+  numeroChamado: N,
 };
 
 const { desc: _semDesc, ...regraSemDesc } = regraBase;
@@ -55,16 +67,36 @@ const CASOS_REGRA = {
 };
 
 const CASOS_OBJETO = {
-  ip: { formType: 'ip', nomeObj: 'SRV_ERP', ip: '10.20.0.15', masc: '/32', desc: '' },
-  'ip com comentário': { formType: 'ip', nomeObj: 'REDE', ip: '10.0.0.0', masc: '/24', desc: 'Rede interna' },
-  fqdn: { formType: 'fqdn', nomeObj: 'SITE', fqdn: 'portal.exemplo.com.br', desc: '' },
+  ip: { formType: 'ip', nomeObj: 'SRV_ERP', ip: '10.20.0.15', masc: '/32', desc: '', numeroChamado: N },
+  'ip com comentário': {
+    formType: 'ip',
+    nomeObj: 'REDE',
+    ip: '10.0.0.0',
+    masc: '/24',
+    desc: 'Rede interna',
+    numeroChamado: N,
+  },
+  fqdn: { formType: 'fqdn', nomeObj: 'SITE', fqdn: 'portal.exemplo.com.br', desc: '', numeroChamado: N },
   'addressGroup (começa com quebra de linha, como antes)': {
     formType: 'addressGroup',
     nomeObj: 'GRP_SERVIDORES',
     membros: 'SRV_ERP, SITE',
     desc: 'Servidores',
+    numeroChamado: N,
   },
 };
+
+/**
+ * O texto do legado com o marcador da auditoria (020): o `set comment "x"` vira `set comment "x | ISendIt#N"`; sem
+ * comentário, entra `set comment "ISendIt#N"` antes do `next`. Os casos não têm aspas nem barra (o legado não escapava).
+ */
+function legadoComMarcador(texto, numero) {
+  const linhas = texto.split('\n');
+  const i = linhas.findIndex((l) => /^ {4}set comment "/.test(l));
+  if (i >= 0) linhas[i] = linhas[i].replace(/"$/, ` | ${MARCADOR}${numero}"`);
+  else linhas.splice(linhas.indexOf('next'), 0, `    set comment "${MARCADOR}${numero}"`);
+  return linhas.join('\n');
+}
 
 describe('buildPolicyScriptHtml', () => {
   it.each(Object.entries(CASOS_REGRA).filter(([nome]) => !nome.startsWith('desc ausente')))('%s', (_nome, dto) => {
@@ -90,11 +122,11 @@ describe('equivalência: texto novo === scriptToText(HTML legado)', () => {
   it.each(Object.entries(CASOS_REGRA))('regra: %s', (_nome, dto) => {
     const script = buildPolicyScript(dto);
     expect(script).toContain('    set logtraffic utm\n    set status enable');
-    expect(semLogEStatus(script)).toBe(scriptToText(buildPolicyScriptHtml(dto)));
+    expect(semLogEStatus(script)).toBe(legadoComMarcador(scriptToText(buildPolicyScriptHtml(dto)), N));
   });
 
   it.each(Object.entries(CASOS_OBJETO))('objeto: %s', (_nome, dto) => {
-    expect(buildObjetoScript(dto)).toBe(scriptToText(buildObjetoScriptHtml(dto)));
+    expect(buildObjetoScript(dto)).toBe(legadoComMarcador(scriptToText(buildObjetoScriptHtml(dto)), N));
   });
 });
 
@@ -114,6 +146,7 @@ describe('buildPolicyScript', () => {
           set nat "enable"
           set logtraffic utm
           set status enable
+          set comment "ISendIt#7"
       next
       end"
     `);
@@ -180,6 +213,7 @@ describe('buildPolicyScript', () => {
           set nat "disable"
           set logtraffic utm
           set status enable
+          set comment "ISendIt#7"
       next
       end"
     `);
@@ -193,7 +227,7 @@ describe('buildObjetoScript', () => {
       "config firewall addrgrp
           edit "GRP_SERVIDORES"
           set member "SRV_ERP" "SITE"
-          set comment "Servidores"
+          set comment "Servidores | ISendIt#7"
       next
       end"
     `);
@@ -204,6 +238,7 @@ describe('buildObjetoScript', () => {
       "config firewall address
           edit "SRV_ERP"
           set subnet "10.20.0.15/32"
+          set comment "ISendIt#7"
       next
       end"
     `);
@@ -211,7 +246,7 @@ describe('buildObjetoScript', () => {
   });
 
   it('tipo desconhecido = vazio', () => {
-    expect(buildObjetoScript({ formType: 'x' })).toBe('');
+    expect(buildObjetoScript({ formType: 'x', numeroChamado: N })).toBe('');
   });
 });
 
@@ -255,6 +290,8 @@ const CASOS_T0 = {
   },
 };
 
+for (const dto of Object.values(CASOS_T0)) dto.numeroChamado = N;
+
 describe('buildObjetoScript (T0 fase 3)', () => {
   it.each(Object.entries(CASOS_T0))('%s', (_nome, dto) => {
     expect(buildObjetoScript(dto)).toMatchSnapshot();
@@ -268,11 +305,11 @@ describe('buildObjetoScript (T0 fase 3)', () => {
     ];
     const scripts = casos.map(buildObjetoScript);
     expect(scripts[0]).toContain('edit "a\\"b\\\\c"');
-    expect(scripts[0]).toContain('set comment "fim\\" set type ipmask"');
+    expect(scripts[0]).toContain('set comment "fim\\" set type ipmask | ISendIt#7"');
     expect(scripts[1]).toContain('edit "x\\" set protocol IP \\""');
-    expect(scripts[1]).toContain('set comment "c\\\\"');
+    expect(scripts[1]).toContain('set comment "c\\\\ | ISendIt#7"');
     expect(scripts[2]).toContain('set member "A\\"B" "C\\\\D"');
-    expect(scripts[2]).toContain('set comment "\\""');
+    expect(scripts[2]).toContain('set comment "\\" | ISendIt#7"');
     for (const script of scripts) {
       for (const linha of script.split('\n').filter((l) => l.includes('set ') || l.includes('edit '))) {
         const semEscapes = linha.replace(/\\./g, '');
@@ -438,5 +475,104 @@ describe('auxiliares', () => {
   it('cleanAlias remove o sufixo de alias', () => {
     expect(cleanAlias('port1 (alias: WAN1)')).toBe('port1');
     expect(cleanAlias('LAN')).toBe('LAN');
+  });
+});
+
+/* Auditoria (020): marcador ISendIt#<nº> no comentário de todo script. */
+describe('marcador de auditoria (020)', () => {
+  const comentarioDe = (script) => script.split('\n').filter((l) => l.startsWith('    set comment '));
+
+  it('comentarioComMarcador: só o marcador sem texto; texto | marcador com', () => {
+    expect(comentarioComMarcador('', 124)).toBe('ISendIt#124');
+    expect(comentarioComMarcador('   ', 124)).toBe('ISendIt#124');
+    expect(comentarioComMarcador(null, 1)).toBe('ISendIt#1');
+    expect(comentarioComMarcador('  Liberar acesso ao ERP ', 123)).toBe('Liberar acesso ao ERP | ISendIt#123');
+    expect(MARCADOR).toBe('ISendIt#');
+  });
+
+  it('regra com comentário: set comment "Liberar acesso ao ERP | ISendIt#123", último set antes do next', () => {
+    const linhas = buildPolicyScript({
+      ...CASOS_REGRA['accept com NAT'],
+      desc: 'Liberar acesso ao ERP',
+      numeroChamado: 123,
+    }).split('\n');
+    expect(linhas.filter((l) => l.includes('set comment'))).toEqual([
+      '    set comment "Liberar acesso ao ERP | ISendIt#123"',
+    ]);
+    expect(linhas[linhas.indexOf('next') - 1]).toBe('    set comment "Liberar acesso ao ERP | ISendIt#123"');
+  });
+
+  it.each([
+    ['accept', CASOS_REGRA['accept com NAT']],
+    ['deny', CASOS_REGRA['deny não tem set nat']],
+    ['com perfis', { ...regraT1, desc: '', perfis: CASOS_PERFIS['profile group'] }],
+  ])('regra %s sem comentário: só o marcador', (_caso, dto) => {
+    expect(comentarioDe(buildPolicyScript({ ...dto, numeroChamado: 124 }))).toEqual(['    set comment "ISendIt#124"']);
+  });
+
+  const OBJETOS = {
+    ip: CASOS_OBJETO.ip,
+    fqdn: CASOS_OBJETO.fqdn,
+    mac: CASOS_T0['mac (um)'],
+    addressGroup: CASOS_OBJETO['addressGroup (começa com quebra de linha, como antes)'],
+    'servico TCP': CASOS_T0['serviço TCP com várias faixas'],
+    'servico UDP com origem': CASOS_T0['serviço UDP com porta de origem'],
+    'servico SCTP': CASOS_T0['serviço SCTP'],
+    'servico ICMP': CASOS_T0['serviço ICMP com tipo'],
+    'servico IP': CASOS_T0['serviço IP'],
+    'servico com vários protocolos': {
+      formType: 'servico',
+      nomeObj: 'MULTI',
+      protocolo: 'TCP',
+      linhas: [
+        { protocolo: 'TCP', portas: '2222 8443', portaOrigem: '' },
+        { protocolo: 'UDP', portas: '53', portaOrigem: '' },
+      ],
+      desc: '',
+    },
+    grupoServico: CASOS_T0['grupo de serviços'],
+  };
+
+  it.each(Object.entries(OBJETOS))('objeto %s: com e sem comentário', (_tipo, dto) => {
+    const sem = buildObjetoScript({ ...dto, desc: '', numeroChamado: 124 }).split('\n');
+    expect(sem.filter((l) => l.includes('set comment'))).toEqual(['    set comment "ISendIt#124"']);
+    expect(sem[sem.indexOf('next') - 1]).toBe('    set comment "ISendIt#124"');
+    const com = buildObjetoScript({ ...dto, desc: 'Pedido do financeiro', numeroChamado: 9 });
+    expect(comentarioDe(com)).toEqual(['    set comment "Pedido do financeiro | ISendIt#9"']);
+  });
+
+  it('aspas e barra: escape uma vez só, com o marcador intacto no fim', () => {
+    const desc = 'a "b" \\c';
+    expect(comentarioDe(buildPolicyScript({ ...CASOS_REGRA['accept com NAT'], desc, numeroChamado: 7 }))).toEqual([
+      '    set comment "a \\"b\\" \\\\c | ISendIt#7"',
+    ]);
+    expect(comentarioDe(buildObjetoScript({ ...CASOS_OBJETO.ip, desc, numeroChamado: 7 }))).toEqual([
+      '    set comment "a \\"b\\" \\\\c | ISendIt#7"',
+    ]);
+  });
+
+  it.each([undefined, null, 0, -1, 1.5, '12'])('sem número de chamado válido (%s): erro', (numeroChamado) => {
+    expect(() => buildPolicyScript({ ...CASOS_REGRA['accept com NAT'], numeroChamado })).toThrow(/numeroChamado/);
+    expect(() => buildObjetoScript({ ...CASOS_OBJETO.ip, numeroChamado })).toThrow(/numeroChamado/);
+    expect(() => buildObjetoScript({ ...CASOS_T0['serviço IP'], numeroChamado })).toThrow(/numeroChamado/);
+  });
+
+  it('pior caso: o maior texto aceito (contado escapado) + número de 9 dígitos cabe no limite do FortiOS', () => {
+    const numero = 999_999_999;
+    // A validação conta o tamanho DEPOIS do escape: o maior texto aceito tem `max` caracteres escapados.
+    for (const [max, limite] of [
+      [MAX_COMENTARIO_REGRA, MAX_COMENTARIO_FORTIOS_REGRA],
+      [MAX_COMENTARIO_OBJETO, MAX_COMENTARIO_FORTIOS_OBJETO],
+    ]) {
+      const metade = Math.floor(max / 2);
+      for (const texto of ['x'.repeat(max), '"'.repeat(metade), '\\'.repeat(metade), `${'"'.repeat(metade - 1)}ab`]) {
+        expect(escapeFortiValue(texto).length).toBeLessThanOrEqual(max);
+        expect(escapeFortiValue(comentarioComMarcador(texto, numero)).length).toBeLessThanOrEqual(limite);
+      }
+    }
+    // Sem contar o escape, o pior caso estouraria (por isso a validação conta o texto escapado).
+    expect(escapeFortiValue(comentarioComMarcador('"'.repeat(MAX_COMENTARIO_OBJETO), numero)).length).toBeGreaterThan(
+      MAX_COMENTARIO_FORTIOS_OBJETO
+    );
   });
 });

@@ -109,8 +109,13 @@ function cascata(banco) {
  */
 function numerarTarefa(banco, linha) {
   if (linha.numero != null || linha.empresa_destino_uuid == null) return;
+  linha.numero = proximoNumero(banco, linha.empresa_destino_uuid);
+}
+
+/** Contador da Administradora (`tarefas_numeracao.ultimo`), começando no maior número já semeado para a empresa. */
+function ultimoNumero(banco, empresaUuid) {
   const contadores = (banco.contadores ??= new Map());
-  const empresa = String(linha.empresa_destino_uuid);
+  const empresa = String(empresaUuid);
   if (!contadores.has(empresa)) {
     const maior = Math.max(
       0,
@@ -118,8 +123,14 @@ function numerarTarefa(banco, linha) {
     );
     contadores.set(empresa, maior);
   }
-  contadores.set(empresa, contadores.get(empresa) + 1);
-  linha.numero = contadores.get(empresa);
+  return contadores.get(empresa);
+}
+
+/** O upsert do trigger e de `reservar_numero_chamado` (020): o contador sobe e o número novo volta. */
+function proximoNumero(banco, empresaUuid) {
+  const proximo = ultimoNumero(banco, empresaUuid) + 1;
+  banco.contadores.set(String(empresaUuid), proximo);
+  return proximo;
 }
 
 const projetar = (linha, colunas) => {
@@ -464,6 +475,48 @@ const dependenciasPendentes = (banco, id) => {
   return (banco.tabelas.tasks ?? []).filter((x) => ids.has(x.id) && x.status !== 'concluido');
 };
 
+/**
+ * 021: dependentes_em_cascata. A cadeia de dependentes abertos/em andamento/aguardando de `id` (concluído e cancelado
+ * param), sem repetição; `via` = o chamado da cadeia (ou `id`) do qual cada um depende direto, o de menor número.
+ */
+function dependentesEmCascata(banco, id) {
+  const tarefas = banco.tabelas.tasks ?? [];
+  const deps = banco.tabelas.tarefa_dependencias ?? [];
+  const naCadeia = new Set();
+  let fronteira = [Number(id)];
+  while (fronteira.length) {
+    const proxima = [];
+    for (const atual of fronteira) {
+      for (const d of deps.filter((x) => x.depende_de === atual)) {
+        const t = tarefas.find((x) => x.id === d.tarefa_id);
+        if (!t || !STATUS_ABERTOS.includes(t.status) || naCadeia.has(t.id) || t.id === Number(id)) continue;
+        naCadeia.add(t.id);
+        proxima.push(t.id);
+      }
+    }
+    fronteira = proxima;
+  }
+  const porNumero = (a, b) => (a.numero ?? Infinity) - (b.numero ?? Infinity) || a.id - b.id;
+  return tarefas
+    .filter((t) => naCadeia.has(t.id))
+    .map((t) => {
+      const candidatas = deps
+        .filter((d) => d.tarefa_id === t.id && (d.depende_de === Number(id) || naCadeia.has(d.depende_de)))
+        .map((d) => tarefas.find((x) => x.id === d.depende_de))
+        .filter(Boolean)
+        .sort(porNumero);
+      return {
+        id: t.id,
+        numero: t.numero ?? null,
+        nome: t.nome,
+        type: t.type,
+        status: t.status,
+        via: candidatas[0]?.id ?? null,
+      };
+    })
+    .sort(porNumero);
+}
+
 const tarefaDoPapel = (banco, empresa, papel, id) =>
   (banco.tabelas.tasks ?? []).find(
     (x) =>
@@ -737,9 +790,24 @@ const FUNCOES = {
     let evento = null;
     let mudou = false;
     const desbloqueados = [];
-    const afetados = [];
+    const afetados = []; // 021: sempre vazio (a chave continua no retorno)
+    const canceladosEmCascata = [];
     if (anterior === status) {
-      if (!texto) return { data: { mudou: false, anterior, status, numero: tarefa.numero, evento: null }, error: null };
+      if (!texto) {
+        return {
+          data: {
+            mudou: false,
+            anterior,
+            status,
+            numero: tarefa.numero,
+            evento: null,
+            desbloqueados,
+            afetados,
+            cancelados_em_cascata: canceladosEmCascata,
+          },
+          error: null,
+        };
+      }
       evento = inserirEvento(banco, {
         tarefa_id: tarefa.id,
         autor_papel: papel,
@@ -792,32 +860,45 @@ const FUNCOES = {
           });
         }
       }
-      // 018: cancelado → dependentes abertos/em andamento vão para aguardando_cliente; todos ganham o evento.
+      // 021: cancelado → cancela em cascata quem dependia dele (direta ou indiretamente) e ainda não foi concluído.
       if (status === 'cancelado') {
-        for (const dep of dependentesDe(banco, tarefa.id)) {
+        for (const item of dependentesEmCascata(banco, tarefa.id).sort((a, b) => a.id - b.id)) {
+          const dep = (banco.tabelas.tasks ?? []).find((x) => x.id === item.id);
           if (!STATUS_ABERTOS.includes(dep.status)) continue;
-          const statusMudou = dep.status !== 'aguardando_cliente';
-          if (statusMudou) {
-            inserirEvento(banco, {
-              tarefa_id: dep.id,
-              tipo: 'status',
-              status_anterior: dep.status,
-              status_novo: 'aguardando_cliente',
-              ...quemEvento,
-            });
-            dep.status = 'aguardando_cliente';
+          const statusAnterior = dep.status;
+          dep.status = 'cancelado';
+          if (dep.empresa_destino_uuid) {
+            const donaDep = String(dep.empresa_destino_uuid);
+            banco.tabelas.objetos = (banco.tabelas.objetos ?? []).filter(
+              (o) => !(o.origem === 'tarefa' && o.tarefa_id === dep.id && o.empresa === donaDep)
+            );
           }
           const ev = inserirEvento(banco, {
             tarefa_id: dep.id,
             tipo: 'dependencia',
-            evento: 'cancelada',
-            dependencia_tarefa_id: tarefa.id,
+            evento: 'cancelada_cascata',
+            dependencia_tarefa_id: item.via,
             ...quemEvento,
           });
-          if (papel === 'pai') {
-            Object.assign(dep, { ultima_msg_em: ev.created_at, ultima_msg_papel: 'pai', lida_pai_em: ev.created_at });
-          }
-          afetados.push({ id: dep.id, numero: dep.numero, status_mudou: statusMudou });
+          Object.assign(dep, {
+            ultima_msg_em: ev.created_at,
+            ultima_msg_papel: papel,
+            [`lida_${papel}_em`]: ev.created_at,
+          });
+          const via = (banco.tabelas.tasks ?? []).find((x) => x.id === item.via);
+          canceladosEmCascata.push({
+            id: dep.id,
+            numero: dep.numero ?? null,
+            nome: dep.nome,
+            type: dep.type,
+            status_anterior: statusAnterior,
+            via: item.via,
+            via_numero: via?.numero ?? null,
+            via_nome: via?.nome ?? null,
+            responsavel_usuario: dep.responsavel_usuario ?? null,
+            empresa_origem_uuid: dep.empresa_origem_uuid,
+            empresa_destino_uuid: dep.empresa_destino_uuid,
+          });
         }
       }
     }
@@ -829,7 +910,16 @@ const FUNCOES = {
       });
     }
     return {
-      data: { mudou, anterior, status, numero: tarefa.numero, evento, desbloqueados, afetados },
+      data: {
+        mudou,
+        anterior,
+        status,
+        numero: tarefa.numero,
+        evento,
+        desbloqueados,
+        afetados,
+        cancelados_em_cascata: canceladosEmCascata,
+      },
       error: null,
     };
   },
@@ -838,6 +928,17 @@ const FUNCOES = {
    * 018: chamado + dependências + objeto no inventário + religação, numa transação (aqui: nada é gravado se o objeto
    * colidir no unique).
    */
+  /** 021: a cadeia de dependentes que um cancelamento levaria junto (o diálogo e o próprio cancelamento). */
+  dependentes_em_cascata(banco, { p_tarefa: id }) {
+    return { data: dependentesEmCascata(banco, id), error: null };
+  },
+
+  /** 020: reserva o próximo número do chamado da Administradora (o mesmo contador do trigger da 011). */
+  reservar_numero_chamado(banco, { p_empresa: e }) {
+    if (!e) return erroSql('IS422');
+    return { data: proximoNumero(banco, e), error: null };
+  },
+
   criar_chamado(banco, { p_empresa: e, p_tarefa: linha, p_depende_de: candidatos, p_objeto: objeto }) {
     const t = banco.tabelas;
     if (
@@ -852,8 +953,24 @@ const FUNCOES = {
     for (const c of ['script', 'autor', 'perfis', 'protocolo']) {
       if (linha[c] != null && linha[c] !== '' && !String(linha[c]).startsWith('enc:v')) return erroSql('23514');
     }
+    // 020: o número reservado antes do script (reservar_numero_chamado). Tem que ser > 0 e já reservado pela empresa
+    // (<= o contador); repetido cai no índice único (empresa_destino_uuid, numero). Null = o trigger numera.
+    if (linha.numero != null) {
+      const numero = Number(linha.numero);
+      if (!Number.isInteger(numero) || numero <= 0 || numero > ultimoNumero(banco, e)) return erroSql('IS422');
+      if ((t.tasks ?? []).some((x) => String(x.empresa_destino_uuid) === String(e) && x.numero === numero)) {
+        return {
+          data: null,
+          error: {
+            code: '23505',
+            message: 'duplicate key value violates unique constraint "tasks_destino_numero_key"',
+          },
+        };
+      }
+    }
     const tarefa = {
       ...linha,
+      ...(linha.numero != null ? { numero: Number(linha.numero) } : {}),
       id: ++banco.seq,
       created_at: new Date().toISOString(),
       status: 'aberto',

@@ -293,6 +293,11 @@ export default {
       informeComentario: 'Escreva o comentário para o cliente.',
       atalho: 'Ctrl+Enter confirma.',
       confirmar: 'Confirmar',
+      // 021: aviso do diálogo de cancelar um chamado com dependentes ({chamados} = "#11 e #12", com links).
+      cascata: {
+        one: 'O chamado {chamados} depende deste objeto e também será cancelado.',
+        other: 'Os chamados {chamados} dependem deste objeto e também serão cancelados.',
+      },
     },
     conversa: {
       rotulo: 'Conversa do chamado',
@@ -353,6 +358,8 @@ export default {
       abrir: 'Abrir o chamado {chamado}',
       evento: {
         cancelada: 'O objeto {objeto} foi cancelado (chamado {chamado}). Escolha outro objeto ou solicite novamente.',
+        cancelada_cascata:
+          'Cancelado automaticamente porque o chamado {chamado} (objeto {objeto}), do qual este dependia, foi cancelado.',
         religada: 'O objeto {objeto} foi pedido de novo (chamado {chamado}): este chamado passou a depender dele.',
         desbloqueada:
           'O chamado {chamado} (criação do objeto {objeto}) foi concluído: este chamado não depende mais de nenhum chamado pendente.',
@@ -374,6 +381,11 @@ export default {
     obrigatorio: 'obrigatório',
     comentario: 'Vai para o firewall como comentário (set comment).',
     comentarioPlaceholder: 'Um comentário que irá para o firewall',
+    // Auditoria (020): o marcador ISendIt#<nº> no fim do comentário do script.
+    comentarioMarcadorAjuda:
+      'O identificador ISendIt#<nº do chamado> é adicionado automaticamente ao final do comentário no script.',
+    comentarioMarcadorErro: 'O comentário não pode conter ISendIt#.',
+    comentarioMax: 'O comentário deve ter no máximo {max} caracteres.',
     descricao: 'Descrição',
     observacao: 'Observação',
     identificacao: 'Identificação',
@@ -510,6 +522,7 @@ export default {
       // "Falta:" e resumo da barra de envio
       faltam: {
         localidade: 'localidade',
+        comentario: 'comentário',
         ifOrigem: 'interface de origem',
         objOrigem: 'objeto de origem',
         ifDestino: 'interface de destino',
@@ -666,6 +679,7 @@ export default {
       },
       faltam: {
         localidade: 'localidade',
+        comentario: 'comentário',
         nome: 'nome',
         ip: 'IP',
         ipValido: 'IP válido',

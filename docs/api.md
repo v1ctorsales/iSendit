@@ -227,11 +227,11 @@ usuário ativo → "você já tem uma conta" (tag `ja_tem_conta`, 1 por hora, `u
 | `type` | Papéis | Entrada | Saída |
 |---|---|---|---|
 | `list` | pai, filha | `{ status?, busca?, cursor?, limite? }` | `{ tasks, nextCursor, counts? }` (detalhes abaixo). Sem tarefas: `tasks: []` (B3). Cada item tem `bloqueado` (T1 fase 2; duas consultas para a página, sem N+1). |
-| `get` | pai, filha | `{ taskId }` | `{ task }` com as colunas do detalhe (T0 fase 3: também `protocolo`, decifrado) e `autorNome` (012: quem abriu, `null` nas antigas). Recebem também `script` e `script_formato`: a Pai (Admin e Analista) e, desde a 014, o **Admin do cliente** (`veScript`, `colunasDoDetalhe(sessao)`); o Analista do cliente não recebe nenhum dos dois. O cliente nunca recebe `autor` nem os uuids. De outra empresa (inclusive outro cliente da mesma Pai): 404. T1 fase 2: `bloqueado`, `dependencias: [{ id, numero, nome, type, status }]` (para todos) e, num chamado de objeto, `dependentes` (mesmo formato); **bloqueado = sem `script` e sem `script_formato` para nenhum papel ou perfil**. |
+| `get` | pai, filha | `{ taskId }` | `{ task }` com as colunas do detalhe (T0 fase 3: também `protocolo`, decifrado) e `autorNome` (012: quem abriu, `null` nas antigas). Recebem também `script` e `script_formato`: a Pai (Admin e Analista) e, desde a 014, o **Admin do cliente** (`veScript`, `colunasDoDetalhe(sessao)`); o Analista do cliente não recebe nenhum dos dois. O cliente nunca recebe `autor` nem os uuids. De outra empresa (inclusive outro cliente da mesma Pai): 404. T1 fase 2: `bloqueado`, `dependencias: [{ id, numero, nome, type, status }]` (para todos) e, num chamado de objeto, `dependentes` (mesmo formato); **bloqueado = sem `script` e sem `script_formato` para nenhum papel ou perfil**. 021: `cascata: [{ id, numero, nome, type }]` (para todos): quem seria cancelado junto (`dependentes_em_cascata`, a cadeia inteira, sem repetição); `[]` em chamado concluído ou cancelado e em regra. |
 | `createRegra` | filha | (404 se a localidade não for da Filha; nada é gravado nem enviado) `{ nomeRegra, porta, interfaceOrigem, interfaceDestino, objetoorigem, objetodestino, objetouser?, objetogrupo?, desc?, obs?, action: accept\|deny, localidade, nat?: enable\|disable, perfis?, logTodo?: boolean (false), habilitada?: boolean (true) }` (`perfis`: T1, abaixo) (listas como `"a,b"`; `porta` = nomes de serviço) | `{ message, taskId, numero, bloqueado, dependencias }` (`dependencias`: `[{ id, numero }]` dos chamados de que a regra depende, T1 fase 3, para o toast "fica bloqueada até o chamado #N ser concluído"). T0 fase 2 (abaixo): 409 `inventario_desatualizado`, 409 `nome_duplicado` (`motivo`), 400 `objeto_inexistente` (`campos`) |
 | `verificarNome` (T0) | filha (admin, analista) | `{ localidade, espaco: 'regra' \| 'endereco' \| 'servico', nome }` (`endereco`/`servico` desde a fase 3) | `{ livre: true }` ou `{ livre: false, motivo: 'firewall' \| 'chamado' }` (nunca nomes). Localidade de outra Filha ou inexistente: 404 |
 | `createObjeto` | filha | (404 se a localidade não for da Filha, antes do 409) `{ formType: ip\|fqdn\|mac\|addressGroup\|servico\|grupoServico, nomeObj, localidade, ip?, masc?, fqdn?, membros?, macs?, protocolo?, portas?, portaOrigem?, icmpTipo?, protocoloNumero?, desc?, obs? }`. Campos de cada tipo em "Objetos (T0 fase 3)" abaixo. | `{ message, taskId, numero, bloqueado, dependencias }` (`dependencias` como no `createRegra`); 409 `nome_duplicado` (`motivo`); 400 `objeto_inexistente` (membros de grupo) |
-| `updateStatus` | pai (admin, analista), filha (**só admin**, 014) | `{ taskId, status: aberto\|em_andamento\|aguardando_cliente\|concluido\|cancelado, comentario? }` (`comentario` até 4000, várias linhas; **obrigatório** para a Pai em `aguardando_cliente`) | `{ message, task: { id, status }, mudou, evento }` via `mudar_status_chamado` (014; uma transação: status, evento na linha do tempo com o comentário cifrado e `autor_papel` de quem mudou e, em `cancelado`, a remoção dos objetos da tarefa, que estão na empresa da Pai). Mesmo status + comentário = só o comentário entra (`mudou: false`). Pai: 404 se o chamado não for dela (S2). Cliente: só os chamados que a empresa dele abriu (senão 404), nunca `aguardando_cliente` (**422** `status_nao_permitido`, nada muda), comentário opcional; Analista do cliente = 403 `perfil`. Aviso: Pai mudou → o cliente (como antes); cliente mudou ou comentou → os usuários da Pai com `email_mensagens` ("{cliente} mudou o chamado #N para {status}", sem o comentário), 1 a cada 10 min por chamado, **cancelar força**. |
+| `updateStatus` | pai (admin, analista), filha (**só admin**, 014) | `{ taskId, status: aberto\|em_andamento\|aguardando_cliente\|concluido\|cancelado, comentario? }` (`comentario` até 4000, várias linhas; **obrigatório** para a Pai em `aguardando_cliente`) | `{ message, task: { id, status }, mudou, evento, canceladosEmCascata: [{ id, numero, statusAnterior }] }` via `mudar_status_chamado` (014; uma transação: status, evento na linha do tempo com o comentário cifrado e `autor_papel` de quem mudou e, em `cancelado`, a remoção dos objetos da tarefa, que estão na empresa da Pai). Mesmo status + comentário = só o comentário entra (`mudou: false`). Pai: 404 se o chamado não for dela (S2). Cliente: só os chamados que a empresa dele abriu (senão 404), nunca `aguardando_cliente` (**422** `status_nao_permitido`, nada muda), comentário opcional; Analista do cliente = 403 `perfil`. Aviso: Pai mudou → o cliente (como antes); cliente mudou ou comentou → os usuários da Pai com `email_mensagens` ("{cliente} mudou o chamado #N para {status}", sem o comentário), 1 a cada 10 min por chamado, **cancelar força**. |
 | `delete` | pai | `{ taskId }` | `{ message }`; 404 se não for da Pai. O front não usa. As mensagens saem junto (`on delete cascade`). T1 fase 2: 409 `tem_dependentes` se outro chamado depende deste (FK `restrict`, `23503`); apagar o dependente leva as dependências dele. |
 | `mensagens` | pai, filha | `{ taskId, antesDe? }` | `{ eventos, maisAntigos }`: os 100 eventos mais recentes (antes do id `antesDe`), em ordem crescente. Evento: `{ id, created_at, tipo: 'mensagem'\|'status', autorPapel, autorNome, texto, statusAnterior, statusNovo, automatico, meu, meuUsuario }` (nunca o uuid do autor nem o id do usuário; `meu` = minha empresa, `meuUsuario` = fui eu; `autorNome` = o nome gravado na hora, 012). 404 se o chamado não for da empresa (Pai: destino; Filha: origem). |
 | `enviarMensagem` | pai, filha | `{ taskId, texto }` (1 a 4000, várias linhas, sem caracteres de controle) | `{ evento, status, statusMudou, message }` via `enviar_mensagem_tarefa`. A Filha respondendo um chamado em `aguardando_cliente` volta o status para `em_andamento` (evento automático). 429 `limite_mensagens` acima de 30 por minuto por empresa; 404 como acima. |
@@ -281,6 +281,29 @@ nos de objeto. `list` devolve `habilitada` (o front mostra o selo "Criada desabi
 os dois. O e-mail de chamado novo traz "Log" e "Status da regra". Snapshots: as regras antigas ganharam só as duas linhas
 (`set logtraffic utm`, `set status enable`); a equivalência com o gerador HTML legado compara sem elas.
 
+### Marcador de auditoria no comentário (migration 020)
+
+Todo script novo (regra e os 6 tipos de objeto) sai **sempre** com `set comment`, o último `set` antes do `next`, terminando
+no marcador `ISendIt#<número do chamado>` (`comentarioComMarcador`, `MARCADOR` em `server/fortios/script.js`). O texto do
+usuário (`desc`) vem antes, separado por `" | "`; sem texto, só o marcador. Texto e marcador passam por `escapeFortiValue`
+uma vez só:
+
+```
+set comment "Liberar acesso ao ERP | ISendIt#123"
+set comment "ISendIt#124"
+```
+
+- O número existe antes do script: `createRegra`/`createObjeto` validam tudo (schema, acesso, inventário, nome) →
+  `reservar_numero_chamado(pai)` → script com o número → `paraGravar` com `numero` → `criar_chamado` (grava o número
+  reservado; o servidor confere que o devolvido é o mesmo, senão 500). Um 400/409 não gasta número; uma falha depois da reserva
+  deixa um buraco na sequência (aceito, como chamados apagados).
+- `buildPolicyScript`/`buildObjetoScript` exigem `numeroChamado` (inteiro positivo; sem ele, erro: não existe script sem marcador).
+- `desc` não pode conter `ISendIt#` em nenhuma caixa (`/isendit#/i`): 400 `validacao`, "O comentário não pode conter
+  ISendIt#." (en: "The comment cannot contain ISendIt#."). Limites: regra 1000, objeto **235** (antes 255), contados
+  escapados (mesma mensagem de tamanho de antes). Espelho no front: `src/lib/comentario.js` (testado contra o servidor).
+- `tasks.descricao` guarda só o texto do usuário; o e-mail de chamado novo leva o script com o marcador. Chamados antigos não
+  mudam (o script deles não é gerado de novo). Os únicos geradores são `createRegra` e `createObjeto`.
+
 ### Perfis de segurança na regra (T1 fase 1)
 
 `createRegra` aceita `perfis` opcional (null ou ausente = regra como antes, script igual), discriminado por `tipo`:
@@ -321,7 +344,8 @@ validação → 404 de acesso → 409 `nome_duplicado` → 400 `objeto_inexisten
 | `servico` | TCP/UDP/SCTP (ajuste da T0, vários protocolos): `linhas: [{ protocolo: TCP\|UDP\|SCTP, portas, portaOrigem? }]` (1 a 48 linhas; várias do mesmo protocolo valem; `portas` = porta ou faixa `1000-2000`, 1 a 65535, início ≤ fim, separadas por espaço ou vírgula; `portaOrigem` opcional, 0 a 65535, vale só para as portas da linha). Até **16** entradas `destino[:origem]` **por protocolo**; a mesma entrada duas vezes no mesmo protocolo = 400 "Porta repetida no protocolo TCP: 443." (outra origem ou outro protocolo não é repetida). O formato antigo (`protocolo` TCP/UDP/SCTP + `portas` + `portaOrigem`) continua aceito e vira uma linha. ICMP: `protocolo: 'ICMP'` + `icmpTipo` opcional (0 a 255). IP: `protocolo: 'IP'` + `protocoloNumero` obrigatório (0 a 255). Regras puras em `server/fortios/servico.js` (espelho no front: `src/lib/servico.js`) | `protocolo` e `porta` (cifrados). Com portas: `protocolo` = os protocolos usados (`TCP`, `TCP/UDP`, `TCP/UDP/SCTP`); `porta` com **um** protocolo = as entradas como antes (`8443:1024-2000 9000-9100:1024-2000`), com **vários** = o formato do resumo do import (`TCP 2222 8443:1024-65535 · UDP 2222`). ICMP: o tipo (pode ser vazio); IP: o número | `config firewall service custom` / um `set tcp-portrange`/`udp-portrange`/`sctp-portrange` por protocolo, nessa ordem, com as entradas das linhas daquele protocolo juntas (`set tcp-portrange 2222 8443:1024-65535` + `set udp-portrange 2222`), sem `set protocol`; ICMP: `set protocol ICMP` + `set icmptype N`; IP: `set protocol IP` + `set protocol-number N`. Portas sem aspas (números validados). Inventário: `info` = `TCP 2222 8443:1024-65535 · UDP 2222` |
 | `grupoServico` | `membros` (serviços e grupos de serviço do inventário, exato; 400 `objeto_inexistente`) | `membros` | `config firewall service group` / `set member "a" "b"` |
 
-Um grupo não pode conter a si mesmo (400 `validacao`, "Um grupo não pode conter a si mesmo."). `set comment` só com `desc`.
+Um grupo não pode conter a si mesmo (400 `validacao`, "Um grupo não pode conter a si mesmo."). `set comment` sempre, com o
+marcador da auditoria (abaixo).
 O formato das linhas é o dos tipos antigos (`edit`/`set` com 4 espaços, `next`/`end` na coluna 0); snapshots em
 `server/fortios/__snapshots__/script.test.js.snap` (`buildObjetoScript (T0 fase 3)`).
 
@@ -357,13 +381,28 @@ fica **bloqueado** (`server/regra-inventario.js`: `dependenciasCandidatas`, `dep
   `desbloqueio`, `email.desbloqueio`, sem o script): o **responsável** (ativo, `email_mensagens`) ou, sem responsável, os
   usuários da Administradora com `email_tarefas`. Respeita o limite de 10 min por chamado (`reservar_aviso_tarefa`).
 - **Reabrir** um objeto concluído volta a bloquear os dependentes não concluídos (o bloqueio é calculado).
-- **Cancelar o objeto**: além de tirar o objeto do inventário, cada dependente `aberto`/`em_andamento` vai para
-  `aguardando_cliente` (evento de status automático) e todo dependente aberto ganha o evento `cancelada`. O cliente recebe o
-  aviso forçado (`motivo: dependencia`, "Chamado #N aguarda sua ação: um objeto foi cancelado"). Continua bloqueado.
-- **Religação** (decisão do Victor, 06/12): um objeto novo com o mesmo nome (sem diferenciar maiúsculas), do mesmo espaço e na
+- **Cancelar (021, cancelamento em cascata):** além de tirar o objeto do inventário, todo chamado que depende do cancelado,
+  **direta ou indiretamente** (objeto → grupo → regra), e está `aberto`, `em_andamento` ou `aguardando_cliente` é
+  **cancelado na mesma transação** (dentro da `mudar_status_chamado`: vale para a tela e para a API chamada direto).
+  Concluídos e já cancelados não mudam e não propagam. Cada cascateado perde os objetos que criou no inventário e ganha **um**
+  evento `tipo 'dependencia'`, `evento 'cancelada_cascata'` (`automatico`, `dependencia_tarefa_id` = o chamado da cadeia do
+  qual ele dependia direto, `via`), com a conversa nova para o outro lado. Não exige responsável nem comentário no
+  cascateado (a 015 vale só para o chamado que a pessoa cancelou). Reabrir o cancelado não reabre nada. A lista vem de
+  `dependentes_em_cascata(p_tarefa)` (a mesma do `get`, `cascata`). Antes (018) os dependentes iam para
+  `aguardando_cliente` (evento `cancelada`); esses eventos antigos continuam válidos.
+  - Resposta do `updateStatus`: `canceladosEmCascata: [{ id, numero, statusAnterior }]` (o front marca como cancelados).
+  - **E-mail** (`waitUntil`, tag `cancelamento_cascata`, `email.cancelamentoCascata`, `emailDeCancelamentoEmCascata`), um por
+    chamado cascateado e pessoa, **sem o script**: assunto "Chamado #12 cancelado" / "Ticket #12 canceled"; corpo "Cancelado
+    automaticamente porque o chamado #10 (objeto X), do qual este dependia, foi cancelado." e o botão para o chamado.
+    Destinatários: os usuários ativos do **cliente** com `email_mensagens` + o **responsável** do chamado (ativo, com
+    `email_mensagens`, de qualquer lado) ou, sem responsável, os usuários da Administradora com `email_tarefas`; sem repetir
+    endereço. Forçado: não passa pelo limite de 10 min. Logs sem e-mail nem nome.
+  - O aviso antigo de conversa `motivo: dependencia` saiu (com as chaves `assuntoDependencia`/`introDependencia` do i18n).
+- **Religação** (decisão do Victor, 06/12; desde a 021 só atua nos chamados que **já estavam** em `aguardando_cliente` por um
+  objeto cancelado antes da migration): um objeto novo com o mesmo nome (sem diferenciar maiúsculas), do mesmo espaço e na
   mesma localidade de um chamado cancelado passa a ser a dependência dos chamados ainda não concluídos nem cancelados que apontavam
   para o cancelado (evento `religada`); o dependente em `aguardando_cliente` volta para `em_andamento` (evento automático).
-- **`mensagens`**: eventos `tipo: 'dependencia'` com `evento` e `dependencia: { id, numero, nome, type } | null` (uma consulta
+- **`mensagens`**: eventos `tipo: 'dependencia'` com `evento` (`cancelada | cancelada_cascata | religada | desbloqueada`) e `dependencia: { id, numero, nome, type } | null` (uma consulta
   para a página); o texto não é gravado, o front monta a frase.
 - **Novo objeto sem sair da regra (T1 fase 3):** o painel do formulário de regra usa o mesmo `createObjeto` de Enviar objeto
   (nenhuma ação nova). O chamado do objeto nasce sozinho; o vínculo com a regra é a dependência gravada quando a regra é
@@ -442,8 +481,9 @@ fica **bloqueado** (`server/regra-inventario.js`: `dependenciasCandidatas`, `dep
   - o script de addrgrp não começa mais com uma linha em branco.
 - **Validação dos campos que vão para o script** (400 com mensagem): sem quebra de linha nem caractere de controle
   (`"O nome da regra não pode ter quebra de linha nem caracteres de controle."`). A observação pode ter várias linhas (só vai para o e-mail e a tarefa).
-- Limites do FortiOS 7.x: nome de policy até **35** caracteres; nome de address/addrgrp/service/service group até **79**; comentário de objeto até **255**
-  (o de policy aceita 1023; aqui fica em 1000). O front limita os campos de nome (`maxLength`).
+- Limites do FortiOS 7.x: nome de policy até **35** caracteres; nome de address/addrgrp/service/service group até **79**; comentário (texto do usuário) de
+  objeto até **235** e de policy até **1000**, contados **depois do escape** (`"` e `\` dobram), porque o marcador ` | ISendIt#<nº>`
+  (até 20) entra no mesmo `set comment` (FortiOS 7.4: objetos 255, policy 1023). O front limita os campos (`maxLength`).
 - Regra: `nat` e `acao` gravados como 1/0; `desc` opcional (B8); interfaces sem o sufixo de alias.
 - Objeto: `mascara` (smallint) só para IP, `null` nos outros tipos (B9). `membros` gravado normalizado (`a, b`).
 - **Objeto no inventário (B14):** entra em `objetos` da Pai já na abertura (para aparecer no autocomplete), com
@@ -451,7 +491,8 @@ fica **bloqueado** (`server/regra-inventario.js`: `dependenciasCandidatas`, `dep
   `grupo_endereco`, `servico` = `servico`, `grupoServico` = `grupo_servico`; o `nome_hash` usa o espaço da categoria). O
   `info` segue o formato do import (`set member a, b`, `set fqdn "x"`, `set subnet ip máscara`, `set macaddr "a" "b"`,
   `TCP 8443 9000-9100`, `ICMP tipo 8`, `IP 47`).
-  - `updateStatus` para `cancelado` apaga os objetos com aquele `tarefa_id` (da mesma Pai).
+  - `updateStatus` para `cancelado` apaga os objetos com aquele `tarefa_id` (da mesma Pai) e, desde a 021, os dos chamados
+    cancelados em cascata.
   - Voltar de `cancelado` para outro status **não recria** o objeto. Ele volta com o próximo import (se foi aplicado no firewall) ou com uma nova tarefa.
   - O import mantém os objetos de tarefas `aberto`/`em_andamento` e apaga os de tarefas concluídas ou canceladas (o import é a verdade do firewall).
 - **E-mail fora do caminho crítico (B11):** a tarefa é gravada, a resposta sai e o e-mail é enviado com `waitUntil` de `@vercel/functions`
@@ -546,7 +587,7 @@ mesmos. Fixture da T0: `server/fortios/__fixtures__/config-t0.txt`.
 - Nomes **novos** (`create`, `newName`, campos de tarefa) passam por `trim`.
 - Nomes usados para **achar** um registro (`localidade`, `oldName`, `nome` no delete) não passam por `trim` (`chave()` em `server/validar.js`): precisam bater com o banco mesmo com espaços legados.
 - Campos que vão para o script FortiOS: `texto(..., { linha: true })` recusa quebra de linha e caracteres de controle.
-- Tamanhos máximos: nome de policy 35, nome de objeto 79, outros nomes 200, listas 4000, descrição 1000 (regra) ou 255 (objeto), observação 4000, e-mail 254, senha 200, FQDN 255, busca 100.
+- Tamanhos máximos: nome de policy 35, nome de objeto 79, outros nomes 200, listas 4000, descrição 1000 (regra) ou 235 (objeto; 020, contados escapados), observação 4000, e-mail 254, senha 200, FQDN 255, busca 100.
 
 ## Front
 

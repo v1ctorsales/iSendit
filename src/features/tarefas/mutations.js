@@ -70,7 +70,15 @@ export function useAtualizarStatus() {
         description: t('tarefas.statusVoltou'),
       });
     },
-    onSuccess: (_data, { status }) => {
+    onSuccess: (data, { status }) => {
+      // 021: os chamados cancelados em cascata aparecem como Cancelado na hora (as listas e os detalhes voltam do
+      // servidor no onSettled).
+      for (const c of data?.canceladosEmCascata ?? []) {
+        queryClient.setQueriesData({ queryKey: listas }, (lista) =>
+          comStatus(lista, c.id, 'cancelado', c.statusAnterior)
+        );
+        queryClient.setQueryData(chaves.tarefa(uuid, c.id), (d) => (d ? { ...d, status: 'cancelado' } : d));
+      }
       toast.success(t('tarefas.statusAlterado', { status: t(getStatus(status).chave) }));
     },
     onSettled: (_data, _error, { taskId, status, anterior }) => {

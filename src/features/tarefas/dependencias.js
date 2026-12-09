@@ -49,12 +49,48 @@ export function partesDaDependencia(dep, tipo, t) {
   return montar(t('tarefas.dependencias.pendente'), { chamado, objeto, alvo });
 }
 
-/** Evento `dependencia` da conversa (`cancelada | religada | desbloqueada`) com o chamado referido. */
+/** Eventos `dependencia` que o front sabe desenhar (021: `cancelada_cascata`). */
+export const EVENTOS_DE_DEPENDENCIA = ['cancelada', 'cancelada_cascata', 'religada', 'desbloqueada'];
+
+/**
+ * Evento `dependencia` da conversa (`cancelada | cancelada_cascata | religada | desbloqueada`) com o chamado referido.
+ * `cancelada_cascata` (021): "Cancelado automaticamente porque o chamado #10 (objeto X), do qual este dependia, foi
+ * cancelado." (grupo e serviço também são "objeto").
+ */
 export function partesDoEvento(evento, t) {
   const dep = evento.dependencia ?? { id: null, numero: null, nome: '' };
-  const tipo = ['cancelada', 'religada', 'desbloqueada'].includes(evento.evento) ? evento.evento : 'desbloqueada';
+  const tipo = EVENTOS_DE_DEPENDENCIA.includes(evento.evento) ? evento.evento : 'desbloqueada';
   const chamado = dep.id == null ? { texto: '' } : parteDoChamado(dep, t);
   return montar(t(`tarefas.dependencias.evento.${tipo}`), { chamado, objeto: dep.nome ?? '' });
+}
+
+/**
+ * 021: aviso do diálogo de cancelar um chamado com dependentes: "O chamado #11 depende deste objeto e também será
+ * cancelado." / "Os chamados #11 e #12 dependem…". A lista usa `Intl.ListFormat` no idioma da interface e cada `#N` é
+ * link. Vazia = nenhuma parte (o diálogo não mostra o aviso).
+ */
+export function partesDaCascata(cascata, t, locale) {
+  const itens = (cascata ?? []).map((c) => parteDoChamado(c, t));
+  if (!itens.length) return [];
+  let lista;
+  try {
+    lista = new Intl.ListFormat(locale, { style: 'long', type: 'conjunction' }).formatToParts(
+      itens.map((i) => i.texto)
+    );
+  } catch {
+    lista = new Intl.ListFormat('pt-BR', { style: 'long', type: 'conjunction' }).formatToParts(
+      itens.map((i) => i.texto)
+    );
+  }
+  let i = 0;
+  const chamados = lista.map((p) => (p.type === 'element' ? itens[i++] : { texto: p.value }));
+  const partes = [];
+  for (const pedaco of String(t('tarefas.mudarStatus.cascata', { n: itens.length })).split(/(\{chamados\})/)) {
+    if (!pedaco) continue;
+    if (pedaco === '{chamados}') partes.push(...chamados);
+    else partes.push({ texto: pedaco });
+  }
+  return partes;
 }
 
 /** As partes em texto puro. */

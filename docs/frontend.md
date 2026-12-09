@@ -207,6 +207,15 @@ de rede sejam da Pai (o servidor decide pelo token).
   `religada`, `desbloqueada`) numa linha centralizada com o link; o automático para `aguardando_cliente` tem frase própria.
   Mudar o status para `concluido`/`cancelado` (ou sair de `concluido`) e criar objeto invalidam **todos** os detalhes e conversas
   em cache (os dependentes mudam); 409 `dependencia_pendente` faz o rollback otimista com o toast.
+- **Cancelamento em cascata (021)** (`tarefas/dependencias.js`: `partesDaCascata` e o evento `cancelada_cascata` em
+  `partesDoEvento`, testados nos dois idiomas; `components/dependencias.jsx`: `AvisoDeCascata`): no diálogo de mudar o
+  status para **Cancelado** (Administradora, com comentário, e Admin do cliente, na confirmação "Cancelar o chamado #N?"),
+  com `task.cascata` não vazia, um alerta destrutivo acima dos botões: "O chamado #11 depende deste objeto e também será
+  cancelado." / "Os chamados #11 e #12 dependem…" (lista com `Intl.ListFormat` no idioma da interface; cada `#N` é link;
+  o botão de confirmar aponta para ele com `aria-describedby`). Regras não têm cascata: nada muda. Conversa: o evento
+  `cancelada_cascata` (ícone `Ban`) "Cancelado automaticamente porque o chamado #10 (objeto X), do qual este dependia, foi
+  cancelado.". `useAtualizarStatus`: com `canceladosEmCascata` na resposta, as linhas e os detalhes em cache viram
+  Cancelado na hora (contagens incluídas); as listas, os detalhes e as conversas são invalidados como antes.
 - **Log e status da regra (019)** (`regras/enviar-regra-page.jsx`): na seção Ação, dois `Switch` com ajuda: "Registrar todo o
   tráfego" (`logTodo`, desligado) e "Regra habilitada" (`habilitada`, ligado); o resumo do envio só cita o que foge do padrão
   ("log de todas as sessões", "criada desabilitada"). Lista (`task-list.jsx`, `SeloDesabilitada`): selo "Criada desabilitada"
@@ -283,6 +292,11 @@ de rede sejam da Pai (o servidor decide pelo token).
   Informações lista as localidades da Filha (do `me`).
 - **Telas de rede:** os hooks mantêm a interface antiga (`data`, `loading`, `error` em texto, `reload`). Uma falha numa
   atualização em segundo plano mantém os dados na tela; o erro só aparece sem dados.
+- **Marcador de auditoria (020)** (`src/lib/comentario.js`, espelho do servidor, testado em `comentario.test.js`): o campo de
+  comentário da regra (`regra-desc`, máx. 1000) e do `ObjetoForm` (`obj-desc`, máx. 235; vale para Enviar objeto e o painel
+  Novo objeto) tem `maxLength`, contador e a ajuda `AjudaDoComentario` (`components/forms/ajuda-do-comentario.jsx`): "O
+  identificador ISendIt#<nº do chamado> é adicionado automaticamente ao final do comentário no script.". Texto com `ISendIt#`
+  (qualquer caixa) ou acima do limite contado escapado: erro no campo enquanto digita e o envio fica no "Falta:".
 
 ---
 

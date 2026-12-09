@@ -4,7 +4,7 @@ exports[`buildObjetoScript (T0 fase 3) > grupo de serviços 1`] = `
 "config firewall service group
     edit "WEB_E_DNS"
     set member "HTTPS" "DNS" "Web Access"
-    set comment "Serviços web"
+    set comment "Serviços web | ISendIt#7"
 next
 end"
 `;
@@ -14,6 +14,7 @@ exports[`buildObjetoScript (T0 fase 3) > mac (um) 1`] = `
     edit "NOTEBOOK_TI"
     set type mac
     set macaddr "aa:bb:cc:dd:ee:ff"
+    set comment "ISendIt#7"
 next
 end"
 `;
@@ -23,7 +24,7 @@ exports[`buildObjetoScript (T0 fase 3) > mac (vários, com comentário) 1`] = `
     edit "IMPRESSORAS"
     set type mac
     set macaddr "00:11:22:33:44:55" "00:11:22:33:44:66"
-    set comment "Impressoras do andar 2"
+    set comment "Impressoras do andar 2 | ISendIt#7"
 next
 end"
 `;
@@ -33,6 +34,7 @@ exports[`buildObjetoScript (T0 fase 3) > serviço ICMP com tipo 1`] = `
     edit "PING_ECHO"
     set protocol ICMP
     set icmptype 8
+    set comment "ISendIt#7"
 next
 end"
 `;
@@ -41,6 +43,7 @@ exports[`buildObjetoScript (T0 fase 3) > serviço ICMP sem tipo 1`] = `
 "config firewall service custom
     edit "ICMP_TODOS"
     set protocol ICMP
+    set comment "ISendIt#7"
 next
 end"
 `;
@@ -50,7 +53,7 @@ exports[`buildObjetoScript (T0 fase 3) > serviço IP 1`] = `
     edit "GRE"
     set protocol IP
     set protocol-number 47
-    set comment "Túneis"
+    set comment "Túneis | ISendIt#7"
 next
 end"
 `;
@@ -59,6 +62,7 @@ exports[`buildObjetoScript (T0 fase 3) > serviço SCTP 1`] = `
 "config firewall service custom
     edit "SIGTRAN"
     set sctp-portrange 2905
+    set comment "ISendIt#7"
 next
 end"
 `;
@@ -67,7 +71,7 @@ exports[`buildObjetoScript (T0 fase 3) > serviço TCP com várias faixas 1`] = `
 "config firewall service custom
     edit "APP_WEB"
     set tcp-portrange 8443 9000-9100
-    set comment "Aplicação interna"
+    set comment "Aplicação interna | ISendIt#7"
 next
 end"
 `;
@@ -76,6 +80,7 @@ exports[`buildObjetoScript (T0 fase 3) > serviço UDP com porta de origem 1`] = 
 "config firewall service custom
     edit "SYSLOG_ALTO"
     set udp-portrange 514:1024-2000 5514-5520:1024-2000
+    set comment "ISendIt#7"
 next
 end"
 `;
@@ -137,7 +142,7 @@ exports[`buildPolicyScript (T1, perfis de segurança) > individual com alguns (s
     set nat "enable"
     set logtraffic utm
     set status enable
-    set comment "Com perfis"
+    set comment "Com perfis | ISendIt#7"
 next
 end"
 `;
@@ -166,7 +171,7 @@ exports[`buildPolicyScript (T1, perfis de segurança) > individual com todos (fl
     set nat "enable"
     set logtraffic utm
     set status enable
-    set comment "Com perfis"
+    set comment "Com perfis | ISendIt#7"
 next
 end"
 `;
@@ -192,7 +197,7 @@ exports[`buildPolicyScript (T1, perfis de segurança) > individual proxy 1`] = `
     set nat "enable"
     set logtraffic utm
     set status enable
-    set comment "Com perfis"
+    set comment "Com perfis | ISendIt#7"
 next
 end"
 `;
@@ -216,7 +221,7 @@ exports[`buildPolicyScript (T1, perfis de segurança) > profile group 1`] = `
     set nat "enable"
     set logtraffic utm
     set status enable
-    set comment "Com perfis"
+    set comment "Com perfis | ISendIt#7"
 next
 end"
 `;
@@ -236,6 +241,7 @@ exports[`buildPolicyScript (log e status da regra) > as quatro combinações (sn
     set nat "enable"
     set logtraffic utm
     set status disable
+    set comment "ISendIt#7"
 next
 end",
   "{"logTodo":false,"habilitada":true}": "config firewall policy
@@ -251,6 +257,7 @@ end",
     set nat "enable"
     set logtraffic utm
     set status enable
+    set comment "ISendIt#7"
 next
 end",
   "{"logTodo":true,"habilitada":false}": "config firewall policy
@@ -266,6 +273,7 @@ end",
     set nat "enable"
     set logtraffic all
     set status disable
+    set comment "ISendIt#7"
 next
 end",
   "{"logTodo":true,"habilitada":true}": "config firewall policy
@@ -281,6 +289,7 @@ end",
     set nat "enable"
     set logtraffic all
     set status enable
+    set comment "ISendIt#7"
 next
 end",
 }

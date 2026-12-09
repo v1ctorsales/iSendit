@@ -90,6 +90,7 @@ const MENSAGENS = {
       max: '{Rotulo} deve ter no máximo {max} caracteres.',
       deveSerTexto: '{Rotulo} deve ser um texto.',
       umaLinha: '{Rotulo} não pode ter quebra de linha nem caracteres de controle.',
+      comentarioMarcador: 'O comentário não pode conter ISendIt#.',
       tarefaInvalida: 'Tarefa inválida.',
       statusInvalido: 'Status inválido.',
       buscaTexto: 'A busca deve ser um texto.',
@@ -290,9 +291,6 @@ const MENSAGENS = {
         introAguardando:
           '{empresa} mudou o chamado {chamado} ({nome}) para "Aguardando cliente": falta você validar ou fazer algo.',
         introStatusCliente: '{empresa} mudou o status do chamado {chamado} ({nome}) para "{status}".',
-        assuntoDependencia: 'Chamado {chamado} aguarda sua ação: um objeto foi cancelado',
-        introDependencia:
-          'Um objeto de que o chamado {chamado} ({nome}) depende foi cancelado. Abra o chamado para escolher outro objeto ou pedir o objeto de novo.',
         localidade: 'Localidade: {localidade}',
         botao: 'Abrir o chamado',
         privacidade: 'Por segurança, o texto não vai no e-mail: abra o chamado para ler a conversa.',
@@ -412,6 +410,15 @@ const MENSAGENS = {
         botao: 'Abrir o chamado',
         rodape: 'Para não receber estes avisos, desligue em Configurações > Preferências.',
       },
+      // Auditoria fase 2 (021): chamado cancelado em cascata. Sem o script.
+      cancelamentoCascata: {
+        assunto: 'Chamado {chamado} cancelado',
+        intro:
+          'Cancelado automaticamente porque o chamado {via} (objeto {objeto}), do qual este dependia, foi cancelado.',
+        detalhe: 'Chamado {chamado}: {nome}',
+        botao: 'Abrir o chamado',
+        rodape: 'Para não receber estes avisos, desligue em Configurações > Preferências.',
+      },
     },
   },
 
@@ -482,6 +489,7 @@ const MENSAGENS = {
       max: '{Rotulo} must be at most {max} characters.',
       deveSerTexto: '{Rotulo} must be text.',
       umaLinha: '{Rotulo} cannot contain line breaks or control characters.',
+      comentarioMarcador: 'The comment cannot contain ISendIt#.',
       tarefaInvalida: 'Invalid task.',
       statusInvalido: 'Invalid status.',
       buscaTexto: 'The search must be text.',
@@ -676,9 +684,6 @@ const MENSAGENS = {
         introAguardando:
           '{empresa} changed task {chamado} ({nome}) to "Waiting on client": you need to check or do something.',
         introStatusCliente: '{empresa} changed the status of task {chamado} ({nome}) to "{status}".',
-        assuntoDependencia: 'Ticket {chamado} needs your action: an object was cancelled',
-        introDependencia:
-          'An object that ticket {chamado} ({nome}) depends on was cancelled. Open the ticket to choose another object or request the object again.',
         localidade: 'Site: {localidade}',
         botao: 'Open the task',
         privacidade: 'For security, the text is not included in this email: open the task to read the conversation.',
@@ -794,6 +799,14 @@ const MENSAGENS = {
         assunto: 'Ticket {chamado} unblocked: {nome}',
         intro: 'Ticket {chamado} ({nome}) no longer depends on any pending ticket.',
         script: 'The script can now be applied and is available in iSendIt (for security, it is not in this email).',
+        botao: 'Open the ticket',
+        rodape: 'To stop receiving these notices, turn them off in Settings > Preferences.',
+      },
+      cancelamentoCascata: {
+        assunto: 'Ticket {chamado} canceled',
+        intro:
+          'Canceled automatically because ticket {via} (object {objeto}), which this one depended on, was canceled.',
+        detalhe: 'Ticket {chamado}: {nome}',
         botao: 'Open the ticket',
         rodape: 'To stop receiving these notices, turn them off in Settings > Preferences.',
       },

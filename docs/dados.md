@@ -30,6 +30,8 @@ constraint/índice único vem com a consulta que confere os dados antes.
 | 017 | `017_t1.sql` | T1: categorias de perfil em `objetos.categoria`, `localidades.ngfw_modo`, `tasks.perfis` (cifrado), função `importar_config_t1`; para a fase 2: tabela `tarefa_dependencias` e os eventos `'dependencia'` em `tarefa_mensagens` (`dependencia_tarefa_id`, `evento`) | aplicada (06/12/2026) |
 | 018 | `018_dependencias.sql` | T1 fase 2: função `criar_chamado` (chamado + dependências + objeto + religação numa transação) e `mudar_status_chamado` recriada (409 ao concluir bloqueado, desbloqueio, cancelamento dos dependentes) | **pendente**: antes do deploy da fase 2 (`docs/deploy-t1.md`) |
 | 019 | `019_regra_log_status.sql` | log e status da regra: `tasks.log_trafego` (`all`/`utm`, CHECK) e `tasks.habilitada` (boolean), `criar_chamado` recriada com as duas no insert | **pendente**: depois da 018, antes do deploy (`docs/deploy-regra-log-status.md`) |
+| 020 | `020_marcador_auditoria.sql` | auditoria, fase 1: função `reservar_numero_chamado` (o número antes do script, para o marcador `ISendIt#<nº>`) e `criar_chamado` recriada gravando o `numero` reservado (null = o trigger numera) | **pendente**: depois da 019, antes do deploy (`docs/deploy-auditoria.md`) |
+| 021 | `021_cancelamento_cascata.sql` | auditoria, fase 2: função `dependentes_em_cascata` (CTE recursiva), `mudar_status_chamado` recriada (cancelar cancela em cascata os dependentes não concluídos, evento `cancelada_cascata`; retorno `cancelados_em_cascata`), CHECK de `tarefa_mensagens.evento` com `cancelada_cascata` | **pendente**: logo antes do deploy da auditoria (`docs/deploy-auditoria.md`) |
 
 Depois do deploy: `supabase/sql/pos-deploy-rls.sql` (liga o RLS sem policies) e, conferida a 008 no ar,
 `supabase/sql/pos-deploy-localidades-filhas.sql` (apaga a tabela `localidades_filhas`, irreversível). Depois do backfill da
@@ -131,7 +133,7 @@ em `categoria`; o `nome_hash` é por espaço de nomes e o único é `(empresa, l
 | `tasks` get | | R | | | |
 | `tasks` createRegra (`criar_chamado`, 018) | R | W (+ W `tarefa_dependencias`) | | | R |
 | `tasks` createObjeto (`criar_chamado`, 018) | R | W (+ W/U `tarefa_dependencias` na religação, W `tarefa_mensagens`) | | | R, W (`origem = 'tarefa'`) |
-| `tasks` updateStatus (`mudar_status_chamado`, 014; Pai e Admin do cliente) | | U (+ W `tarefa_mensagens`) | | | D (se `cancelado`) |
+| `tasks` updateStatus (`mudar_status_chamado`, 014; Pai e Admin do cliente) | | U (+ W `tarefa_mensagens`; 021: U dos cancelados em cascata) | | | D (se `cancelado`, também dos cascateados) |
 | `tasks` responsaveis, setResponsavel (`definir_responsavel_chamado`, 015) | | U (`responsavel_usuario`) + W `tarefa_mensagens` (+ R `usuarios`) | | | |
 | `tasks` mensagens, enviarMensagem, marcarLida | (R, aviso) | R/U (`ultima_msg_*`, `lida_*`, `aviso_*`, status automático) + R/W `tarefa_mensagens` | | | |
 | `tasks` delete | | D | | | (`tarefa_id` vira null) |

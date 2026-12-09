@@ -1,0 +1,117 @@
+ iSendIt – Auditoria e cancelamento em
+ cascata
+ Especificação para desenvolvimento · Versão base: FortiOS 7.4.11 · 7 de dezembro de 2026
+
+
+ 1. Marcador de auditoria no comentário do script
+ Hoje
+ A linha set comment só sai quando o usuário preenche o comentário, e o script não diz de qual
+ chamado veio.
+
+ Deve ficar
+  • Todo script gerado (regra e todos os tipos de objeto) sai sempre com set comment.
+  • O comentário termina com o marcador ISendIt#<número do chamado>. Sem data, só isso.
+  • O texto do usuário vem antes do marcador, separado por " | ". Sem texto, só o marcador.
+  • O marcador não aparece no campo e não pode ser editado nem removido: o backend acrescenta
+    na geração do script.
+  • O número é o mesmo exibido no chamado (sequência por Administradora). Ele precisa existir
+    antes de o script ser gerado.
+  • O texto do usuário não pode conter ISendIt# (sem diferenciar maiúsculas e minúsculas), para
+    ninguém forjar o marcador.
+  • Chamados antigos não mudam.
+ Regra com comentário:
+
+ config firewall policy
+     edit 0
+          set name "<nome>"
+          ...
+          set comment "Liberar acesso ao ERP | ISendIt#123"
+     next
+ end
+
+ Objeto sem comentário:
+
+ config firewall address
+     edit "<nome>"
+          set subnet "10.0.0.10 255.255.255.255"
+          set comment "ISendIt#124"
+     next
+ end
+
+
+ Limite de tamanho
+  • No FortiOS 7.4, o comentário da regra aceita até 1023 caracteres e o dos objetos até 255.
+  • O marcador com separador ocupa até 20 caracteres.
+  • Regra: o texto do usuário continua com até 1000 caracteres.
+  • Objetos: o texto do usuário passa de 255 para 235 caracteres, no formulário e no backend.
+  • Texto e marcador são montados juntos e passam pelo escape de aspas e barra uma única vez.
+ Abaixo do campo de comentário (regra, objeto e painel Novo objeto), texto fixo:
+
+  “O identificador ISendIt#<nº do chamado> é adicionado automaticamente ao final do comentário
+  no script.”
+
+ Se o texto contiver ISendIt#:
+
+  “O comentário não pode conter ISendIt#.”
+
+
+
+
+iSendIt – Auditoria e cancelamento em cascata                                               Página 1
+ Critério de aceite
+ Nenhum chamado novo sai sem o marcador, seja pela tela, seja chamando a API diretamente. O
+ backend recusa texto com ISendIt# e acima do limite. A regra #123 com o comentário “Liberar
+ acesso ao ERP” gera set comment "Liberar acesso ao ERP | ISendIt#123".
+
+
+ 2. Cancelamento em cascata
+ Hoje
+ Quando o chamado de um objeto é cancelado, a regra que depende dele vai para Aguardando
+ cliente, pedindo para escolher outro objeto ou solicitar de novo.
+
+ Deve ficar
+  • Ao cancelar o chamado de um objeto, todo chamado que depende dele e ainda não foi concluído
+    (Aberto, Em andamento ou Aguardando cliente) é cancelado automaticamente, na mesma
+    operação.
+  • Vale em cadeia: objeto → grupo que usa o objeto → regra que usa o grupo. Tudo cancelado.
+  • Cada chamado cancelado assim remove do inventário os objetos criados por ele, como num
+    cancelamento normal.
+  • Não exige responsável nem comentário no chamado cancelado automaticamente.
+  • Chamados concluídos ou já cancelados não mudam.
+  • Reabrir o chamado do objeto não reabre os chamados cancelados em cascata.
+  • E-mail para o cliente e para o responsável do chamado cancelado (sem responsável, para a
+    Administradora), sem o script.
+ Antes de confirmar o cancelamento de um objeto com dependentes, o diálogo mostra:
+
+  “Os chamados #11 e #12 dependem deste objeto e também serão cancelados.”
+
+ Na conversa de cada chamado cancelado em cascata, um evento automático:
+
+  “Cancelado automaticamente porque o chamado #10 (objeto <nome>), do qual este dependia, foi
+  cancelado.”
+
+ Critério de aceite
+ Cancelar o objeto #10 deixa a regra #11 que dependia dele como Cancelado, com o evento na
+ conversa e o e-mail enviado. Com objeto #10 → grupo #12 → regra #13, cancelar o #10 cancela o
+ #12 e o #13. Nenhum chamado fica em Aguardando cliente por causa de um objeto cancelado. A
+ cascata acontece no backend, numa única transação, também quando o cancelamento vem direto
+ pela API.
+
+
+ Testes
+ Criar testes unitários para:
+  • script de regra e de cada tipo de objeto com o marcador, com e sem comentário;
+  • comentário com aspas e barra, com o marcador intacto no final;
+  • recusa de texto com ISendIt# (inclusive com maiúsculas e minúsculas diferentes) e de
+    comentário de objeto acima de 235 caracteres;
+  • número do marcador igual ao número do chamado;
+  • cancelamento de objeto cancelando a regra dependente, com o evento na conversa e o aviso;
+  • cascata em dois níveis (objeto → grupo → regra), com os objetos do grupo removidos do
+    inventário;
+  • dependente concluído ou já cancelado que não muda, e objeto reaberto que não reabre a regra.
+
+
+
+
+iSendIt – Auditoria e cancelamento em cascata                                                  Página 2
+

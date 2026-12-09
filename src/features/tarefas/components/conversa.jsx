@@ -1,6 +1,7 @@
 import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react';
 import {
   ArrowDown,
+  Ban,
   CirclePlus,
   Loader2,
   Lock,
@@ -162,10 +163,13 @@ function EventoResponsavel({ evento, autor, locale }) {
   );
 }
 
-/** Evento de dependência (T1 fase 2: cancelada, religada, desbloqueada), com o link do chamado referido. */
+/**
+ * Evento de dependência (T1 fase 2: cancelada, religada, desbloqueada; 021: cancelada_cascata), com o link do chamado
+ * referido.
+ */
 function EventoDependencia({ evento, locale }) {
   const { t } = useI18n();
-  const Icone = evento.evento === 'desbloqueada' ? LockOpen : Lock;
+  const Icone = evento.evento === 'desbloqueada' ? LockOpen : evento.evento === 'cancelada_cascata' ? Ban : Lock;
   return (
     <li className="flex flex-wrap items-center justify-center gap-x-1.5 gap-y-1 py-1 text-center text-xs text-muted-foreground">
       <Icone className="size-3.5 shrink-0" aria-hidden="true" />

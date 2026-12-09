@@ -6,6 +6,7 @@ import {
   dependenciasPendentes,
   estaBloqueado,
   linkDoChamado,
+  partesDaCascata,
   partesDaDependencia,
   partesDoEvento,
   textoDasPartes,
@@ -13,6 +14,7 @@ import {
 
 const tPt = criarT({ dicionario: appPtBR, locale: 'pt-BR' });
 const tEn = criarT({ dicionario: appEn, locale: 'en-US' });
+const cascataDe = (...numeros) => numeros.map((n) => ({ id: n * 100, numero: n, nome: `X${n}`, type: 'regrafw' }));
 
 const ABERTA = { id: 41, numero: 7, nome: 'SRV1', type: 'ip', status: 'aberto' };
 const CANCELADA = { ...ABERTA, status: 'cancelado' };
@@ -69,6 +71,18 @@ describe('partesDoEvento', () => {
     expect(partesDoEvento(evento('religada'), tPt)).toContainEqual({ link: 41, texto: '#7' });
   });
 
+  it('cancelada_cascata (021): a frase da especificação nos dois idiomas, com o link', () => {
+    const pt = partesDoEvento(evento('cancelada_cascata'), tPt);
+    expect(textoDasPartes(pt)).toBe(
+      'Cancelado automaticamente porque o chamado #7 (objeto SRV1), do qual este dependia, foi cancelado.'
+    );
+    expect(pt).toContainEqual({ link: 41, texto: '#7' });
+    expect(pt).toContainEqual({ negrito: 'SRV1' });
+    expect(textoDasPartes(partesDoEvento(evento('cancelada_cascata'), tEn))).toBe(
+      'Canceled automatically because ticket #7 (object SRV1), which this one depended on, was canceled.'
+    );
+  });
+
   it('chamado referido apagado (null): frase sem link', () => {
     const partes = partesDoEvento({ tipo: 'dependencia', evento: 'cancelada', dependencia: null }, tPt);
     expect(partes.some((p) => p.link)).toBe(false);
@@ -83,5 +97,39 @@ describe('bloqueio', () => {
     expect(estaBloqueado({ dependencias: deps })).toBe(true);
     expect(estaBloqueado({ bloqueado: true })).toBe(true);
     expect(estaBloqueado(undefined)).toBe(false);
+  });
+});
+
+describe('partesDaCascata (021, diálogo de cancelar)', () => {
+  it('1 chamado', () => {
+    const pt = partesDaCascata(cascataDe(11), tPt, 'pt-BR');
+    expect(textoDasPartes(pt)).toBe('O chamado #11 depende deste objeto e também será cancelado.');
+    expect(pt).toContainEqual({ link: 1100, texto: '#11' });
+    expect(textoDasPartes(partesDaCascata(cascataDe(11), tEn, 'en-US'))).toBe(
+      'Ticket #11 depends on this object and will also be canceled.'
+    );
+  });
+
+  it('2 chamados: "e" / "and"', () => {
+    expect(textoDasPartes(partesDaCascata(cascataDe(11, 12), tPt, 'pt-BR'))).toBe(
+      'Os chamados #11 e #12 dependem deste objeto e também serão cancelados.'
+    );
+    expect(textoDasPartes(partesDaCascata(cascataDe(11, 12), tEn, 'en-US'))).toBe(
+      'Tickets #11 and #12 depend on this object and will also be canceled.'
+    );
+  });
+
+  it('3 chamados: vírgulas e "e"/"and" antes do último, cada #N com link', () => {
+    const pt = partesDaCascata(cascataDe(11, 12, 13), tPt, 'pt-BR');
+    expect(textoDasPartes(pt)).toBe('Os chamados #11, #12 e #13 dependem deste objeto e também serão cancelados.');
+    expect(pt.filter((p) => p.link != null).map((p) => p.link)).toEqual([1100, 1200, 1300]);
+    expect(textoDasPartes(partesDaCascata(cascataDe(11, 12, 13), tEn, 'en-US'))).toBe(
+      'Tickets #11, #12, and #13 depend on this object and will also be canceled.'
+    );
+  });
+
+  it('vazia ou ausente: nenhuma parte', () => {
+    expect(partesDaCascata([], tPt, 'pt-BR')).toEqual([]);
+    expect(partesDaCascata(undefined, tPt, 'pt-BR')).toEqual([]);
   });
 });

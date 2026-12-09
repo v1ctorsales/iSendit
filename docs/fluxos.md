@@ -324,10 +324,11 @@ updateStatus(B, concluido) → mudar_status_chamado → IS409 → 409 dependenci
 updateStatus(A, concluido) → evento 'desbloqueada' em B → e-mail "Chamado #B liberado" ao responsável de B (ou aos
   usuários da Administradora com email_tarefas), sem script, 10 min por chamado → B mostra o script
 Reabrir A → B volta a ficar bloqueado (calculado)
-updateStatus(A, cancelado) → objeto sai do inventário; B (aberto/em andamento) → aguardando_cliente (evento automático) +
-  evento 'cancelada' → aviso forçado ao cliente
+updateStatus(A, cancelado) → cancelamento em cascata (fluxo 30): B é cancelado junto (até a 021: aguardando_cliente +
+  evento 'cancelada')
 Cliente pede de novo o mesmo nome (sem diferenciar maiúsculas, mesmo espaço e localidade) = chamado C → B passa a depender de C
-  (evento 'religada'; aguardando_cliente → em_andamento)
+  (evento 'religada'; aguardando_cliente → em_andamento). Desde a 021, só para os chamados que já estavam em
+  aguardando_cliente por um objeto cancelado antes dela
 delete(A) com dependentes → 409 tem_dependentes
 Chamados de antes da 018: npm run cripto -- dependencias [--aplicar]
 ```
@@ -363,4 +364,36 @@ Enviar regra → seção Ação: "Registrar todo o tráfego" (desligado) e "Regr
   depois de set nat e antes de set comment) → tasks.log_trafego / tasks.habilitada → e-mail com "Log" e "Status da regra"
 Lista: regra com habilitada = false → selo "Criada desabilitada" (tabela e cards)
 Detalhe: "Log: Todas as sessões | Eventos de segurança" e "Status da regra: Habilitada | Desabilitada" (antigos: sem os campos)
+```
+
+## 29. Marcador de auditoria no script (migration 020)
+```
+Enviar regra / Enviar objeto / painel Novo objeto → campo Comentário (maxLength 1000 / 235, contador) com a ajuda
+  "O identificador ISendIt#<nº do chamado> é adicionado automaticamente ao final do comentário no script."
+  texto com ISendIt# (qualquer caixa) ou acima do limite (contado escapado) → erro no campo enquanto digita, envio bloqueado
+  enviar → createRegra / createObjeto
+    → schema (400 validacao "O comentário não pode conter ISendIt#.") → acesso (404) → inventário/nome (409/400)
+    → reservar_numero_chamado(Administradora)   ← só depois de toda validação: um erro não gasta número
+    → script com set comment "<texto> | ISendIt#<nº>" (ou "ISendIt#<nº>") → paraGravar (com numero)
+    → criar_chamado (grava o numero reservado; o servidor confere o devolvido) → e-mail com o script
+  ← { numero } = o número da lista, do detalhe e do marcador
+Falha depois da reserva = número sem chamado (buraco na sequência). Chamados antigos não mudam.
+```
+
+## 30. Cancelamento em cascata (migration 021)
+```
+Detalhe de um chamado de objeto não concluído → get devolve cascata (dependentes_em_cascata: a cadeia inteira, sem repetir)
+Select de status → Cancelado → diálogo (Administradora: com comentário; Admin do cliente: "Cancelar o chamado #N?")
+  com cascata: alerta destrutivo "Os chamados #11 e #12 dependem deste objeto e também serão cancelados." (#N = links)
+  → POST /api/tasks {type:'updateStatus', taskId, status:'cancelado'} (exige responsável no chamado cancelado, 015)
+    → mudar_status_chamado (uma transação): o chamado + objetos dele fora do inventário
+       + para cada chamado de dependentes_em_cascata (travados em ordem de id), ainda aberto/em andamento/aguardando:
+         status cancelado, objetos dele fora do inventário, evento 'cancelada_cascata' (via = de quem dependia direto),
+         conversa nova para o outro lado
+  ← { ..., canceladosEmCascata: [{ id, numero, statusAnterior }] } → as linhas viram Cancelado na hora; listas, detalhes e
+     conversas invalidados
+  → e-mail "Chamado #N cancelado" por cascateado (waitUntil, sem script, forçado): cliente (email_mensagens) + responsável
+     (ou a Administradora com email_tarefas), sem repetir endereço
+Conversa do cascateado: "Cancelado automaticamente porque o chamado #10 (objeto X), do qual este dependia, foi cancelado."
+Concluídos e já cancelados não mudam nem propagam. Reabrir o objeto não reabre nada.
 ```

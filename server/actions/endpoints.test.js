@@ -1527,7 +1527,9 @@ describe('campos cifrados (010)', () => {
       script_formato: 'texto',
     });
     const { type: _t, ...dto } = objetoIp;
-    expect(pai.body.task.script).toBe(buildObjetoScript(dto));
+    // Auditoria (020): o marcador leva o número do chamado (o gravado e devolvido).
+    expect(pai.body.task.numero).toBe(r.body.numero);
+    expect(pai.body.task.script).toBe(buildObjetoScript({ ...dto, numeroChamado: r.body.numero }));
     expect(pai.body.task).not.toHaveProperty('mascara_cifrada');
     expect(pai.body.task).not.toHaveProperty('autor');
 
@@ -1553,7 +1555,12 @@ describe('campos cifrados (010)', () => {
       acao: 1,
     });
     expect(regraLida.script).toBe(
-      buildPolicyScript({ ...regraSecreta, interfaceOrigem: 'port1', interfaceDestino: 'any' })
+      buildPolicyScript({
+        ...regraSecreta,
+        interfaceOrigem: 'port1',
+        interfaceDestino: 'any',
+        numeroChamado: rr.body.numero,
+      })
     );
   });
 

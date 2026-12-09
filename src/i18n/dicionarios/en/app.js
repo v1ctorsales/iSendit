@@ -284,6 +284,10 @@ export default {
       informeComentario: 'Write the comment for the client.',
       atalho: 'Ctrl+Enter confirms.',
       confirmar: 'Confirm',
+      cascata: {
+        one: 'Ticket {chamados} depends on this object and will also be canceled.',
+        other: 'Tickets {chamados} depend on this object and will also be canceled.',
+      },
     },
     conversa: {
       rotulo: 'Task conversation',
@@ -343,6 +347,8 @@ export default {
       abrir: 'Open ticket {chamado}',
       evento: {
         cancelada: 'Object {objeto} was cancelled (ticket {chamado}). Choose another object or request it again.',
+        cancelada_cascata:
+          'Canceled automatically because ticket {chamado} (object {objeto}), which this one depended on, was canceled.',
         religada: 'Object {objeto} was requested again (ticket {chamado}): this ticket now depends on it.',
         desbloqueada:
           'Ticket {chamado} (creation of object {objeto}) was completed: this ticket no longer depends on any pending ticket.',
@@ -363,6 +369,11 @@ export default {
     obrigatorio: 'required',
     comentario: 'Sent to the firewall as a comment (set comment).',
     comentarioPlaceholder: 'A comment that goes to the firewall',
+    // Audit (020): the ISendIt#<no.> marker at the end of the script comment.
+    comentarioMarcadorAjuda:
+      'The ISendIt#<ticket no.> identifier is added automatically to the end of the comment in the script.',
+    comentarioMarcadorErro: 'The comment cannot contain ISendIt#.',
+    comentarioMax: 'The comment must be at most {max} characters.',
     descricao: 'Description',
     observacao: 'Note',
     identificacao: 'Identification',
@@ -491,6 +502,7 @@ export default {
       enviadaBloqueadaVarias: 'Rule submitted (#{numero}). It stays blocked until tickets {chamados} are completed.',
       faltam: {
         localidade: 'site',
+        comentario: 'comment',
         ifOrigem: 'source interface',
         objOrigem: 'source object',
         ifDestino: 'destination interface',
@@ -642,6 +654,7 @@ export default {
       },
       faltam: {
         localidade: 'site',
+        comentario: 'comment',
         nome: 'name',
         ip: 'IP',
         ipValido: 'valid IP',

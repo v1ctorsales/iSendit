@@ -36,7 +36,7 @@ import { getTipo, rotuloTipo, STATUS, STATUS_ORDEM } from '../constants';
 import { formatDate, formatKey, formatValue, isAccept, splitList } from '../format';
 import { estaBloqueado } from '../dependencias';
 import { Conversa } from './conversa';
-import { AvisoDeDependencias, ListaDeChamados, ScriptBloqueado } from './dependencias';
+import { AvisoDeCascata, AvisoDeDependencias, ListaDeChamados, ScriptBloqueado } from './dependencias';
 import { ResponsavelCampo } from './responsavel';
 import { ScriptBlock } from './script-block';
 import { StatusBadge, TipoIcon } from './status-badge';
@@ -312,7 +312,7 @@ function DetailSkeleton() {
  * ("Cancelar o chamado #N?"). A atualização continua otimista (lista, chips e detalhe mudam na hora); o diálogo fecha no sucesso e, se a API
  * falhar, tudo volta (toast do useAtualizarStatus) e o texto digitado continua aqui para tentar de novo.
  */
-function MudarStatusConteudo({ taskId, anterior, proximo, onClose, atualizar, cliente = false, numero }) {
+function MudarStatusConteudo({ taskId, anterior, proximo, onClose, atualizar, cliente = false, numero, cascata }) {
   const { t } = useI18n();
   const base = useId();
   const ref = useRef(null);
@@ -322,6 +322,8 @@ function MudarStatusConteudo({ taskId, anterior, proximo, onClose, atualizar, cl
   const faltando = obrigatorio && comentario.trim() === '';
   const salvando = atualizar.isPending;
   const cancelando = cliente && proximo === 'cancelado';
+  // 021: cancelar leva junto os chamados que dependem deste (a lista vem do get, a mesma que o banco usa).
+  const comCascata = proximo === 'cancelado' && (cascata?.length ?? 0) > 0;
 
   const confirmar = async (e) => {
     e?.preventDefault();
@@ -391,6 +393,7 @@ function MudarStatusConteudo({ taskId, anterior, proximo, onClose, atualizar, cl
               : t('tarefas.mudarStatus.atalho')}
         </p>
       </div>
+      {comCascata && <AvisoDeCascata id={`${base}-cascata`} cascata={cascata} />}
       <DialogFooter>
         <Button type="button" variant="outline" className="h-11 sm:h-10" onClick={onClose} disabled={salvando}>
           {t(cancelando ? 'tarefas.mudarStatus.voltar' : 'app.cancelar')}
@@ -401,6 +404,7 @@ function MudarStatusConteudo({ taskId, anterior, proximo, onClose, atualizar, cl
           className="h-11 sm:h-10"
           disabled={salvando}
           aria-busy={salvando}
+          aria-describedby={comCascata ? `${base}-cascata` : undefined}
         >
           {salvando && <Loader2 className="animate-spin" aria-hidden="true" />}
           {t(cancelando ? 'tarefas.mudarStatus.cancelarConfirmar' : 'tarefas.mudarStatus.confirmar')}
@@ -416,7 +420,7 @@ function MudarStatusConteudo({ taskId, anterior, proximo, onClose, atualizar, cl
  * `cliente`: sem "Aguardando cliente" (é a administradora pedindo algo ao cliente); se o chamado já está nele, a opção
  * aparece só como o status atual (desabilitada).
  */
-function StatusSelect({ taskId, status, cliente = false, numero, semResponsavel = false, bloqueado = false }) {
+function StatusSelect({ taskId, status, cliente = false, numero, semResponsavel = false, bloqueado = false, cascata }) {
   const { t } = useI18n();
   const atualizar = useAtualizarStatus();
   const [proximo, setProximo] = useState(null);
@@ -502,6 +506,7 @@ function StatusSelect({ taskId, status, cliente = false, numero, semResponsavel 
               atualizar={atualizar}
               cliente={cliente}
               numero={numero}
+              cascata={cascata}
             />
           )}
         </DialogContent>
@@ -667,6 +672,7 @@ export function TaskDetailSheet({ task, role, open, onOpenChange, aba, onAba, on
                     numero={merged.numero}
                     semResponsavel={!merged.responsavel}
                     bloqueado={bloqueado}
+                    cascata={merged.cascata}
                   />
                 )}
               </section>
