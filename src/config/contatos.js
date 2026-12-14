@@ -12,9 +12,9 @@ export const CONTATOS = [
   },
   {
     chave: 'administrativo',
-    area: 'Administrativo',
+    area: 'Administrativo / Comercial',
     nome: 'Gabriel Gatti',
-    email: 'gabriel.gatti@isendit.com.br',
+    email: 'comercial@isendit.com.br',
     descricao: 'Planos, contratos e faturamento.',
   },
   {
