@@ -177,6 +177,9 @@ de rede sejam da Pai (o servidor decide pelo token).
   mantém a lista anterior (esmaecida, `aria-busy`) até a nova chegar. Os chips usam `counts` da primeira página.
   "Carregar mais" (tabela e cards) busca a próxima página pelo `nextCursor`. Abaixo da lista, "Mostrando 20 de 57 tarefas."
   (com busca, "N tarefas encontradas", porque as contagens não consideram a busca).
+- **Filtros da lista:** os filtros de status e a busca dividem uma linha só; o filtro de responsável fica embaixo, à esquerda.
+  Os botões compactam pela largura da lista (`@container`) e a busca ocupa o que sobra: quando estreita, abre por cima dos
+  filtros ao receber o foco. Com a lista abaixo de 43rem (tablet, celular), a busca desce.
 - **Pai:** a lista volta sozinha a cada 60 s, só com a aba visível e só enquanto há uma página carregada (depois de
   "Carregar mais", refazer todas as páginas a cada minuto não vale a pena; o foco na janela e "Atualizar" continuam).
 - **Detalhe:** passar o mouse ou focar uma linha faz `prefetch` do detalhe. O painel abre com a linha da lista como

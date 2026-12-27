@@ -56,8 +56,14 @@ function StatusFilter({ value, onChange, counts, total }) {
       dot: STATUS[s].dot,
     })),
   ];
+  // md+ sempre numa linha só, junto da busca. O tamanho segue a largura da lista (@container): com bolinha a partir de
+  // 67rem, texto maior a partir de 74rem; abaixo de 67rem, compacto. Se ainda faltar espaço, o rótulo ganha reticências.
   return (
-    <div role="group" aria-label={t('tarefas.lista.filtrarStatus')} className="flex flex-wrap gap-2">
+    <div
+      role="group"
+      aria-label={t('tarefas.lista.filtrarStatus')}
+      className="flex flex-wrap gap-2 md:min-w-0 md:flex-nowrap md:gap-1 md:@[67rem]:gap-1.5"
+    >
       {opcoes.map((o) => {
         const active = value === o.value;
         return (
@@ -68,19 +74,27 @@ function StatusFilter({ value, onChange, counts, total }) {
             aria-pressed={active}
             onClick={() => onChange(o.value)}
             className={cn(
-              'inline-flex h-10 cursor-pointer items-center gap-2 rounded-full border px-3.5 text-sm font-medium transition-colors outline-none',
+              'inline-flex h-10 cursor-pointer items-center gap-2 rounded-full border px-3.5 text-sm font-medium whitespace-nowrap transition-colors outline-none',
+              'md:h-9 md:min-w-0 md:gap-1 md:px-1.5 md:text-[11px] md:@[51rem]:px-2 md:@[51rem]:text-xs',
+              'md:@[67rem]:gap-1.5 md:@[74rem]:h-10 md:@[74rem]:px-2.5 md:@[74rem]:text-sm',
               'focus-visible:ring-[3px] focus-visible:ring-ring/50',
               active
                 ? 'border-primary bg-primary text-primary-foreground'
                 : 'border-border bg-background text-foreground hover:bg-accent hover:text-accent-foreground'
             )}
           >
-            {o.dot && <span className={cn('size-2 rounded-full', o.dot)} aria-hidden="true" />}
-            {o.label}
+            {o.dot && (
+              <span
+                className={cn('size-2 shrink-0 rounded-full md:hidden md:@[67rem]:block', o.dot)}
+                aria-hidden="true"
+              />
+            )}
+            <span className="min-w-0 truncate">{o.label}</span>
             <span
               className={cn(
-                'min-w-5 rounded-full px-1.5 text-center text-xs tabular-nums',
-                active ? 'bg-white/20' : 'bg-muted text-muted-foreground'
+                'min-w-5 shrink-0 rounded-full px-1.5 text-center text-xs tabular-nums',
+                'md:min-w-0 md:bg-transparent md:px-0 md:text-[length:inherit] md:@[67rem]:min-w-5 md:@[67rem]:px-1.5',
+                active ? 'bg-white/20 md:@[67rem]:bg-white/20' : 'bg-muted text-muted-foreground md:@[67rem]:bg-muted'
               )}
             >
               {o.count}
@@ -95,31 +109,37 @@ function StatusFilter({ value, onChange, counts, total }) {
 function SearchBox({ value, onChange, isPai }) {
   const { t } = useI18n();
   return (
-    <div className="relative w-full sm:max-w-3xs">
-      <Search
-        className="pointer-events-none absolute top-1/2 left-3 size-4 -translate-y-1/2 text-muted-foreground"
-        aria-hidden="true"
-      />
-      <Input
-        type="search"
-        value={value}
-        onChange={(e) => onChange(e.target.value)}
-        placeholder={t(isPai ? 'tarefas.lista.buscarPai' : 'tarefas.lista.buscarFilha')}
-        aria-label={t('tarefas.lista.buscarRotulo')}
-        className="h-10 pr-10 pl-9 [&::-webkit-search-cancel-button]:hidden"
-      />
-      {value && (
-        <Button
-          type="button"
-          variant="ghost"
-          size="icon-sm"
-          onClick={() => onChange('')}
-          className="absolute top-1 right-1"
-          aria-label={t('tarefas.lista.limparBusca')}
-        >
-          <X aria-hidden="true" />
-        </Button>
-      )}
+    // Divide a linha com os filtros: ocupa o que sobra (no mínimo o ícone) e, com foco, abre por cima deles.
+    <div className="@container/busca relative h-10 w-full sm:max-w-3xs md:@[43rem]:ml-auto md:@[43rem]:min-w-10 md:@[43rem]:flex-1">
+      <div className="group/busca absolute inset-y-0 right-0 w-full rounded-md bg-background focus-within:min-w-64">
+        <Search
+          className={cn(
+            'pointer-events-none absolute top-1/2 left-3 size-4 -translate-y-1/2',
+            value ? 'text-primary' : 'text-muted-foreground'
+          )}
+          aria-hidden="true"
+        />
+        <Input
+          type="search"
+          value={value}
+          onChange={(e) => onChange(e.target.value)}
+          placeholder={t(isPai ? 'tarefas.lista.buscarPai' : 'tarefas.lista.buscarFilha')}
+          aria-label={t('tarefas.lista.buscarRotulo')}
+          className="h-10 pr-0 pl-9 group-focus-within/busca:pr-10 @[8rem]/busca:pr-10 [&::-webkit-search-cancel-button]:hidden"
+        />
+        {value && (
+          <Button
+            type="button"
+            variant="ghost"
+            size="icon-sm"
+            onClick={() => onChange('')}
+            className="absolute top-1 right-1 hidden group-focus-within/busca:inline-flex @[8rem]/busca:inline-flex"
+            aria-label={t('tarefas.lista.limparBusca')}
+          >
+            <X aria-hidden="true" />
+          </Button>
+        )}
+      </div>
     </div>
   );
 }
@@ -573,8 +593,8 @@ export function TaskList() {
 
       <div className="space-y-4">
         {state === 'ready' && !semTarefas && (
-          <div className="space-y-3">
-            <div className="flex flex-col gap-3 lg:flex-row lg:items-center lg:justify-between">
+          <div className="@container space-y-3">
+            <div className="flex flex-col gap-3 md:@[43rem]:flex-row md:@[43rem]:items-center md:@[43rem]:gap-2">
               <StatusFilter value={statusFilter} onChange={setStatusFilter} counts={counts} total={totalGeral} />
               <SearchBox value={query} onChange={setQuery} isPai={isPai} />
             </div>
