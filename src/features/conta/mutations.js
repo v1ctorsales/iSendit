@@ -167,16 +167,118 @@ export function useAtualizarMeusDados() {
   });
 }
 
+/** O token novo entra ANTES de qualquer consulta: com o antigo, a releitura levaria 401 e deslogaria. */
+function useAoTrocarToken() {
+  const { uuid, trocarToken } = useAuth();
+  const queryClient = useQueryClient();
+  return (data) => {
+    trocarToken(data?.token);
+    queryClient.invalidateQueries({ queryKey: chaves.atividade(uuid) });
+  };
+}
+
 /**
  * Troca a própria senha (account/changePassword). mutateAsync({ senhaAtual, novaSenha }). As outras sessões da pessoa
  * caem (o servidor incrementa a versão); esta continua com o token novo da resposta. Senha atual errada = erro 400
  * `senha_atual_incorreta` (o formulário mostra no campo).
  */
 export function useTrocarSenha() {
-  const { trocarToken } = useAuth();
+  const aoTrocarToken = useAoTrocarToken();
   return useMutation({
     mutationFn: ({ senhaAtual, novaSenha }) =>
       api('account', 'changePassword', { senhaAtual, novaSenha }, { fallback: 'app.erros.trocarSenha' }),
-    onSuccess: (data) => trocarToken(data?.token),
+    onSuccess: aoTrocarToken,
+  });
+}
+
+/**
+ * Sai de todas as outras sessões da pessoa (account/encerrarOutrasSessoes, 022). mutate(); esta continua com o token
+ * novo da resposta.
+ */
+export function useEncerrarOutrasSessoes() {
+  const aoTrocarToken = useAoTrocarToken();
+  return useMutation({
+    mutationFn: () => api('account', 'encerrarOutrasSessoes', {}, { fallback: 'app.erros.encerrarSessoes' }),
+    onSuccess: aoTrocarToken,
+  });
+}
+
+/* Verificação em duas etapas (022). `gcTime: 0` e o `reset()` dos diálogos: segredo e códigos não ficam na memória. */
+
+/** Depois de ligar ou desligar: token novo primeiro, o `me` na hora (a notificação do menu) e o resto relido. */
+function useAoMudarMfa() {
+  const { uuid } = useAuth();
+  const aoTrocarToken = useAoTrocarToken();
+  const queryClient = useQueryClient();
+  return (data, mfa) => {
+    aoTrocarToken(data);
+    queryClient.setQueryData(chaves.me(uuid), (me) => (me?.usuario ? { ...me, usuario: { ...me.usuario, mfa } } : me));
+    queryClient.invalidateQueries({ queryKey: chaves.me(uuid) });
+    queryClient.invalidateQueries({ queryKey: chaves.usuarios(uuid) });
+  };
+}
+
+/** Outra aba mudou o estado da verificação (409): relê o `me`. */
+function useAoFalharMfa() {
+  const { uuid } = useAuth();
+  const queryClient = useQueryClient();
+  return (error) => {
+    if (error?.status === 409) queryClient.invalidateQueries({ queryKey: chaves.me(uuid) });
+  };
+}
+
+/** mutateAsync(senha) → { segredo, otpauth }. Ainda não liga nada. */
+export function useMfaIniciar() {
+  const onError = useAoFalharMfa();
+  return useMutation({
+    mutationFn: (senha) => api('account', 'mfaIniciar', { senha }, { fallback: 'app.erros.mfa' }),
+    onError,
+    gcTime: 0,
+  });
+}
+
+/** mutateAsync(codigo) → { codigos, token }. Liga a verificação; as outras sessões da pessoa caem. */
+export function useMfaConfirmar() {
+  const aoMudar = useAoMudarMfa();
+  const onError = useAoFalharMfa();
+  return useMutation({
+    mutationFn: (codigo) => api('account', 'mfaConfirmar', { codigo }, { fallback: 'app.erros.mfa' }),
+    onSuccess: (data) =>
+      aoMudar(data, {
+        ativa: true,
+        ativadaEm: new Date().toISOString(),
+        codigosRestantes: data?.codigos?.length ?? 0,
+      }),
+    onError,
+    gcTime: 0,
+  });
+}
+
+/** mutateAsync({ senha, codigo }) → { token }. Desliga; as outras sessões caem. */
+export function useMfaDesativar() {
+  const aoMudar = useAoMudarMfa();
+  const onError = useAoFalharMfa();
+  return useMutation({
+    mutationFn: ({ senha, codigo }) => api('account', 'mfaDesativar', { senha, codigo }, { fallback: 'app.erros.mfa' }),
+    onSuccess: (data) => aoMudar(data, { ativa: false, ativadaEm: null, codigosRestantes: 0 }),
+    onError,
+    gcTime: 0,
+  });
+}
+
+/** mutateAsync({ senha, codigo }) → { codigos }. Os códigos de recuperação antigos deixam de valer. */
+export function useMfaNovosCodigos() {
+  const { uuid } = useAuth();
+  const queryClient = useQueryClient();
+  const onError = useAoFalharMfa();
+  return useMutation({
+    mutationFn: ({ senha, codigo }) =>
+      api('account', 'mfaNovosCodigos', { senha, codigo }, { fallback: 'app.erros.mfa' }),
+    onSuccess: () => {
+      queryClient.invalidateQueries({ queryKey: chaves.me(uuid) });
+      queryClient.invalidateQueries({ queryKey: chaves.atividade(uuid) });
+    },
+    onError,
+    gcTime: 0,
   });
 }

@@ -2,18 +2,64 @@ import bcrypt from 'bcryptjs';
 import { z } from 'zod';
 import { assinarSessao, CONVITE_EXPIRA_DIAS, papelDe } from '../auth.js';
 import { estadoDaConta } from '../conta.js';
+import { HttpError } from '../http.js';
 import { IDIOMAS, m } from '../i18n.js';
 import { falhaNoBanco, supabase } from '../supabase.js';
+import { SENHA_ESPECIAL, SENHA_MAX, SENHA_MIN } from '../regra-senha.js';
+import { contarTentativa, liberarTentativas, limitesDaSenhaAtual } from '../tentativas.js';
 import { texto } from '../validar.js';
 
-/** Mesma regra do front (src/components/auth/campos-senha.jsx). */
-export const SENHA_MIN = 6;
-export const SENHA_MAX = 200;
+export { SENHA_MAX, SENHA_MIN };
 
+/** Senha nova (convite, redefinição e troca). Mesma regra do front (src/lib/senha.js). */
 export const novaSenha = z
   .string({ error: m('validacao.novaSenha') })
   .min(SENHA_MIN, m('validacao.senhaMin', { min: SENHA_MIN }))
-  .max(SENHA_MAX, m('validacao.senhaMax', { max: SENHA_MAX }));
+  .max(SENHA_MAX, m('validacao.senhaMax', { max: SENHA_MAX }))
+  .refine((v) => SENHA_ESPECIAL.test(v), m('validacao.senhaEspecial'));
+
+/** Senha atual digitada de novo por quem está logado. Pode ser antiga (fora da regra nova). */
+export const senhaAtual = z
+  .string({ error: m('validacao.senhaObrigatoria') })
+  .min(1, m('validacao.senhaObrigatoria'))
+  .max(SENHA_MAX, m('usuarios.senhaAtualIncorreta'));
+
+/** Ações sobre a própria pessoa: qualquer papel e perfil, também com a conta inativa (013). */
+export const DA_PESSOA = Object.freeze({
+  papeis: ['pai', 'filha'],
+  perfis: ['admin', 'analista'],
+  contaInativa: true,
+});
+
+export const sessaoInvalida = () => new HttpError(401, 'http.sessaoInvalida', 'sessao_invalida');
+export const senhaAtualIncorreta = () => new HttpError(400, 'usuarios.senhaAtualIncorreta', 'senha_atual_incorreta');
+
+/**
+ * Confere a senha de quem está logado (até 10 tentativas em 15 min) e devolve `{ id, senha }`. Errada = 400
+ * `senha_atual_incorreta` (e não 401: um 401 desloga o front).
+ */
+export async function conferirSenhaAtual(sessao, senha) {
+  const limites = limitesDaSenhaAtual(sessao.usuario);
+  await contarTentativa(limites);
+  const { data: linha, error } = await supabase
+    .from('usuarios')
+    .select('id, senha')
+    .eq('id', sessao.usuario)
+    .eq('empresa_uuid', sessao.sub)
+    .maybeSingle();
+  if (error) throw falhaNoBanco('Erro ao buscar o usuário', error);
+  if (!linha) throw sessaoInvalida();
+  if (!(await bcrypt.compare(senha, linha.senha))) throw senhaAtualIncorreta();
+  await liberarTentativas(limites);
+  return linha;
+}
+
+/** Hash atual da senha de um usuário (assina reset e desafio: trocar a senha mata os dois). */
+export async function hashAtual(id) {
+  const { data, error } = await supabase.from('usuarios').select('senha').eq('id', id).limit(2);
+  if (error) throw falhaNoBanco('Erro ao buscar a senha atual', error);
+  return data?.length === 1 ? data[0].senha : null;
+}
 
 /** Nome da pessoa (usuarios.nome, migration 012): 1 a 100 caracteres, uma linha. */
 export const nomePessoa = texto('nomePessoa', { max: 100, linha: true });
@@ -23,7 +69,7 @@ export const idiomaSalvo = (valor) => (IDIOMAS.includes(valor) ? valor : null);
 
 /** Colunas de `usuarios` que o login (e o aceite do convite) precisam. */
 export const COLUNAS_LOGIN =
-  'id, empresa_uuid, nome, email, senha, perfil, dono, convite_pendente, idioma, sessao_versao';
+  'id, empresa_uuid, nome, email, senha, perfil, dono, convite_pendente, idioma, sessao_versao, mfa_ativado_em';
 
 /** Colunas da empresa do usuário para a resposta do login. */
 const COLUNAS_EMPRESA_LOGIN = 'uuid, nome, destinataria, empresaPai_uuid';
@@ -71,6 +117,16 @@ export const respostaDeLogin = ({ usuario, empresa, conta }) => ({
   },
   conta: conta ?? estadoDaConta(null, papelDe(empresa)),
 });
+
+/**
+ * Token novo para a pessoa da sessão continuar logada depois de `sessao_versao` mudar (troca de senha, sair dos outros
+ * dispositivos).
+ */
+export const tokenDaMesmaSessao = (sessao, sessaoVersao) =>
+  assinarSessao({
+    usuario: { id: sessao.usuario, perfil: sessao.perfil, sessao_versao: sessaoVersao },
+    empresa: { uuid: sessao.sub, destinataria: sessao.papel === 'pai', empresaPai_uuid: sessao.pai },
+  });
 
 const DIA_MS = 24 * 60 * 60 * 1000;
 

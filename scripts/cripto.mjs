@@ -10,6 +10,7 @@
  *   npm run cripto -- migrar-usuarios [--aplicar] [--lote 200]
  *   npm run cripto -- decifrar-tudo --aplicar
  *   npm run cripto -- liberar-conta --email x@y.com --plano pro (--ate AAAA-MM-DD | --sem-limite) [--aplicar]
+ *   npm run cripto -- desativar-mfa --email x@y.com [--aplicar]
  *   npm run cripto -- listar-contas [--testes] [--expiradas] [--nao-confirmadas]
  *   npm run cripto -- limpar-cadastros [--dias 30] [--aplicar]
  *   npm run cripto -- dependencias [--aplicar] [--lote 200]
@@ -27,6 +28,7 @@ import { CAMPOS, INDICES, indiceObjetoNoEspaco, pendenciasDaLinha } from '../ser
 import { lerChavesCripto } from '../server/cripto-chaves.js';
 import { conferirImpressoes, criarCripto, ehCifrado, impressao, kidDe, normalizarEmail } from '../server/cripto.js';
 import { separarLista } from '../server/fortios/script.js';
+import { SENHA_ESPECIAL, SENHA_MAX, SENHA_MIN } from '../server/regra-senha.js';
 import { usuarioProprietarioDe } from '../server/usuario-proprietario.js';
 
 const vazio = (v) => v === null || v === undefined || v === '';
@@ -322,8 +324,11 @@ export async function criarAdministradora({ supabase, cripto, nome, email, nomeU
     throw new Error('informe --nome-usuario (o nome da pessoa, 1 a 100 caracteres)');
   }
   if (!EMAIL.test(emailLimpo) || emailLimpo.length > 254) throw new Error('informe um --email válido');
-  if (aplicar && (typeof senha !== 'string' || senha.length < 6 || senha.length > 200)) {
-    throw new Error('a senha precisa ter de 6 a 200 caracteres');
+  if (aplicar) {
+    if (typeof senha !== 'string' || senha.length < SENHA_MIN || senha.length > SENHA_MAX) {
+      throw new Error(`a senha precisa ter de ${SENHA_MIN} a ${SENHA_MAX} caracteres`);
+    }
+    if (!SENHA_ESPECIAL.test(senha)) throw new Error('a senha precisa ter pelo menos um caractere especial');
   }
   await conferirImpressoes(supabase, cripto);
 
@@ -465,19 +470,25 @@ export function estadoDe(empresa, agora = new Date()) {
   return 'ativa';
 }
 
-/** Empresa do usuário com esse e-mail (pelo email_hash, como o login). */
-async function empresaPorEmailDeUsuario(supabase, cripto, email) {
+/** Usuário com esse e-mail (pelo email_hash, como o login). */
+async function usuarioPorEmail(supabase, cripto, email, colunas) {
   const { data: us, error } = await supabase
     .from('usuarios')
-    .select('id, empresa_uuid')
+    .select(colunas)
     .in('email_hash', cripto.indicesEmailParaBusca(normalizarEmail(email ?? '')))
     .limit(2);
   if (error) throw new Error(`erro ao buscar o usuário (${error.code || 'sem código'})`);
   if (us?.length !== 1) throw new Error('nenhum usuário com esse e-mail');
+  return us[0];
+}
+
+/** Empresa do usuário com esse e-mail. */
+async function empresaPorEmailDeUsuario(supabase, cripto, email) {
+  const usuario = await usuarioPorEmail(supabase, cripto, email, 'id, empresa_uuid');
   const { data: e, error: e2 } = await supabase
     .from('empresas')
     .select('uuid, nome, destinataria, plano, acesso_ate, origem')
-    .eq('uuid', us[0].empresa_uuid)
+    .eq('uuid', usuario.empresa_uuid)
     .maybeSingle();
   if (e2) throw new Error(`erro ao buscar a empresa (${e2.code || 'sem código'})`);
   if (!e) throw new Error('a empresa desse usuário não existe');
@@ -524,6 +535,28 @@ export async function liberarConta({
   const { error } = await supabase.rpc('liberar_conta', { p_empresa: empresa.uuid, p_plano: plano, p_ate: acessoAte });
   if (error) throw new Error(`erro ao liberar a conta (${error.code || 'sem código'})`);
   return { ...resultado, aplicado: true };
+}
+
+/**
+ * Desliga a verificação em duas etapas (022) de quem perdeu o celular e os códigos e não tem um Admin que possa fazer
+ * isso: o proprietário de uma Administradora. Confirme antes que é a pessoa. Apaga o segredo e os códigos, derruba as
+ * sessões e registra o evento `mfa_desativada_admin`. Nunca lê nem devolve o segredo.
+ */
+export async function desativarMfa({ supabase, cripto, email, aplicar = false }) {
+  const u = await usuarioPorEmail(supabase, cripto, email, 'id, nome, dono, empresa_uuid, mfa_ativado_em');
+  if (!u.mfa_ativado_em) throw new Error('a verificação em duas etapas desse usuário não está ativa');
+  const resultado = { id: u.id, nome: u.nome ?? '', dono: u.dono === true, ativaDesde: u.mfa_ativado_em };
+  if (!aplicar) return { ...resultado, aplicado: false };
+  const { data: versao, error } = await supabase.rpc('mfa_desativar', { p_usuario: u.id });
+  if (error) throw new Error(`erro ao desativar (${error.code || 'sem código'})`);
+  if (versao == null) throw new Error('a verificação já tinha sido desativada');
+  const { error: e } = await supabase.rpc('registrar_evento_seguranca', {
+    p_usuario: u.id,
+    p_tipo: 'mfa_desativada_admin',
+    p_navegador: null,
+    p_pais: null,
+  });
+  return { ...resultado, aplicado: true, eventoGravado: !e };
 }
 
 /**
@@ -809,6 +842,7 @@ async function main() {
     'decifrar-tudo',
     'migrar-usuarios',
     'liberar-conta',
+    'desativar-mfa',
     'listar-contas',
     'limpar-cadastros',
     'dependencias',
@@ -837,7 +871,9 @@ async function main() {
 
   let senha;
   if (comando === 'criar-administradora' && opcoes.aplicar) {
-    senha = await perguntarOculto('Senha da Administradora (6 a 200 caracteres): ');
+    senha = await perguntarOculto(
+      `Senha da Administradora (${SENHA_MIN} a ${SENHA_MAX} caracteres, com pelo menos um especial): `
+    );
     if ((await perguntarOculto('Repita a senha: ')) !== senha) throw new Error('as senhas não conferem');
   }
 
@@ -930,6 +966,18 @@ async function main() {
           ? '\nConta liberada: vale na próxima requisição.'
           : '\nPrévia: nada foi gravado. Rode de novo com --aplicar.'
       );
+      break;
+    }
+    case 'desativar-mfa': {
+      const r = await desativarMfa(ctx);
+      console.log(`${r.nome || 'sem nome'} (${r.id})${r.dono ? ', proprietário' : ''}`);
+      console.log(`  ativa desde ${r.ativaDesde}`);
+      console.log(
+        r.aplicado
+          ? '\nVerificação em duas etapas desligada. As sessões da pessoa caíram; ela entra só com a senha.'
+          : '\nPrévia: nada foi gravado. Rode de novo com --aplicar.'
+      );
+      if (r.aplicado && !r.eventoGravado) console.log('Aviso: o evento não entrou na atividade recente.');
       break;
     }
     case 'listar-contas': {

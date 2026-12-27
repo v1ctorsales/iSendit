@@ -4,6 +4,7 @@ import { env } from './env.js';
 const ALG = 'HS256';
 const SESSAO_EXPIRA_EM = '8h';
 const RESET_EXPIRA_EM = '30m';
+const MFA_EXPIRA_EM = '5m';
 
 /** Papel a partir da coluna `empresas.destinataria`. */
 export const papelDe = (empresa) => (empresa?.destinataria === true ? 'pai' : 'filha');
@@ -58,11 +59,11 @@ export function verificarSessao(token) {
  * purpose), e um purpose nunca vale no lugar do outro.
  */
 export const CONVITE_EXPIRA_DIAS = 7;
-const PURPOSES = { reset: RESET_EXPIRA_EM, convite: `${CONVITE_EXPIRA_DIAS}d` };
+const PURPOSES = { reset: RESET_EXPIRA_EM, convite: `${CONVITE_EXPIRA_DIAS}d`, mfa: MFA_EXPIRA_EM };
 
 const segredoSenha = (senhaHash) => `${env.JWT_SECRET}${senhaHash}`;
 
-/** `purpose`: 'reset' (30 min) ou 'convite' (7 dias). `expiresIn` só para testes. */
+/** `purpose`: 'reset' (30 min), 'convite' (7 dias) ou 'mfa' (5 min). `expiresIn` só para testes. */
 export function assinarTokenSenha({ uuid, senhaHash, purpose, expiresIn }) {
   if (!PURPOSES[purpose]) throw new Error(`purpose desconhecido: ${purpose}`);
   return jwt.sign({ sub: uuid, purpose }, segredoSenha(senhaHash), {
@@ -97,3 +98,10 @@ export async function verificarReset(token, buscarHash) {
 
 export const assinarConvite = ({ uuid, senhaHash, expiresIn }) =>
   assinarTokenSenha({ uuid, senhaHash, purpose: 'convite', expiresIn });
+
+/**
+ * Desafio da verificação em duas etapas (022): prova que a senha acabou de ser conferida e só serve para `loginMfa`. Como
+ * os outros, morre quando a senha muda.
+ */
+export const assinarDesafio = ({ uuid, senhaHash, expiresIn }) =>
+  assinarTokenSenha({ uuid, senhaHash, purpose: 'mfa', expiresIn });

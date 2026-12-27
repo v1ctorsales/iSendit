@@ -16,7 +16,7 @@ Cada item aponta arquivo:linha. A severidade considera produção com vários te
 | S8 | ✅ **Resolvido (backend fase 2):** `escapeFortiValue` em todo valor entre aspas (`"` → `\"`, `\` → `\\`) e a validação recusa quebra de linha e caracteres de controle (400). Limites de nome do FortiOS (policy 35, address/addrgrp 79). ~~Injeção no script FortiOS: `"` e `\n` nos campos não são escapados, então dá para gerar comandos arbitrários que o admin vai colar no firewall.~~ | geradores de script |
 | S9 | Anon key no servidor. Se o RLS estiver desligado, `empresas.senha` fica legível publicamente via REST do Supabase. | todos |
 | S10 | ✅ **Resolvido (backend fase 1):** logs de debug removidos; lint barra `console.log` em `api/` e `server/`. ~~Logs de hash de senha, JWT e e-mail.~~ | `handleAccount.js:117,125,150` |
-| S11 | Sem rate limit no login e no reset. A política de senha existe só no front. | `handleAccount.js`, `ResetPassword.jsx:56` |
+| S11 | ✅ **Resolvido no login e na senha atual (022):** limite de tentativas no banco e regra de senha no servidor. O "Esqueci a senha" ainda não tem limite próprio. ~~Sem rate limit no login e no reset. A política de senha existe só no front.~~ | `handleAccount.js`, `ResetPassword.jsx:56` |
 | S12 | Sessão no localStorage, sem expiração no front e **logout inexistente**. | `AuthContext.js`, `SideBar.jsx:73` |
 | S13 | Autorização por papel só no menu. `/firewall` e `/objetos` abrem para a pai pela URL. | `App.js`, `SideBar.jsx` |
 | S14 | `target="_blank"` sem `rel="noopener"`. | `PagePlano.jsx` |

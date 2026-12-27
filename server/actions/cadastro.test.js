@@ -399,6 +399,12 @@ describe('conta expirada', () => {
       'account.updatePreferencias',
       'account.updateMeusDados',
       'account.changePassword',
+      'account.encerrarOutrasSessoes',
+      'account.atividadeSeguranca',
+      'account.mfaIniciar',
+      'account.mfaConfirmar',
+      'account.mfaDesativar',
+      'account.mfaNovosCodigos',
     ];
     const ENDPOINTS = {
       account: accountActions,

@@ -13,6 +13,7 @@ import { HttpError } from '../http.js';
 import { IDIOMAS, m } from '../i18n.js';
 import { decifrarLinha, decifrarLinhas, paraGravar } from '../campos-cifrados.js';
 import { emailEmUso } from '../empresas-por-email.js';
+import { registrarEvento } from '../eventos-seguranca.js';
 import { falhaNoBanco, supabase } from '../supabase.js';
 import { texto } from '../validar.js';
 import { DIAS_TESTE } from '../conta.js';
@@ -396,7 +397,7 @@ export const clientesActions = {
   acceptConvite: {
     auth: false,
     schema: tokenSchema.extend({ newPassword: novaSenha, nome: nomePessoa.optional() }),
-    run: async ({ input }) => {
+    run: async ({ input, req }) => {
       const ok = await verificarTokenSenha(input.token, 'convite', hashDoPendente);
       if (!ok) throw new HttpError(400, 'clientes.conviteInvalido', 'convite_invalido');
       const { data: atual, error: e } = await supabase.from('usuarios').select('nome').eq('id', ok.uuid).maybeSingle();
@@ -427,6 +428,7 @@ export const clientesActions = {
       const empresa = usuario ? await empresaDoUsuario(usuario) : null;
       if (!empresa) throw new HttpError(400, 'clientes.conviteInvalido', 'convite_invalido');
       const conta = await contaDoUsuario(usuario, empresa);
+      await registrarEvento({ usuario: usuario.id, tipo: 'login', req });
       return { ...respostaDeLogin({ usuario, empresa, conta }), iniciouTeste: r.iniciou_teste === true };
     },
   },

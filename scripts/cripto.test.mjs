@@ -13,6 +13,7 @@ import {
   backfill,
   criarAdministradora,
   decifrarTudo,
+  desativarMfa,
   liberarConta,
   limparCadastros,
   listarContas,
@@ -248,7 +249,7 @@ describe('tarefa_mensagens (migration 011)', () => {
 
     const d = await decifrarTudo({ supabase: db, cripto: comV2 });
     expect(d.tarefa_mensagens.colunas).toEqual({ texto: 2 });
-    expect(JSON.stringify(v)).not.toContain('segredo');
+    expect(JSON.stringify(v)).not.toMatch(/segredo \d/);
   });
 });
 
@@ -472,7 +473,18 @@ describe('criar-administradora', () => {
         senha: '123',
         aplicar: true,
       })
-    ).rejects.toThrow('de 6 a 200');
+    ).rejects.toThrow('de 8 a 200');
+    await expect(
+      criarAdministradora({
+        supabase: db,
+        cripto,
+        nome: 'X',
+        email: 'a@b.example',
+        nomeUsuario: 'Y',
+        senha: 'senhaforte1',
+        aplicar: true,
+      })
+    ).rejects.toThrow('caractere especial');
   });
 });
 
@@ -647,6 +659,40 @@ describe('contas e período de teste (013)', () => {
     await expect(liberarConta({ ...base, email: 'noc@msp.example', semLimite: false })).rejects.toThrow(/--ate/);
     await expect(liberarConta({ ...base, email: 'ninguem@x.example' })).rejects.toThrow(/nenhum usuário/);
     expect(db.linhas('empresas')[0].plano).toBeNull();
+  });
+
+  it('desativar-mfa: prévia não grava; com --aplicar desliga, derruba as sessões e registra; nunca devolve o segredo', async () => {
+    const dono = () => db.linhas('usuarios').find((u) => u.id === PAI);
+    const args = { supabase: db, cripto, email: 'NOC@msp.example' };
+    await expect(desativarMfa({ ...args, aplicar: true })).rejects.toThrow(/não está ativa/);
+    Object.assign(dono(), cifrarLinha('usuarios', { mfa_segredo: 'SEGREDOSEGREDO' }), {
+      mfa_ativado_em: antes(1),
+      sessao_versao: 1,
+    });
+    db.tabelas.usuario_mfa_codigos = [{ id: 1, usuario_id: PAI, codigo_hash: 'a'.repeat(64), usado_em: null }];
+    const foto = JSON.stringify(db.tabelas);
+    const previa = await desativarMfa(args);
+    expect(previa).toMatchObject({ id: PAI, dono: true, aplicado: false });
+    expect(JSON.stringify(db.tabelas)).toBe(foto);
+
+    const r = await desativarMfa({ ...args, aplicar: true });
+    expect(r).toMatchObject({ aplicado: true, eventoGravado: true });
+    expect(dono()).toMatchObject({ mfa_segredo: null, mfa_ativado_em: null, sessao_versao: 2 });
+    expect(db.linhas('usuario_mfa_codigos')).toEqual([]);
+    expect(db.linhas('eventos_seguranca')).toMatchObject([{ usuario_id: PAI, tipo: 'mfa_desativada_admin' }]);
+    expect(JSON.stringify([previa, r])).not.toMatch(/SEGREDO|enc:v/);
+    await expect(desativarMfa({ ...args, email: 'ninguem@x.example' })).rejects.toThrow(/nenhum usuário/);
+  });
+
+  it('verificar e rotacionar cobrem o mfa_segredo', async () => {
+    const dono = () => db.linhas('usuarios').find((u) => u.id === PAI);
+    Object.assign(dono(), cifrarLinha('usuarios', { mfa_segredo: 'SEGREDOSEGREDO' }));
+    const v = await verificar({ supabase: db, cripto });
+    expect(v.tabelas.usuarios.colunas.mfa_segredo).toMatchObject({ textoPuro: 0, falhas: 0, cifrados: { v1: 1 } });
+    const comV2 = criarCripto({ ...cripto.config, ativa: 'v2' });
+    await rotacionar({ supabase: db, cripto: comV2, aplicar: true });
+    expect(kidDe(dono().mfa_segredo)).toBe('v2');
+    expect(decifrarLinha('usuarios', dono()).mfa_segredo).toBe('SEGREDOSEGREDO');
   });
 
   it('listar-contas: administradoras com estado, contagens e e-mail mascarado; filtros', async () => {

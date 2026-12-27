@@ -165,6 +165,14 @@ export const AuthProvider = ({ children }) => {
     [definirIdiomaDaEmpresa]
   );
 
+  // code/status deixam a tela de login mostrar o erro no idioma ativo (login_invalido, sem conexão).
+  const falhaDoLogin = (error) => ({
+    success: false,
+    message: error.message || t('comum.erros.generico'),
+    code: error.code,
+    status: error.status,
+  });
+
   const login = async (username, password) => {
     try {
       const data = await api(
@@ -173,17 +181,29 @@ export const AuthProvider = ({ children }) => {
         { username, password },
         { auth: false, fallback: 'comum.erros.generico' }
       );
+      // 022: a senha está certa, falta o código (nenhuma sessão ainda). O desafio fica só no estado da página.
+      if (data?.mfa) return { success: false, mfa: true, desafio: data.desafio };
       entrarComSessao(data);
 
       return { success: true, uuid: data.uuid, destinataria: data.destinataria, empresaPai: data.empresaPai_uuid };
     } catch (error) {
-      // code/status deixam a tela de login mostrar o erro no idioma ativo (login_invalido, sem conexão).
-      return {
-        success: false,
-        message: error.message || t('comum.erros.generico'),
-        code: error.code,
-        status: error.status,
-      };
+      return falhaDoLogin(error);
+    }
+  };
+
+  /** Segunda etapa do login (022): código do app ou de recuperação. Mesma resposta do `login`. */
+  const confirmarMfa = async (desafio, codigo) => {
+    try {
+      const data = await api(
+        'account',
+        'loginMfa',
+        { desafio, codigo },
+        { auth: false, fallback: 'comum.erros.generico' }
+      );
+      entrarComSessao(data);
+      return { success: true };
+    } catch (error) {
+      return falhaDoLogin(error);
     }
   };
 
@@ -302,6 +322,7 @@ export const AuthProvider = ({ children }) => {
         isAuthenticated: session.isAuthenticated,
         loading,
         login,
+        confirmarMfa,
         entrarComSessao,
         logout,
         role,

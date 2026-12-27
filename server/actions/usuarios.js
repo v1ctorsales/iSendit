@@ -1,6 +1,6 @@
-import bcrypt from 'bcryptjs';
 import { z } from 'zod';
-import { assinarSessao, PERFIS } from '../auth.js';
+import { PERFIS } from '../auth.js';
+import { avisarSeguranca } from '../avisos-seguranca.js';
 import { decifrarLinha, decifrarLinhas, paraGravar } from '../campos-cifrados.js';
 import {
   administradoraDe,
@@ -11,18 +11,20 @@ import {
   senhaAleatoria,
 } from '../convites.js';
 import { emailEmUso } from '../empresas-por-email.js';
+import { registrarEvento } from '../eventos-seguranca.js';
 import { HttpError } from '../http.js';
 import { IDIOMAS, m } from '../i18n.js';
+import { mfaInativa } from '../mfa.js';
 import { falhaNoBanco, supabase } from '../supabase.js';
 import { emailSchema, uuidCliente } from './clientes.js';
-import { gravarSenha, nomePessoa, SENHA_MAX, novaSenha, statusDoConvite } from './conta-comum.js';
+import { nomePessoa, statusDoConvite } from './conta-comum.js';
 
 /*
  * Usuários de uma empresa (migration 012): a gestão de acessos.
  *
  * Quem gerencia: os ADMINS da própria empresa (Administradora ou cliente) e, para os clientes dela, os admins da
  * Administradora (`clienteUuid`, a seção "Acesso" do painel do cliente). Analista não chama nada disto (perfis padrão
- * ['admin'] do defineEndpoint), menos `updateMeusDados` e `changePassword`, que são da própria pessoa.
+ * ['admin'] do defineEndpoint), menos `updateMeusDados`, que é da própria pessoa (a senha e as sessões dela: seguranca.js).
  *
  * A empresa vem sempre do token (`sessao.sub`). `clienteUuid` só vale para a Administradora e depois de conferido no
  * banco contra ela; um uuid de usuário só vale se o usuário for da empresa alvo. Senão: 404 (a resposta de "não existe").
@@ -33,7 +35,7 @@ export const LIMITE_USUARIOS = 50;
 
 const COLUNAS_USUARIO =
   'id, empresa_uuid, nome, email, perfil, dono, idioma, convidado_por, convite_pendente, convite_enviado_em, ' +
-  'ultimo_acesso_em, created_at';
+  'ultimo_acesso_em, created_at, mfa_ativado_em';
 
 const idUsuario = z.guid({ error: m('validacao.usuarioInvalido') }).transform((v) => v.toLowerCase());
 const perfil = z.enum(PERFIS, { error: m('validacao.perfil') });
@@ -48,6 +50,7 @@ const usuarioDaResposta = (u, sessao) => ({
   conviteEnviadoEm: u.convite_enviado_em ?? null,
   ultimoAcessoEm: u.ultimo_acesso_em ?? null,
   voce: u.id === sessao.usuario,
+  mfaAtiva: Boolean(u.mfa_ativado_em),
 });
 
 /** Proprietário primeiro, depois por nome (sem nome no fim), depois por e-mail. */
@@ -269,6 +272,36 @@ export const usuariosActions = {
     },
   },
 
+  /**
+   * Desliga a verificação em duas etapas de quem perdeu o celular e os códigos (022). Na própria empresa: qualquer
+   * usuário, menos o proprietário e a própria pessoa (que usa a aba Segurança). Num cliente da Administradora: qualquer
+   * um, inclusive o proprietário do cliente. As sessões da pessoa caem e ela recebe um e-mail dizendo quem desligou.
+   */
+  mfaResetUsuario: {
+    papeis: ['pai', 'filha'],
+    schema: alvo.extend({ id: idUsuario }),
+    run: async ({ input, sessao, req, idioma, t }) => {
+      const empresa = await empresaAlvo(sessao, input.clienteUuid);
+      const usuario = await usuarioDa(empresa, input.id, 'id, nome, email, dono');
+      if (usuario.id === sessao.usuario) throw new HttpError(400, 'usuarios.mfaASi', 'mfa_a_si');
+      if (usuario.dono && !input.clienteUuid) throw new HttpError(400, 'usuarios.mfaDono', 'dono_imutavel');
+      const { data: versao, error } = await supabase.rpc('mfa_desativar', { p_usuario: usuario.id });
+      if (error) throw falhaNoBanco('Erro ao desativar a verificação em duas etapas', error);
+      if (versao == null) throw mfaInativa();
+      await Promise.all([
+        registrarEvento({ usuario: usuario.id, tipo: 'mfa_desativada_admin', req }),
+        avisarSeguranca({
+          usuario: usuario.id,
+          req,
+          idioma,
+          aviso: 'mfaDesativadaAdmin',
+          vars: { quem: sessao.nomeUsuario || 'Admin' },
+        }),
+      ]);
+      return { message: t('usuarios.mfaDesligada', { nome: usuario.nome || usuario.email }) };
+    },
+  },
+
   /** O nome da própria pessoa (qualquer perfil). Aparece nas conversas dos chamados a partir de agora. */
   updateMeusDados: {
     papeis: ['pai', 'filha'],
@@ -285,44 +318,6 @@ export const usuariosActions = {
       if (error) throw falhaNoBanco('Erro ao salvar o nome', error);
       if (!data?.length) throw new HttpError(401, 'http.sessaoInvalida', 'sessao_invalida');
       return { usuario: { id: data[0].id, nome: data[0].nome }, message: t('usuarios.dadosSalvos') };
-    },
-  },
-
-  /**
-   * Troca a própria senha (qualquer perfil): confere a atual, grava a nova e incrementa `sessao_versao` (as outras
-   * sessões dessa pessoa caem). Devolve um token novo para ela continuar logada. Senha atual errada = 400
-   * `senha_atual_incorreta` (e não 401: um 401 desloga o front).
-   */
-  changePassword: {
-    papeis: ['pai', 'filha'],
-    perfis: ['admin', 'analista'],
-    contaInativa: true,
-    schema: z.object({
-      senhaAtual: z
-        .string({ error: m('validacao.senhaObrigatoria') })
-        .min(1, m('validacao.senhaObrigatoria'))
-        .max(SENHA_MAX, m('usuarios.senhaAtualIncorreta')),
-      novaSenha,
-    }),
-    run: async ({ input, sessao, t }) => {
-      const { data: linha, error } = await supabase
-        .from('usuarios')
-        .select('id, senha, perfil, sessao_versao')
-        .eq('id', sessao.usuario)
-        .eq('empresa_uuid', sessao.sub)
-        .maybeSingle();
-      if (error) throw falhaNoBanco('Erro ao buscar o usuário', error);
-      if (!linha) throw new HttpError(401, 'http.sessaoInvalida', 'sessao_invalida');
-      if (!(await bcrypt.compare(input.senhaAtual, linha.senha))) {
-        throw new HttpError(400, 'usuarios.senhaAtualIncorreta', 'senha_atual_incorreta');
-      }
-      const erro = () => new HttpError(400, 'usuarios.senhaAtualIncorreta', 'senha_atual_incorreta');
-      const nova = await gravarSenha(linha.id, linha.senha, input.novaSenha, erro);
-      const token = assinarSessao({
-        usuario: { id: linha.id, perfil: linha.perfil, sessao_versao: nova.sessao_versao },
-        empresa: { uuid: sessao.sub, destinataria: sessao.papel === 'pai', empresaPai_uuid: sessao.pai },
-      });
-      return { token, message: t('usuarios.senhaAlterada') };
     },
   },
 };

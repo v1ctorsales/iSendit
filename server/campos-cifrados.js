@@ -41,7 +41,8 @@ export const CAMPOS = Object.freeze({
   // Conversa do chamado (migration 011): nasce cifrada, sem legado (CHECK no banco).
   tarefa_mensagens: Object.freeze(['texto']),
   // Usuários (migration 012): nasce cifrado, sem legado (CHECK no banco). Índice cego `email_hash` igual ao de empresas.
-  usuarios: Object.freeze(['email']),
+  // `mfa_segredo` (022): o segredo do app autenticador, também sem legado. Só entra num `select` de quem confere o código.
+  usuarios: Object.freeze(['email', 'mfa_segredo']),
   // T0 (016): membros de zona / zona SD-WAN (JSON de array de nomes) e os nomes das regras do firewall da localidade
   // (JSON de array). Nascem cifradas, sem legado (CHECK no banco). Os nomes de interface continuam legíveis.
   interfaces: Object.freeze(['membros']),

@@ -128,3 +128,22 @@ export function useRemoverUsuario(clienteUuid) {
     },
   });
 }
+
+/** Desliga a verificação em duas etapas de outra pessoa (022). mutateAsync(id) → { message }. */
+export function useDesligarMfaUsuario(clienteUuid) {
+  const { uuid } = useAuth();
+  const queryClient = useQueryClient();
+  const invalidar = useInvalidar(clienteUuid);
+  return useMutation({
+    mutationFn: (id) =>
+      api('account', 'mfaResetUsuario', corpo(clienteUuid, { id }), {
+        fallback: 'configuracoes.usuarios.erros.desligarMfa',
+      }),
+    onSuccess: (_data, id) => {
+      atualizarLista(queryClient, chaves.usuarios(uuid, clienteUuid ?? null), (lista) =>
+        lista.map((u) => (u.id === id ? { ...u, mfaAtiva: false } : u))
+      );
+    },
+    onSettled: invalidar,
+  });
+}

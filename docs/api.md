@@ -17,6 +17,8 @@ api/
                    signup (013)
                    listClientes | createCliente | updateCliente | resendConvite | deleteCliente | validateConvite | acceptConvite
                    listUsuarios | createUsuario | updateUsuario | resendConviteUsuario | deleteUsuario | updateMeusDados | changePassword
+                   encerrarOutrasSessoes | atividadeSeguranca (022)
+                   loginMfa | mfaIniciar | mfaConfirmar | mfaDesativar | mfaNovosCodigos | mfaResetUsuario (022, duas etapas)
   tasks.js         list | get | createRegra | createObjeto | updateStatus | delete | mensagens | enviarMensagem | marcarLida
                    responsaveis | setResponsavel (015) | verificarNome (T0 fase 2)
   localidades.js   list | create | update | rename | delete | import | inventarioStatus (T0)
@@ -48,6 +50,15 @@ server/
   actions/account.js, actions/tasks.js, actions/rede.js   as ações de cada endpoint
   actions/clientes.js   clientes da Administradora e convite (espalhadas em accountActions)
   actions/conta-comum.js   regra da senha, nome da pessoa, colunas e resposta do login, gravarSenha (login, convite, reset, troca)
+  regra-senha.js   regra das senhas novas (022): SENHA_MIN 8, SENHA_MAX 200, SENHA_ESPECIAL (o script e o front usam a mesma)
+  requisicao.js    IP, país e resumo do navegador dos headers (puro)
+  tentativas.js    limite de tentativas (022): contarTentativa (429 muitas_tentativas), liberarTentativas
+  eventos-seguranca.js  registrarEvento (atividade recente; em segundo plano, nunca lança)
+  avisos-seguranca.js   e-mails de segurança: senha alterada e os da verificação em duas etapas (tag `seguranca`)
+  totp.js          TOTP (RFC 6238) e base32, sem biblioteca
+  mfa.js           duas etapas: normalizarCodigo, gastarCodigo (uso único), códigos de recuperação, limite e avisos
+  actions/seguranca.js  changePassword, encerrarOutrasSessoes, atividadeSeguranca (022; espalhadas em accountActions)
+  actions/mfa.js   mfaIniciar, mfaConfirmar, mfaDesativar, mfaNovosCodigos (espalhadas em accountActions)
   actions/cadastro.js   signup (013): cadastro de Administradora pelo site, honeypot, limites por IP e total
   actions/usuarios.js   usuários da empresa e dos clientes, os próprios dados e a troca de senha (012; espalhadas em accountActions)
   test/            Supabase falso em memória (com as funções SQL em JS), helper para chamar handlers e cripto-banco.js
@@ -66,7 +77,8 @@ scripts/cripto.mjs registrar-chaves | verificar | backfill | rotacionar | reinde
 - **Conta da Administradora (013):** a sessão traz `conta` (`server/conta.js`), lida do banco junto com o usuário. Conta
   **expirada** (`empresas.acesso_ate` vencido, da Administradora ou da Administradora do cliente) = **403** `conta_inativa`
   com `motivo` (`teste_encerrado` | `expirada` | `administradora_inativa`; nesse último, também `administradora`, o nome),
-  menos nas ações com `contaInativa: true`: `me`, `updatePreferencias`, `updateMeusDados` e `changePassword`. O login
+  menos nas ações com `contaInativa: true`: `me`, `updatePreferencias`, `updateMeusDados`, `changePassword`,
+  `encerrarOutrasSessoes`, `atividadeSeguranca`, `mfaIniciar`, `mfaConfirmar`, `mfaDesativar` e `mfaNovosCodigos`. O login
   funciona. Um teste confere a lista.
 - A cada requisição autenticada, o usuário é **lido do banco** (`server/sessao.js`, RPC `sessao_usuario`) e `papel`, `pai` e
   `perfil` do banco valem sobre os do token. **401** `sessao_invalida` se o usuário não existe (removido, cliente excluído),
@@ -93,13 +105,16 @@ e a mesma senha, então os links de reset e de convite enviados antes do deploy 
 pendente tem uma senha aleatória que ninguém conhece; reenviar o convite troca essa senha (o link anterior morre) e aceitar grava
 a senha escolhida (o link morre). Reset, sessão e convite nunca valem uns pelos outros (`purpose` e segredos diferentes).
 
+**Desafio** (022, duas etapas): `{ sub: id do usuário, purpose: 'mfa' }`, segredo `JWT_SECRET + hash atual da senha`, **5 min**.
+Só serve para o `loginMfa`; trocar a senha o mata.
+
 Um token de um tipo nunca é aceito no lugar do outro (assinaturas e `purpose` diferentes). Corrige S6.
 
 `empresaDona(sessao)`: `sub` para Pai, `pai` para Filha (dona de localidades, interfaces e objetos). Filha sem Pai = 403.
 
 ### Códigos (`code`) usados
 
-`dependencia_pendente` 409 · `tem_dependentes` 409 · `perfis_deny` 400 · `perfis_indisponiveis` 400 (com `motivo`: `policy_based` | `reimportar`) · `perfil_proxy` 400 (com `campos`) · `inventario_desatualizado` 409 · `nome_duplicado` 409 (com `motivo`; regra e, desde a T0 fase 3, objeto) · `objeto_inexistente` 400 (com `campos`; regra e membros de grupo) · `sem_responsavel` 422 · `responsavel_invalido` 400 · `status_nao_permitido` 422 · `conta_inativa` 403 (com `motivo`) · `limite_cadastros` 429 · `perfil` 403 · `limite_usuarios` 422 · `dono_imutavel` 400 · `proprio_perfil` 400 · `remover_a_si` 400 · `senha_atual_incorreta` 400 ·
+`mfa_codigo_invalido` 400 · `mfa_codigo_usado` 400 · `mfa_desafio_invalido` 400 · `mfa_a_si` 400 · `mfa_ja_ativa` 409 · `mfa_reinicie` 409 · `mfa_inativa` 409 · `muitas_tentativas` 429 (com `segundos`) · `sessoes_conflito` 409 · `dependencia_pendente` 409 · `tem_dependentes` 409 · `perfis_deny` 400 · `perfis_indisponiveis` 400 (com `motivo`: `policy_based` | `reimportar`) · `perfil_proxy` 400 (com `campos`) · `inventario_desatualizado` 409 · `nome_duplicado` 409 (com `motivo`; regra e, desde a T0 fase 3, objeto) · `objeto_inexistente` 400 (com `campos`; regra e membros de grupo) · `sem_responsavel` 422 · `responsavel_invalido` 400 · `status_nao_permitido` 422 · `conta_inativa` 403 (com `motivo`) · `limite_cadastros` 429 · `perfil` 403 · `limite_usuarios` 422 · `dono_imutavel` 400 · `proprio_perfil` 400 · `remover_a_si` 400 · `senha_atual_incorreta` 400 ·
 `limite_mensagens` 429 · `email_em_uso` 409 · `email_bloqueado` 400 · `ja_ativo` 400 · `aguarde_reenvio` 429 (com `segundos`) · `limite_convites` 429 · `convite_invalido` 400 ·
 `metodo` 405 · `content_type` 415 · `json_invalido` 400 · `acao_desconhecida` 400 · `validacao` 400 · `filha_invalida` 400 · `sem_token` 401 · `sessao_invalida` 401 · `papel` 403 · `sem_pai` 403 · `login_invalido` 401 · `reset_invalido` 400 · `nao_encontrada` 404 · `duplicado` 409 · `arquivo_grande` 413 · `vazio` 400 · `configuracao` 500 · `interno` 500.
 
@@ -126,9 +141,10 @@ vale no próximo pedido da Filha anterior. As tarefas antigas continuam na lista
 | `type` | Papéis | Entrada | Saída | Erros |
 |---|---|---|---|---|
 | `login` | público | `{ username, password }` (username = e-mail **do usuário**, 012) | `{ success: true, token, uuid, destinataria, empresaPai_uuid, nome, idioma, usuario: { id, nome, perfil, dono } }` (`uuid`/`nome` = a empresa; `idioma`: o do usuário, `'pt-BR' \| 'en' \| null`). Grava `ultimo_acesso_em` em segundo plano | 401 `Usuário ou senha incorretos` (mesma mensagem para e-mail e senha; compara com um hash falso quando o e-mail não existe). Desde a 010, o e-mail **não diferencia maiúsculas** nem espaços nas pontas (busca pelo `email_hash`); conta legada ainda sem hash: comparação exata, como antes |
+| `loginMfa` (022) | público | `{ desafio, codigo }` | a mesma resposta do `login`. Ver "Verificação em duas etapas" | 400 `mfa_desafio_invalido`, `mfa_codigo_invalido`, `mfa_codigo_usado`; 429 `muitas_tentativas` |
 | `forgotPassword` | público | `{ email }` | sempre 200 `{ message }` genérica, **mesmo se o e-mail falhar** (a falha só vai para o log) | 400 validação |
 | `validateResetToken` / `validateToken` | público | `{ token }` | `{ valid: boolean }` | |
-| `setNewPassword` | público | `{ token, newPassword }` (6 a 200 caracteres, a mesma regra do front) | `{ message }` | 400 `reset_invalido` (inválido, expirado, já usado ou token de login) |
+| `setNewPassword` | público | `{ token, newPassword }` (regra de senha nova, "Segurança da conta") | `{ message }`; grava `senha_redefinida` e manda o e-mail de aviso (022) | 400 `reset_invalido` (inválido, expirado, já usado ou token de login) |
 | `regiao` | público | (nada) | `{ pais }`: o header `x-vercel-ip-country` da Vercel (ISO 3166-1, duas letras maiúsculas) ou `null` se ausente ou fora do formato (no `vercel dev` e nos testes o header não existe). Só serve para o site escolher a moeda (BR = BRL, resto = USD) e o idioma padrão; ver `docs/i18n.md`. | |
 | `me` | pai, filha (admin, analista) | (nada) | `{ uuid, nome, email, papel, idioma, emailMensagens, usuario: { id, nome, email, perfil, dono, idioma, emailMensagens, emailTarefas }, pai: { nome, email } \| null, filhas }` (012: `idioma` e `emailMensagens` do topo são os do usuário; `filhas[]` ganha `usuarios`, a contagem; `status` e `email` = os do proprietário) (`emailMensagens`: avisos de conversa por e-mail, padrão `true`, migration 011). Pai: `filhas: [{ uuid, nome, email, localidades, status }]` (`status` como em `listClientes`) (`localidades` = quantas são de cada Filha, contadas pela coluna `filha_uuid` numa consulta só, sem N+1). Filha: `filhas: []` e `localidades: [nome]` (as dela). | **401 `sessao_invalida`** se a empresa não existe mais (cliente excluído): o front faz logout |
 | `updatePreferencias` | pai, filha (admin, analista) | `{ idioma?: 'pt-BR' \| 'en' \| null, emailMensagens?: boolean, emailTarefas?: boolean }` (`null` = automático; ao menos um) | `{ idioma, emailMensagens, emailTarefas, message }` (message no idioma novo; com `null`, no da requisição). Só as chaves enviadas mudam | 400 `validacao` com outro valor ou sem nenhuma. Grava **só** no usuário da sessão (`usuarios.id = sessao.usuario`, 012): preferências pessoais |
@@ -153,7 +169,7 @@ ou inexistente: 404 `nao_encontrada`. Status do cliente: `ativo` (criou a senha)
 | `resendConvite` | pai | `{ uuid }` | `{ convite: { enviado }, message }`. 400 `ja_ativo`; 429 `aguarde_reenvio` com `segundos` (60 s desde o último envio); 429 `limite_convites`. |
 | `deleteCliente` | pai | `{ uuid, excluirLocalidades?: boolean }` (padrão false) | `{ message, localidadesExcluidas, localidadesSemCliente, interfaces, objetos }` via `excluir_cliente`. Sem a caixa, as localidades ficam com a Administradora, sem cliente; com, saem com interfaces e objetos. As tarefas ficam. O token do cliente excluído passa a dar 401 no `me` e 404 nas localidades. |
 | `validateConvite` | público | `{ token }` | `{ valid: true, nome, email, administradora, idioma, empresa, convidadoPor, perfil, precisaNome }` (012: o convite é de um **usuário**; `nome` = a empresa, `convidadoPor` = quem convidou, `precisaNome` = o usuário ainda não tem nome) ou `{ valid: false }` (inválido, expirado, já usado, conta ativa, token de reset/sessão). |
-| `acceptConvite` | público | `{ token, newPassword, nome? }` (senha: 6 a 200; `nome` obrigatório quando `precisaNome`, senão 400 `validacao`) | resposta igual à do `login` (já entra). Update atômico no usuário (`convite_pendente = true` e o hash do token ainda vale); o proprietário também tira o pendente da empresa. 400 `convite_invalido` em qualquer outro caso. |
+| `acceptConvite` | público | `{ token, newPassword, nome? }` (senha: regra nova, "Segurança da conta"; `nome` obrigatório quando `precisaNome`, senão 400 `validacao`) | resposta igual à do `login` (já entra). Update atômico no usuário (`convite_pendente = true` e o hash do token ainda vale); o proprietário também tira o pendente da empresa. 400 `convite_invalido` em qualquer outro caso. |
 
 **Status do cliente (012):** o do usuário proprietário. Reenviar, trocar o e-mail pendente (muda o da empresa e o do proprietário)
 e o "Esqueci a senha" de conta pendente agem no proprietário.
@@ -172,7 +188,7 @@ sendo o tenant (`sessao.sub`). Cada empresa tem um **proprietário** (`dono`, se
 | Perfil | Pode (ações com `perfis: ['admin', 'analista']`) |
 |---|---|
 | **Admin** | tudo (o padrão de toda ação) |
-| **Analista** | `tasks`: list, get, mensagens, enviarMensagem, marcarLida, updateStatus (**só na Administradora**, 014), createRegra, createObjeto, verificarNome (T0); `localidades`: list, inventarioStatus; `interfaces`/`objetos`: list; `account`: me, updatePreferencias, updateMeusDados, changePassword |
+| **Analista** | `tasks`: list, get, mensagens, enviarMensagem, marcarLida, updateStatus (**só na Administradora**, 014), createRegra, createObjeto, verificarNome (T0); `localidades`: list, inventarioStatus; `interfaces`/`objetos`: list; `account`: me, updatePreferencias, updateMeusDados, changePassword, encerrarOutrasSessoes, atividadeSeguranca, mfaIniciar, mfaConfirmar, mfaDesativar, mfaNovosCodigos |
 
 `perfis` pode ser por papel (014): `{ pai: ['admin', 'analista'], filha: ['admin'] }` (`perfisDaAcao` em `server/http.js`;
 papel ausente = só admin). Hoje só o `tasks.updateStatus` usa. No cliente, o script do chamado e a mudança de status são do
@@ -190,7 +206,9 @@ de usuário só vale se for da empresa alvo (senão 404).
 | `resendConviteUsuario` | admin | `{ clienteUuid?, id }` | `{ convite: { enviado }, message }`. 400 `ja_ativo`; 429 `aguarde_reenvio` (60 s, com `segundos`); 429 `limite_convites`. Senha aleatória nova: o link anterior morre |
 | `deleteUsuario` | admin | `{ clienteUuid?, id }` | `{ message }`. 400 `dono_imutavel`, 400 `remover_a_si`. A sessão dele cai na próxima requisição; mensagens e chamados ficam com o nome gravado (`autor_usuario` vira null) |
 | `updateMeusDados` | admin, analista | `{ nome }` | `{ usuario: { id, nome }, message }` (só o próprio usuário) |
-| `changePassword` | admin, analista | `{ senhaAtual, novaSenha }` (6 a 200) | `{ token, message }`: grava a senha, incrementa `sessao_versao` (as **outras** sessões da pessoa caem) e devolve um token novo. Senha atual errada = **400** `senha_atual_incorreta` (não 401: um 401 desloga o front) |
+| `changePassword` | admin, analista | `{ senhaAtual, novaSenha }` (`senhaAtual`: qualquer uma; `novaSenha`: regra nova) | `{ token, message }`: grava a senha, incrementa `sessao_versao` (as **outras** sessões da pessoa caem) e devolve um token novo. Senha atual errada = **400** `senha_atual_incorreta` (não 401: um 401 desloga o front). 022: 429 `muitas_tentativas` na 11ª em 15 min; evento `senha_alterada` e e-mail de aviso |
+| `encerrarOutrasSessoes` (022) | admin, analista | (nada) | `{ token, message }`: incrementa `sessao_versao` (guarda otimista, duas tentativas; 409 `sessoes_conflito`), todas as outras sessões da pessoa caem e o token novo mantém esta. Evento `sessoes_encerradas` |
+| `atividadeSeguranca` (022) | admin, analista | (nada) | `[{ id, tipo, navegador, pais, em }]`: os 10 últimos eventos do **próprio** usuário, do mais novo para o mais velho |
 
 **Convite de usuário:** e-mail no idioma escolhido, bloco `email.conviteUsuario` ("{quem} convidou você para acessar {empresa} no
 iSendIt"), tag `convite_usuario`, `replyTo` = e-mail de quem convidou; o do proprietário de cliente continua o `email.convite`
@@ -198,6 +216,63 @@ iSendIt"), tag `convite_usuario`, `replyTo` = e-mail de quem convidou; o do prop
 
 **Esqueci a senha / reset (012):** por usuário. Pendente = reenvia o convite **dele**; ativo = o reset dele (a senha dos outros
 usuários da empresa não muda). Trocar a senha (reset, convite, `changePassword`) incrementa `sessao_versao`.
+
+### Segurança da conta (migration 022)
+
+- **Senha nova** (`novaSenha`: convite, redefinição, troca; `criar-administradora` no script): 8 a 200 caracteres e ao menos um
+  especial (`/[^\p{L}\p{N}\s]/u`: letra com acento e espaço não contam). 400 `validacao`. O `login` e a `senhaAtual` aceitam
+  qualquer senha: as antigas continuam valendo.
+- **Limite de tentativas** (`server/tentativas.js`): `registrar_tentativas` conta **antes** do bcrypt; acertar chama
+  `liberar_tentativas`. Estourou = **429 `muitas_tentativas`** com `segundos`, sem conferir a senha (mesmo certa), igual exista ou
+  não a conta. Convite pendente conta como erro. Falha ao contar = 500; falha ao liberar só vai para o log.
+
+  | Onde | Chave | Limite | Ao acertar |
+  |---|---|---|---|
+  | login | `login:<hash e-mail>:<hash ip \| sem-ip>` | 10 em 15 min | zera |
+  | login | `login-email:<hash e-mail>` | 100 em 1 h | zera |
+  | login | `login-ip:<hash ip>` (sem IP: não conta) | 60 em 15 min | devolve 1 |
+  | `changePassword` | `senha-atual:<id do usuário>` | 10 em 15 min | zera |
+
+- **Atividade recente** (`eventos_seguranca`, 90 dias): `login` (login e aceite do convite), `senha_alterada`,
+  `senha_redefinida`, `sessoes_encerradas`, com o navegador resumido (`Chrome · Windows`) e o país. O IP **não** é gravado. Falha
+  só vai para o log.
+- **E-mail** "Sua senha do iSendIt foi alterada" na troca e na redefinição (não no aceite do convite): idioma do usuário, data e
+  hora de Brasília, navegador, link só para `/login`. Não depende das preferências de aviso.
+- Nunca logar senha, IP, e-mail sem máscara nem chave de tentativa.
+
+### Verificação em duas etapas (TOTP, migration 022)
+
+Opcional, por pessoa. `usuarios.mfa_ativado_em` null = desligada (com `mfa_segredo` = começou e não concluiu); preenchida =
+ligada. `server/totp.js` (SHA-1, 6 dígitos, 30 s, aceita o intervalo anterior e o seguinte), sem biblioteca.
+
+**Login:** senha certa com a verificação ligada → `{ mfa: true, desafio }`, sem token, nome nem empresa, sem contar como acesso
+(as tentativas da senha são liberadas). `loginMfa` confere o desafio e o código e só então registra o acesso e o evento e
+responde como o `login`. Desligada = o `login` de sempre. Aceitar o convite entra direto; **redefinir a senha não desliga**.
+
+**`codigo`** (até 40 caracteres; espaços, hífens e maiúsculas não importam): 6 dígitos = app; 16 caracteres base32 =
+recuperação; o resto = 400 `mfa_codigo_invalido`. Cada código vale uma vez: o do app pelo `mfa_ultimo_passo` (update
+condicional; de novo = 400 `mfa_codigo_usado`), o de recuperação pelo `usado_em`.
+
+| `type` (própria pessoa, qualquer papel e perfil, também com a conta inativa) | Entrada | Saída / erros |
+|---|---|---|
+| `mfaIniciar` | `{ senha }` | `{ segredo, otpauth }`: **a única resposta com o segredo**. Grava o segredo pendente (chamar de novo troca). 409 `mfa_ja_ativa` |
+| `mfaConfirmar` | `{ codigo }` (só do app) | `{ codigos, token }`: liga (`mfa_ativar`), 10 códigos de recuperação, as outras sessões caem. 409 `mfa_reinicie` (sem segredo, ou trocado no meio), 409 `mfa_ja_ativa` |
+| `mfaDesativar` | `{ senha, codigo }` | `{ token }`: apaga segredo e códigos (`mfa_desativar`), as outras sessões caem. 409 `mfa_inativa` |
+| `mfaNovosCodigos` | `{ senha, codigo }` | `{ codigos }`: os antigos deixam de valer; as sessões continuam. 409 `mfa_inativa` |
+
+A senha é conferida antes do código (limite `senha-atual`; errada = 400 `senha_atual_incorreta`, e não gasta código).
+
+- **`mfaResetUsuario`** (só Admin) `{ id, clienteUuid? }` → `{ message }`: desliga a de quem perdeu o celular e os códigos. Na
+  própria empresa: qualquer um menos o proprietário (400 `dono_imutavel`) e a si mesmo (400 `mfa_a_si`); num cliente da
+  Administradora: qualquer um, inclusive o proprietário dele. Já desligada = 409 `mfa_inativa`. O proprietário de uma
+  Administradora: só `npm run cripto -- desativar-mfa` (`docs/cripto.md`).
+- **Limites**, comuns ao login e às ações: `mfa:<id>` 5 em 15 min e `mfa-dia:<id>` 20 em 24 h; acertar zera as duas. Estourou:
+  429 `muitas_tentativas`, evento `mfa_bloqueio` e, só no `loginMfa`, um e-mail ("Alguém acertou a sua senha…").
+- **Eventos:** `mfa_ativada`, `mfa_desativada`, `mfa_desativada_admin`, `mfa_codigos_novos`, `mfa_codigo_recuperacao`,
+  `mfa_bloqueio`. **E-mails:** ativada, desativada, desligada por um Admin (com o nome dele), código de recuperação usado (com
+  quantos restam) e o do bloqueio.
+- `me.usuario.mfa = { ativa, ativadaEm, codigosRestantes }`; `listUsuarios` traz `mfaAtiva` (pela data).
+- Nunca logar nem devolver segredo, código ou desafio.
 
 ### Cadastro e período de teste (migration 013)
 
@@ -630,6 +705,8 @@ teste**) em `vitest.config.mjs`:
 - `scripts/cripto.test.mjs`: `backfill` idempotente e sem escrita sem `--aplicar`, linha que mudou no meio é pulada, `verificar` acusa
   texto puro, hash faltando, valor que não decifra e impressão diferente, `rotacionar` v1 → v2, `reindexar`, `decifrar-tudo`,
   `registrar-chaves` (nunca sobrescreve), `criar-administradora`.
+- `totp.test.js`: vetores da RFC 6238, janela de ±1 e base32. `actions/mfa.test.js`: ativação, login em duas etapas, desafio x
+  sessão/reset/convite, código usado duas vezes e em pedidos simultâneos, recuperação, limites e `mfaResetUsuario`.
 - `fortios/script.test.js`: snapshots do gerador HTML legado (congelado), **equivalência** `buildPolicyScript(dto) === scriptToText(HTML legado)` em todos os casos, escape (S8).
 - `fortios/parser.test.js`: snapshot do config de exemplo e do `config-t0.txt` (T0: serviços, usuários sem nenhuma credencial no
   retorno, MAC, SD-WAN ligado/desligado/sem `set zone`, nomes de regras, espaços de nomes) e os casos do B13 (`backend-srv`, "end"/"next" em nomes e comentários de várias linhas, aspas escapadas, `set member` em várias linhas, iprange, seções ausentes, address6, sub-blocos, VDOMs, CRLF).

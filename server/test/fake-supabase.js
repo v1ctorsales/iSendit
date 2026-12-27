@@ -1,7 +1,7 @@
 /**
  * Supabase falso em memória, só para os testes. Implementa o pedaço do query builder que o
  * servidor usa: from().select/insert/update/delete + eq/is/in/ilike/gte/or/match/order/limit + maybeSingle/single,
- * e rpc() com as funções de supabase/migrations/004, 008, 009, 010, 011, 012 e 013 reescritas em JS
+ * e rpc() com as funções de supabase/migrations/004, 008, 009, 010, 011, 012, 013 e 022 reescritas em JS
  * (com o `on delete set null` de localidades.filha_uuid, o `on delete cascade` de tarefa_mensagens.tarefa_id, o
  * trigger de numeração de tasks da 011 e, da 012, o cascade de usuarios.empresa_uuid, os set null de autor_usuario /
  * convidado_por, o unique de usuarios.email_hash, um proprietário por empresa e o CHECK do e-mail cifrado).
@@ -64,6 +64,10 @@ const PADRAO_USUARIO = {
   email_tarefas: true,
   sessao_versao: 1,
   ultimo_acesso_em: null,
+  // 022 (verificação em duas etapas).
+  mfa_segredo: null,
+  mfa_ativado_em: null,
+  mfa_ultimo_passo: null,
 };
 
 /**
@@ -100,6 +104,10 @@ function cascata(banco) {
     // 015: tasks.responsavel_usuario → usuarios(id) on delete set null.
     for (const x of t.tasks ?? []) anular(x, 'responsavel_usuario');
     for (const m of t.tarefa_mensagens ?? []) anular(m, 'autor_usuario');
+    // 022: códigos de recuperação e eventos de segurança → usuarios(id) on delete cascade.
+    for (const nome of ['usuario_mfa_codigos', 'eventos_seguranca']) {
+      if (t[nome]) t[nome] = t[nome].filter((x) => usuarios.has(String(x.usuario_id)));
+    }
   }
 }
 
@@ -528,6 +536,35 @@ const tarefaDoPapel = (banco, empresa, papel, id) =>
 const ehFilhaDa = (banco, pai, filha) =>
   Boolean(filha) &&
   (banco.tabelas.empresas ?? []).some((e) => e.uuid === filha && e.empresaPai_uuid === pai && e.destinataria !== true);
+
+/** CHECK de eventos_seguranca.tipo (022). */
+const TIPOS_EVENTO_SEGURANCA = [
+  'login',
+  'senha_alterada',
+  'senha_redefinida',
+  'sessoes_encerradas',
+  'mfa_ativada',
+  'mfa_desativada',
+  'mfa_desativada_admin',
+  'mfa_codigo_recuperacao',
+  'mfa_codigos_novos',
+  'mfa_bloqueio',
+];
+
+/** Apaga os códigos de recuperação da pessoa e grava os novos (022). */
+function trocarCodigosMfa(banco, id, hashes) {
+  const t = banco.tabelas;
+  t.usuario_mfa_codigos = (t.usuario_mfa_codigos ?? []).filter((c) => String(c.usuario_id) !== String(id));
+  for (const codigo_hash of hashes ?? []) {
+    t.usuario_mfa_codigos.push({
+      id: ++banco.seq,
+      usuario_id: id,
+      codigo_hash,
+      usado_em: null,
+      created_at: new Date().toISOString(),
+    });
+  }
+}
 
 const FUNCOES = {
   renomear_localidade(banco, { p_empresa: e, p_antigo: antigo, p_novo: novo }) {
@@ -1286,6 +1323,86 @@ const FUNCOES = {
       }
     }
     return { data: { ok: true, iniciou_teste: ate !== null, acesso_ate: ate }, error: null };
+  },
+
+  /** 022: conta uma tentativa por chave (janela fixa); janela vencida recomeça. */
+  registrar_tentativas(banco, { p_limites: limites }) {
+    const agora = Date.now();
+    const tabela = (banco.tabelas.tentativas_acesso ??= []);
+    let segundos = 0;
+    const estourou = [];
+    for (const { chave, max, janela_s: janela } of limites) {
+      let linha = tabela.find((x) => x.chave === chave);
+      if (!linha) tabela.push((linha = { chave, total: 0, expira_em: new Date(0).toISOString() }));
+      if (new Date(linha.expira_em).getTime() <= agora) {
+        Object.assign(linha, { total: 0, expira_em: new Date(agora + janela * 1000).toISOString() });
+      }
+      linha.total += 1;
+      if (linha.total > max) {
+        segundos = Math.max(segundos, Math.ceil((new Date(linha.expira_em).getTime() - agora) / 1000), 1);
+        if (linha.total === max + 1) estourou.push(chave);
+      }
+    }
+    return { data: { bloqueado: segundos > 0, segundos, estourou_agora: estourou }, error: null };
+  },
+
+  /** 022: zera as chaves da pessoa e devolve uma tentativa nas compartilhadas. */
+  liberar_tentativas(banco, { p_zerar: zerar, p_devolver: devolver }) {
+    const t = banco.tabelas;
+    t.tentativas_acesso = (t.tentativas_acesso ?? []).filter((x) => !(zerar ?? []).includes(x.chave));
+    for (const x of t.tentativas_acesso) if ((devolver ?? []).includes(x.chave)) x.total = Math.max(x.total - 1, 0);
+    return { data: null, error: null };
+  },
+
+  /** 022: evento da atividade recente; os da pessoa com mais de 90 dias saem. */
+  registrar_evento_seguranca(banco, { p_usuario: id, p_tipo: tipo, p_navegador: navegador, p_pais: pais }) {
+    if (!TIPOS_EVENTO_SEGURANCA.includes(tipo) || (navegador ?? '').length > 60) return erroSql('23514');
+    if (pais != null && !/^[A-Z]{2}$/.test(pais)) return erroSql('23514');
+    const t = banco.tabelas;
+    if (!(t.usuarios ?? []).some((u) => String(u.id) === String(id))) return erroSql('23503');
+    const agora = Date.now();
+    (t.eventos_seguranca ??= []).push({
+      id: ++banco.seq,
+      usuario_id: id,
+      tipo,
+      navegador: navegador ?? null,
+      pais: pais ?? null,
+      created_at: new Date(agora).toISOString(),
+    });
+    const limite = agora - 90 * 86400000;
+    t.eventos_seguranca = t.eventos_seguranca.filter(
+      (e) => String(e.usuario_id) !== String(id) || new Date(e.created_at).getTime() >= limite
+    );
+    return { data: null, error: null };
+  },
+
+  /** 022: conclui a ativação (só com o mesmo segredo e ainda não ativa); null = não valeu. */
+  mfa_ativar(banco, { p_usuario: id, p_segredo: segredo, p_passo: passo, p_hashes: hashes }) {
+    const u = (banco.tabelas.usuarios ?? []).find((x) => String(x.id) === String(id));
+    if (!u || segredo == null || u.mfa_segredo !== segredo || u.mfa_ativado_em) return { data: null, error: null };
+    u.mfa_ativado_em = new Date().toISOString();
+    u.mfa_ultimo_passo = passo;
+    u.sessao_versao = (u.sessao_versao ?? 1) + 1;
+    trocarCodigosMfa(banco, id, hashes);
+    return { data: u.sessao_versao, error: null };
+  },
+
+  /** 022: desliga e derruba as sessões; null = não estava ativa. */
+  mfa_desativar(banco, { p_usuario: id }) {
+    const u = (banco.tabelas.usuarios ?? []).find((x) => String(x.id) === String(id));
+    if (!u?.mfa_ativado_em) return { data: null, error: null };
+    Object.assign(u, { mfa_segredo: null, mfa_ativado_em: null, mfa_ultimo_passo: null });
+    u.sessao_versao = (u.sessao_versao ?? 1) + 1;
+    trocarCodigosMfa(banco, id, []);
+    return { data: u.sessao_versao, error: null };
+  },
+
+  /** 022: códigos de recuperação novos; false = a verificação não está ativa. */
+  mfa_trocar_codigos(banco, { p_usuario: id, p_hashes: hashes }) {
+    const u = (banco.tabelas.usuarios ?? []).find((x) => String(x.id) === String(id));
+    if (!u?.mfa_ativado_em) return { data: false, error: null };
+    trocarCodigosMfa(banco, id, hashes);
+    return { data: true, error: null };
   },
 
   /** 013: plano e prazo de uma Administradora. */

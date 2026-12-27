@@ -4,6 +4,7 @@ import { Eye, EyeOff, Loader2, LogIn } from 'lucide-react';
 import { toast } from 'sonner';
 import { useAuth } from '@/contexts/AuthContext';
 import { AuthLayout } from '@/components/auth/auth-layout';
+import { CodigoLoginForm } from '@/components/auth/codigo-login-form';
 import { ForgotPasswordDialog } from '@/components/auth/forgot-password-dialog';
 import { Button } from '@/components/ui/button';
 import { Input } from '@/components/ui/input';
@@ -23,6 +24,9 @@ function PageLogin() {
   const [showPassword, setShowPassword] = useState(false);
   const [isLoading, setIsLoading] = useState(false);
   const [forgotOpen, setForgotOpen] = useState(false);
+  // 022: senha certa e verificação em duas etapas ligada = falta o código (`desafio`). `aviso` = por que voltou.
+  const [desafio, setDesafio] = useState(null);
+  const [aviso, setAviso] = useState('');
 
   const isButtonDisabled = username.trim() === '' || password.trim() === '';
 
@@ -31,10 +35,15 @@ function PageLogin() {
     e.preventDefault();
     if (isButtonDisabled) return;
     setIsLoading(true);
+    setAviso('');
     try {
       const result = await login(username.trim(), password);
       if (result.success) {
         toast.success(l('sucesso'));
+      } else if (result.mfa) {
+        setDesafio(result.desafio);
+        setPassword('');
+        setIsLoading(false);
       } else {
         // Os erros conhecidos saem no idioma ativo; os outros vêm do servidor, ainda em pt-BR (fase 2).
         const mensagem =
@@ -53,12 +62,35 @@ function PageLogin() {
     }
   };
 
+  if (desafio) {
+    return (
+      <AuthLayout>
+        <CodigoLoginForm
+          desafio={desafio}
+          onVoltar={(motivo = '') => {
+            setDesafio(null);
+            setAviso(motivo);
+          }}
+        />
+      </AuthLayout>
+    );
+  }
+
   return (
     <AuthLayout>
       <div className="space-y-2 text-center lg:text-left">
         <h1 className="text-2xl font-semibold tracking-tight">{l('titulo')}</h1>
         <p className="text-sm text-muted-foreground">{l('subtitulo')}</p>
       </div>
+
+      {aviso && (
+        <p
+          role="alert"
+          className="mt-6 rounded-md border border-amber-500/40 bg-amber-500/10 px-3 py-2 text-sm text-amber-900 dark:text-amber-200"
+        >
+          {aviso}
+        </p>
+      )}
 
       <form onSubmit={handleSubmit} className="mt-8 space-y-5" noValidate>
         <div className="space-y-2">

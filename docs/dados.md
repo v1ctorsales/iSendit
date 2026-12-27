@@ -32,6 +32,7 @@ constraint/índice único vem com a consulta que confere os dados antes.
 | 019 | `019_regra_log_status.sql` | log e status da regra: `tasks.log_trafego` (`all`/`utm`, CHECK) e `tasks.habilitada` (boolean), `criar_chamado` recriada com as duas no insert | **pendente**: depois da 018, antes do deploy (`docs/deploy-regra-log-status.md`) |
 | 020 | `020_marcador_auditoria.sql` | auditoria, fase 1: função `reservar_numero_chamado` (o número antes do script, para o marcador `ISendIt#<nº>`) e `criar_chamado` recriada gravando o `numero` reservado (null = o trigger numera) | **pendente**: depois da 019, antes do deploy (`docs/deploy-auditoria.md`) |
 | 021 | `021_cancelamento_cascata.sql` | auditoria, fase 2: função `dependentes_em_cascata` (CTE recursiva), `mudar_status_chamado` recriada (cancelar cancela em cascata os dependentes não concluídos, evento `cancelada_cascata`; retorno `cancelados_em_cascata`), CHECK de `tarefa_mensagens.evento` com `cancelada_cascata` | **pendente**: logo antes do deploy da auditoria (`docs/deploy-auditoria.md`) |
+| 022 | `022_seguranca.sql` | segurança: `tentativas_acesso`, `eventos_seguranca`, `usuario_mfa_codigos`, `usuarios.mfa_*` e 6 funções (limite de tentativas, atividade recente, duas etapas) | aplicada (27/12/2026), antes do deploy (`docs/deploy-seguranca.md`) |
 
 Depois do deploy: `supabase/sql/pos-deploy-rls.sql` (liga o RLS sem policies) e, conferida a 008 no ar,
 `supabase/sql/pos-deploy-localidades-filhas.sql` (apaga a tabela `localidades_filhas`, irreversível). Depois do backfill da

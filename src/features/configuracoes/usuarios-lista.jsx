@@ -1,5 +1,5 @@
 import { useState } from 'react';
-import { MoreHorizontal, RotateCw, ShieldCheck, Trash2, UserPlus, UserRound } from 'lucide-react';
+import { MoreHorizontal, RotateCw, ShieldCheck, ShieldOff, Trash2, UserPlus, UserRound } from 'lucide-react';
 import { toast } from 'sonner';
 import {
   AlertDialog,
@@ -22,7 +22,12 @@ import {
   DropdownMenuTrigger,
 } from '@/components/ui/dropdown-menu';
 import { Skeleton } from '@/components/ui/skeleton';
-import { useAtualizarUsuario, useReenviarConviteUsuario, useRemoverUsuario } from '@/features/usuarios/mutations';
+import {
+  useAtualizarUsuario,
+  useDesligarMfaUsuario,
+  useReenviarConviteUsuario,
+  useRemoverUsuario,
+} from '@/features/usuarios/mutations';
 import { useUsuarios } from '@/features/usuarios/queries';
 import { iniciais, tempoRelativo } from '@/features/usuarios/regras';
 import { useI18n } from '@/i18n';
@@ -41,7 +46,7 @@ export function PerfilBadge({ perfil }) {
   );
 }
 
-function Linha({ usuario, clienteUuid, onRemover }) {
+function Linha({ usuario, clienteUuid, onRemover, onDesligarMfa }) {
   const { t, locale } = useI18n();
   const u = (chave, vars) => t(`configuracoes.usuarios.${chave}`, vars);
   const nome = usuario.nome || usuario.email;
@@ -52,6 +57,8 @@ function Linha({ usuario, clienteUuid, onRemover }) {
   // Proprietário e a própria pessoa: perfil fixo e sem remover (o servidor também recusa).
   const travado = usuario.dono || usuario.voce;
   const motivo = usuario.dono ? u('motivoDono') : u('motivoVoce');
+  // 022: o proprietário só é desligado pela Administradora (nos clientes dela); a própria pessoa usa a aba Segurança.
+  const podeDesligarMfa = usuario.mfaAtiva && !usuario.voce && (!usuario.dono || Boolean(clienteUuid));
   const outroPerfil = usuario.perfil === 'admin' ? 'analista' : 'admin';
 
   const clicarReenviar = async () => {
@@ -92,6 +99,16 @@ function Linha({ usuario, clienteUuid, onRemover }) {
           {usuario.dono && (
             <Badge variant="outline" className="border-primary/40 font-normal text-primary">
               {u('proprietario')}
+            </Badge>
+          )}
+          {usuario.mfaAtiva && (
+            <Badge
+              variant="outline"
+              className="border-emerald-600/40 font-normal text-emerald-800 dark:text-emerald-300"
+              title={u('mfaSeloAjuda')}
+            >
+              <ShieldCheck aria-hidden="true" />
+              {u('mfaSelo')}
             </Badge>
           )}
           {pendente && <StatusCliente status={usuario.status} />}
@@ -147,6 +164,12 @@ function Linha({ usuario, clienteUuid, onRemover }) {
                 : t('configuracoes.clientes.reenviarConvite')}
             </DropdownMenuItem>
           )}
+          {podeDesligarMfa && (
+            <DropdownMenuItem onSelect={() => onDesligarMfa(usuario)}>
+              <ShieldOff aria-hidden="true" />
+              {u('mfaDesligar')}
+            </DropdownMenuItem>
+          )}
           <DropdownMenuSeparator />
           <DropdownMenuItem variant="destructive" disabled={travado} onSelect={() => onRemover(usuario)}>
             <Trash2 aria-hidden="true" />
@@ -158,30 +181,30 @@ function Linha({ usuario, clienteUuid, onRemover }) {
   );
 }
 
-function RemoverDialog({ usuario, clienteUuid, onOpenChange }) {
+/** Confirmação de uma ação sobre `usuario` (null = fechado). `textos` = prefixo das chaves; `acao` = o rótulo do botão. */
+function ConfirmarDialog({ usuario, textos, acao, executar, isPending, erroPadrao, onFechar }) {
   const { t } = useI18n();
   const u = (chave, vars) => t(`configuracoes.usuarios.${chave}`, vars);
-  const { mutateAsync: remover, isPending } = useRemoverUsuario(clienteUuid);
   const nome = usuario?.nome || usuario?.email || '';
 
   const confirmar = async (event) => {
-    event.preventDefault(); // mantém o diálogo aberto enquanto remove
+    event.preventDefault(); // mantém o diálogo aberto enquanto o servidor responde
     if (!usuario || isPending) return;
     try {
-      const r = await remover(usuario.id);
+      const r = await executar(usuario.id);
       toast.success(r.message);
-      onOpenChange(false);
+      onFechar();
     } catch (err) {
-      toast.error(err.message || u('erros.remover'));
+      toast.error(err.message || u(erroPadrao));
     }
   };
 
   return (
-    <AlertDialog open={Boolean(usuario)} onOpenChange={onOpenChange}>
+    <AlertDialog open={Boolean(usuario)} onOpenChange={(aberto) => !aberto && onFechar()}>
       <AlertDialogContent>
         <AlertDialogHeader>
-          <AlertDialogTitle>{u('removerTitulo', { nome })}</AlertDialogTitle>
-          <AlertDialogDescription>{u('removerTexto', { nome })}</AlertDialogDescription>
+          <AlertDialogTitle>{u(`${textos}Titulo`, { nome })}</AlertDialogTitle>
+          <AlertDialogDescription>{u(`${textos}Texto`, { nome })}</AlertDialogDescription>
         </AlertDialogHeader>
         <AlertDialogFooter>
           <AlertDialogCancel className="h-11 sm:h-10" disabled={isPending}>
@@ -192,7 +215,7 @@ function RemoverDialog({ usuario, clienteUuid, onOpenChange }) {
             onClick={confirmar}
             disabled={isPending}
           >
-            {u('remover')}
+            {u(acao)}
           </AlertDialogAction>
         </AlertDialogFooter>
       </AlertDialogContent>
@@ -210,6 +233,9 @@ export function UsuariosLista({ clienteUuid, descricao }) {
   const { data, isPending, isError, refetch } = useUsuarios(clienteUuid);
   const [adicionando, setAdicionando] = useState(false);
   const [removendo, setRemovendo] = useState(null);
+  const [desligandoMfa, setDesligandoMfa] = useState(null);
+  const remover = useRemoverUsuario(clienteUuid);
+  const desligarMfa = useDesligarMfaUsuario(clienteUuid);
 
   const criado = (r) => {
     setAdicionando(false);
@@ -250,7 +276,13 @@ export function UsuariosLista({ clienteUuid, descricao }) {
       ) : (
         <ul className="divide-y rounded-lg border" aria-label={u('lista')}>
           {data.map((usuario) => (
-            <Linha key={usuario.id} usuario={usuario} clienteUuid={clienteUuid} onRemover={setRemovendo} />
+            <Linha
+              key={usuario.id}
+              usuario={usuario}
+              clienteUuid={clienteUuid}
+              onRemover={setRemovendo}
+              onDesligarMfa={setDesligandoMfa}
+            />
           ))}
         </ul>
       )}
@@ -261,7 +293,24 @@ export function UsuariosLista({ clienteUuid, descricao }) {
         onOpenChange={setAdicionando}
         onCriado={criado}
       />
-      <RemoverDialog usuario={removendo} clienteUuid={clienteUuid} onOpenChange={(o) => !o && setRemovendo(null)} />
+      <ConfirmarDialog
+        usuario={removendo}
+        textos="remover"
+        acao="remover"
+        executar={remover.mutateAsync}
+        isPending={remover.isPending}
+        erroPadrao="erros.remover"
+        onFechar={() => setRemovendo(null)}
+      />
+      <ConfirmarDialog
+        usuario={desligandoMfa}
+        textos="mfaDesligar"
+        acao="mfaDesligarAcao"
+        executar={desligarMfa.mutateAsync}
+        isPending={desligarMfa.isPending}
+        erroPadrao="erros.desligarMfa"
+        onFechar={() => setDesligandoMfa(null)}
+      />
     </div>
   );
 }

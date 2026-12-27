@@ -7,17 +7,22 @@ import { useI18n } from '@/i18n';
 import { Button } from '@/components/ui/button';
 import { Sheet, SheetContent, SheetDescription, SheetTitle } from '@/components/ui/sheet';
 import { Tooltip, TooltipContent, TooltipTrigger } from '@/components/ui/tooltip';
+import { precisaAtivarMfa } from '@/lib/mfa';
 import { cn } from '@/lib/utils';
 import { Logo } from '@/components/brand/logo';
 import '@/i18n/textos-app';
 import { PageContainer, PageHeader } from './page-header';
 import { navItemsFor } from './nav-items';
 import { ContaInativa, FaixaTeste, PrimeirosPassos } from './conta-avisos';
+import { PontoPendente } from './ponto-pendente';
 import { PrimeiroAcessoNome } from './primeiro-acesso-nome';
 
-// Conta inativa (013): só as Preferências continuam; carregadas só quando abertas nesse estado.
+// Conta inativa (013): só as Preferências e a Segurança (a senha) continuam; carregadas só quando abertas nesse estado.
 const PreferenciasTab = lazy(() =>
   import('@/features/configuracoes/preferencias-tab').then((m) => ({ default: m.PreferenciasTab }))
+);
+const SegurancaTab = lazy(() =>
+  import('@/features/configuracoes/seguranca-tab').then((m) => ({ default: m.SegurancaTab }))
 );
 
 /** Menu com a conta inativa: só Preferências (e Sair, no rodapé). */
@@ -29,7 +34,10 @@ function PreferenciasContaInativa() {
     <PageContainer size="md">
       <PageHeader title={t('app.nav.itens.preferencias')} />
       <Suspense fallback={null}>
-        <PreferenciasTab />
+        <div className="grid gap-4">
+          <PreferenciasTab />
+          <SegurancaTab />
+        </div>
       </Suspense>
     </PageContainer>
   );
@@ -66,7 +74,8 @@ function railClasses(mode, collapsed) {
   };
 }
 
-function NavItem({ item, classes, onNavigate }) {
+/** `pendente`: bolinha âmbar no ícone (aparece também com o menu recolhido) e o motivo no tooltip. */
+function NavItem({ item, classes, pendente = false, onNavigate }) {
   const { t } = useI18n();
   const label = t(`app.nav.itens.${item.chave}`);
   const Icon = item.icon;
@@ -89,19 +98,24 @@ function NavItem({ item, classes, onNavigate }) {
               classes.iconOnly
             )}
           >
-            <Icon className={cn('size-5 shrink-0', isActive && 'text-sidebar-primary')} aria-hidden="true" />
+            <span className="relative shrink-0">
+              <Icon className={cn('size-5', isActive && 'text-sidebar-primary')} aria-hidden="true" />
+              {pendente && <PontoPendente className="absolute -top-0.5 -right-0.5 ring-2 ring-sidebar" />}
+            </span>
             <span className={cn('truncate', classes.label)}>{label}</span>
           </Link>
         </TooltipTrigger>
-        <TooltipContent side="right" className={classes.tooltip}>
+        {/* Com pendência, o tooltip aparece também com o menu aberto (menos na gaveta do celular). */}
+        <TooltipContent side="right" className={pendente && classes.tooltip !== 'hidden' ? '' : classes.tooltip}>
           {label}
+          {pendente && <span className="block">{t('app.nav.mfaPendente')}</span>}
         </TooltipContent>
       </Tooltip>
     </li>
   );
 }
 
-function SidebarNav({ mode, collapsed = false, inativa = false, onToggleCollapsed, onNavigate }) {
+function SidebarNav({ mode, collapsed = false, inativa = false, mfaPendente = false, onToggleCollapsed, onNavigate }) {
   const { role, logout } = useAuth();
   const { t } = useI18n();
   const classes = railClasses(mode, collapsed);
@@ -126,7 +140,13 @@ function SidebarNav({ mode, collapsed = false, inativa = false, onToggleCollapse
       <nav aria-label={t('app.nav.principal')} className="flex-1 overflow-y-auto px-3">
         <ul className="flex flex-col gap-1">
           {items.map((item) => (
-            <NavItem key={item.to} item={item} classes={classes} onNavigate={onNavigate} />
+            <NavItem
+              key={item.to}
+              item={item}
+              classes={classes}
+              pendente={mfaPendente && item.to === '/configuracoes'}
+              onNavigate={onNavigate}
+            />
           ))}
         </ul>
       </nav>
@@ -252,6 +272,9 @@ export function AppShell() {
   const conta = me.data ? (contaDoServidor ?? null) : contaDaSessao;
   const inativa = conta?.estado === 'expirada';
 
+  // Verificação em duas etapas desligada (022): bolinha em Configurações até a pessoa ligar.
+  const mfaPendente = precisaAtivarMfa(me.data);
+
   // Primeiro acesso sem nome (usuários migrados): pede o nome antes de seguir.
   const semNome = Boolean(usuarioDoServidor) && !usuarioDoServidor.nome;
 
@@ -299,7 +322,12 @@ export function AppShell() {
         <SheetContent side="left" className="w-72 max-w-[85vw] gap-0 p-0 md:hidden">
           <SheetTitle className="sr-only">{t('app.nav.menu')}</SheetTitle>
           <SheetDescription className="sr-only">{t('app.nav.menuDescricao')}</SheetDescription>
-          <SidebarNav mode="sheet" inativa={inativa} onNavigate={() => setMobileOpen(false)} />
+          <SidebarNav
+            mode="sheet"
+            inativa={inativa}
+            mfaPendente={mfaPendente}
+            onNavigate={() => setMobileOpen(false)}
+          />
         </SheetContent>
       </Sheet>
 
@@ -315,6 +343,7 @@ export function AppShell() {
           mode="rail"
           collapsed={collapsed}
           inativa={inativa}
+          mfaPendente={mfaPendente}
           onToggleCollapsed={() => setCollapsed((c) => !c)}
         />
       </aside>

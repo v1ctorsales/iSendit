@@ -472,3 +472,19 @@ valendo para eles.
 | CHECK `tarefa_mensagens_evento_check` (recriado, `not valid` + `validate`) | `evento in ('cancelada', 'cancelada_cascata', 'religada', 'desbloqueada')`, só com `tipo = 'dependencia'` | |
 | `dependentes_em_cascata(p_tarefa bigint) → table (id bigint, numero integer, nome text, type text, status text, via bigint)` (nova, `stable`) | CTE recursiva sobre `tarefa_dependencias`: os dependentes diretos e indiretos de `p_tarefa` que estão `aberto`/`em_andamento`/`aguardando_cliente` (concluído e cancelado param a cadeia), sem repetição (`union`). `via` = o chamado da cadeia (ou `p_tarefa`) do qual cada um depende direto; o de menor `numero` se forem vários. Ordem por `numero`. Usada pelo `tasks.get` (`cascata`) e pelo cancelamento | |
 | `mudar_status_chamado` (recriada a partir da 018, mesma assinatura) | o bloco "cancelado → dependentes em `aguardando_cliente`" saiu. Com `cancelado` e o status mudando: trava os chamados de `dependentes_em_cascata` em ordem de `id` (`for update`), e cada um ainda aberto vira `cancelado`, perde os objetos `origem 'tarefa'` dele na Administradora, ganha **um** evento `'dependencia'`/`'cancelada_cascata'` (`automatico`, `dependencia_tarefa_id` = `via`, autor = quem cancelou, sem texto) e a conversa fica nova para o outro lado (`ultima_msg_papel`/`lida_<papel>_em` de quem cancelou). Retorno ganha `cancelados_em_cascata: [{ id, numero, nome, type, status_anterior, via, via_numero, via_nome, responsavel_usuario, empresa_origem_uuid, empresa_destino_uuid }]`; `afetados` continua, sempre `[]` | `IS404`, `IS409`, `IS422` |
+
+## Migration 022 `seguranca` (aplicada em 27/12/2026)
+
+Roteiro em `docs/deploy-seguranca.md`. Só aditiva. Vale para as duas fases da segurança.
+
+- `usuarios`: `mfa_segredo` (text null, **cifrado**, CHECK `like 'enc:v%'`), `mfa_ativado_em` (timestamptz null = desligada; CHECK:
+  ativa exige segredo) e `mfa_ultimo_passo` (bigint null, o último intervalo de 30 s aceito).
+- `usuario_mfa_codigos`: `usuario_id` → `usuarios` cascade, `codigo_hash` (SHA-256 em hex), `usado_em`; unique
+  `(usuario_id, codigo_hash)`.
+- `tentativas_acesso`: `chave` (PK; HMAC de e-mail/IP ou id do usuário, nunca em claro), `total`, `expira_em` (janela fixa).
+- `eventos_seguranca`: `usuario_id` → `usuarios` cascade, `tipo` (CHECK: `login`, `senha_alterada`, `senha_redefinida`,
+  `sessoes_encerradas` e os `mfa_*`), `navegador` (até 60), `pais` (2 letras), `created_at`. Sem IP. 90 dias. Índice
+  `(usuario_id, id desc)`.
+- As 3 tabelas com RLS ligado e sem policies.
+- Funções (`security invoker`, execute só para `service_role`): `registrar_tentativas(jsonb)`, `liberar_tentativas(text[], text[])`,
+  `registrar_evento_seguranca(uuid, text, text, text)`, `mfa_ativar`, `mfa_desativar`, `mfa_trocar_codigos`.

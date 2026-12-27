@@ -159,7 +159,7 @@ PageLogin → POST /api/account {type:'login', username, password}
 Toda ação autenticada → defineEndpoint → carregarSessao (RPC sessao_usuario): papel, pai e perfil do BANCO
   (removido, pendente, outra empresa ou sessao_versao diferente = 401; perfil fora de `perfis` = 403 perfil, o front só avisa)
 AppShell → useMe → usuario sem nome (migrado) → Dialog "Como devemos chamar você?" → updateMeusDados
-Preferências > Minha conta → Trocar senha → changePassword → sessao_versao + 1 (outras sessões caem) ← token novo
+Segurança > Senha → Trocar senha → changePassword → sessao_versao + 1 (outras sessões caem) ← token novo
 ```
 
 ## 16. Admin convida um usuário (da própria empresa ou de um cliente)
@@ -396,4 +396,37 @@ Select de status → Cancelado → diálogo (Administradora: com comentário; Ad
      (ou a Administradora com email_tarefas), sem repetir endereço
 Conversa do cascateado: "Cancelado automaticamente porque o chamado #10 (objeto X), do qual este dependia, foi cancelado."
 Concluídos e já cancelados não mudam nem propagam. Reabrir o objeto não reabre nada.
+```
+
+## 31. Segurança da conta (migration 022)
+```
+Login → limitesDoLogin (HMAC do e-mail e do IP) → registrar_tentativas ANTES do bcrypt
+  estourou → 429 muitas_tentativas { segundos } (mesmo com a senha certa; igual para conta que não existe)
+  acertou → liberar_tentativas (zera as da pessoa, devolve 1 na do IP) → evento 'login' (segundo plano) → sessão
+Configurações > Segurança (?aba=seguranca; todos os papéis e perfis; com a conta inativa, abaixo das Preferências)
+  Senha → Trocar senha → changePassword (senha atual: 10 erros em 15 min; nova: 8+ e um caractere especial)
+    → outras sessões caem → evento 'senha_alterada' + e-mail "Sua senha do iSendIt foi alterada"
+    ← token novo → trocarToken ANTES de invalidar a atividade (com o antigo, 401 deslogaria)
+  Sessões → Sair dos outros dispositivos → AlertDialog → encerrarOutrasSessoes → sessao_versao + 1 ← token novo
+  Atividade recente → atividadeSeguranca (10 últimos da própria pessoa; 90 dias)
+Esqueci a senha → link → setNewPassword → evento 'senha_redefinida' + o mesmo e-mail
+Convite aceito → evento 'login' (sem e-mail)
+```
+
+## 32. Verificação em duas etapas (migration 022)
+```
+Notificação: me.usuario.mfa.ativa = false → bolinha âmbar em Configurações (menu, recolhido, gaveta) e na aba Segurança;
+  não dá para dispensar, some só ao ativar
+Ativar: Segurança > Ativar → (1) senha → mfaIniciar ← { segredo, otpauth } (segredo pendente, cifrado)
+  → (2) QR desenhado no navegador (ou o segredo digitado, ou o link otpauth:// no celular) + código do app → mfaConfirmar
+     → mfa_ativar (só se o segredo ainda é o lido) ← { codigos, token } → trocarToken ANTES de invalidar o me
+  → (3) 10 códigos de recuperação: Copiar / Baixar .txt → "Guardei os códigos" → Concluir (não fecha antes)
+  outras sessões caem; evento e e-mail
+Login: login ← { mfa: true, desafio } (5 min; só no estado da página) → código do app (envia sozinho com 6 dígitos) ou de
+  recuperação → loginMfa ← resposta do login → sessão
+  código errado ou já usado: erro no campo · desafio vencido: volta para a senha com o aviso · 6º erro: 429 por 15 min
+Desativar / Gerar novos códigos: senha + código
+Perdeu o celular e os códigos: Admin → Usuários (ou Clientes > Acesso) → menu da pessoa → "Desligar verificação em duas
+  etapas" → mfaResetUsuario → sessões caem, e-mail para a pessoa. Proprietário da Administradora: npm run cripto -- desativar-mfa
+Redefinir a senha pelo e-mail NÃO desliga: o código continua sendo pedido
 ```

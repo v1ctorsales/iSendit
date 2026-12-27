@@ -1,8 +1,9 @@
 import { useEffect } from 'react';
 import { useSearchParams } from 'react-router-dom';
-import { Info, SlidersHorizontal, UserCog, Users } from 'lucide-react';
+import { Info, ShieldCheck, SlidersHorizontal, UserCog, Users } from 'lucide-react';
 import { useAuth } from '@/contexts/AuthContext';
 import { PageContainer, PageHeader } from '@/components/layout/page-header';
+import { PontoPendente } from '@/components/layout/ponto-pendente';
 import { Card, CardContent, CardHeader } from '@/components/ui/card';
 import { Label } from '@/components/ui/label';
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from '@/components/ui/select';
@@ -11,8 +12,10 @@ import { Tabs, TabsContent, TabsList, TabsTrigger } from '@/components/ui/tabs';
 import { useMe } from '@/features/conta/queries';
 import { useLocalidades } from '@/features/rede/hooks';
 import { useI18n } from '@/i18n';
+import { precisaAtivarMfa } from '@/lib/mfa';
 import { InformacoesTab } from './informacoes-tab';
 import { PreferenciasTab } from './preferencias-tab';
+import { SegurancaTab } from './seguranca-tab';
 import { ClientesTab } from './clientes-tab';
 import { UsuariosLista } from './usuarios-lista';
 import { ehLinkAntigo, traduzirLinkAntigo } from './links-antigos';
@@ -22,11 +25,12 @@ const UsuariosTab = () => <UsuariosLista />;
 
 /**
  * Abas (rótulo em configuracoes.abas.<value>). `roles` = papéis da empresa que veem e `admin` = só o perfil Admin
- * (migration 012; sem as chaves = todos). O Analista vê Informações e Preferências.
+ * (migration 012; sem as chaves = todos). O Analista vê Informações, Preferências e Segurança.
  */
 const ABAS = [
   { value: 'informacoes', icon: Info, Component: InformacoesTab },
   { value: 'preferencias', icon: SlidersHorizontal, Component: PreferenciasTab },
+  { value: 'seguranca', icon: ShieldCheck, Component: SegurancaTab },
   { value: 'usuarios', icon: UserCog, Component: UsuariosTab, admin: true },
   // As localidades são configuradas dentro da aba Clientes (painel do cliente → Configurar).
   { value: 'clientes', icon: Users, Component: ClientesTab, roles: ['pai'], admin: true },
@@ -78,6 +82,7 @@ export function ConfiguracoesPage() {
   const { role, isAdmin } = useAuth();
   const { t } = useI18n();
   const [params, setParams] = useSearchParams();
+  const mfaPendente = precisaAtivarMfa(useMe().data);
   const abas = ABAS.filter((a) => (!a.roles || a.roles.includes(role)) && (!a.admin || isAdmin));
 
   // Aba na URL (?aba=) para o refresh manter. Aba desconhecida ou sem permissão → Informações.
@@ -85,6 +90,8 @@ export function ConfiguracoesPage() {
   const pedida = params.get('aba');
   const linkAntigo = role === 'pai' && isAdmin && ehLinkAntigo(pedida);
   const ativa = linkAntigo ? 'clientes' : abas.some((a) => a.value === pedida) ? pedida : abas[0].value;
+
+  const IconeDaAtiva = abas.find((a) => a.value === ativa).icon;
 
   const setAba = (value) =>
     // Trocar de aba descarta os filtros e o painel da aba anterior (?filha=, ?busca=, ?status=, ?localidade=, ?cliente=).
@@ -107,13 +114,19 @@ export function ConfiguracoesPage() {
               </Label>
               <Select value={ativa} onValueChange={setAba}>
                 <SelectTrigger id="cfg-aba" className="h-10 w-full">
-                  <SelectValue />
+                  {/* A bolinha aparece com o Select fechado, qualquer que seja a aba aberta. */}
+                  <SelectValue>
+                    <IconeDaAtiva aria-hidden="true" />
+                    {t(`configuracoes.abas.${ativa}`)}
+                    {mfaPendente && <PontoPendente />}
+                  </SelectValue>
                 </SelectTrigger>
                 <SelectContent position="popper">
                   {abas.map(({ value, icon: Icon }) => (
                     <SelectItem key={value} value={value}>
                       <Icon aria-hidden="true" />
                       {t(`configuracoes.abas.${value}`)}
+                      {mfaPendente && value === 'seguranca' && <PontoPendente />}
                     </SelectItem>
                   ))}
                 </SelectContent>
@@ -126,6 +139,7 @@ export function ConfiguracoesPage() {
                 <TabsTrigger key={value} value={value} className="px-3">
                   <Icon aria-hidden="true" />
                   {t(`configuracoes.abas.${value}`)}
+                  {mfaPendente && value === 'seguranca' && <PontoPendente />}
                 </TabsTrigger>
               ))}
             </TabsList>

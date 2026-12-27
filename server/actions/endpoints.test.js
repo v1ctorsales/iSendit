@@ -592,7 +592,7 @@ describe('account', () => {
   it('setNewPassword valida o tamanho no servidor', async () => {
     const reset = assinarReset({ uuid: PAI_A, senhaHash: HASH });
     const r = await chamar(account, { body: { type: 'setNewPassword', token: reset, newPassword: '123' } });
-    expect(r).toMatchObject({ status: 400, body: { message: 'A senha deve ter pelo menos 6 caracteres.' } });
+    expect(r).toMatchObject({ status: 400, body: { message: 'A senha deve ter pelo menos 8 caracteres.' } });
   });
 });
 

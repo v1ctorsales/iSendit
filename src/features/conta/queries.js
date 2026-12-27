@@ -10,7 +10,8 @@ const CINCO_MINUTOS = 5 * 60_000;
 /**
  * account/me normalizado: { propria: { nome, email }, usuario, filhas: [], pai: { nome, email } | null, idioma,
  * emailMensagens, emailTarefas, localidades }.
- * - `usuario` (012): a pessoa logada, { id, nome, email, perfil, dono } (null num servidor de antes da 012).
+ * - `usuario` (012): a pessoa logada, { id, nome, email, perfil, dono, mfa } (null num servidor de antes da 012).
+ *   `mfa` (022): verificação em duas etapas, { ativa, ativadaEm, codigosRestantes } (null num servidor de antes dela).
  * - `filhas` (Pai): [{ uuid, nome, email, status, localidades: número de localidades, usuarios: número de usuários }].
  * - `idioma`, `emailMensagens`, `emailTarefas`: preferências da PESSOA (desde a 012).
  * - `localidades` (Filha): nomes das localidades dela; [] para a Pai.
@@ -29,6 +30,13 @@ function normalizar(data) {
           email: data.usuario.email,
           perfil: data.usuario.perfil,
           dono: data.usuario.dono === true,
+          mfa: data.usuario.mfa
+            ? {
+                ativa: data.usuario.mfa.ativa === true,
+                ativadaEm: data.usuario.mfa.ativadaEm ?? null,
+                codigosRestantes: Number(data.usuario.mfa.codigosRestantes) || 0,
+              }
+            : null,
         }
       : null,
     filhas: Array.isArray(data?.filhas)
@@ -61,6 +69,22 @@ export function useMe() {
     queryFn: ({ signal }) => api('account', 'me', {}, { fallback: 'app.erros.buscarEmpresa', signal }).then(normalizar),
     enabled: Boolean(uuid),
     staleTime: CINCO_MINUTOS,
+  });
+}
+
+/**
+ * Atividade recente da própria pessoa (account/atividadeSeguranca, 022): até 10, da mais nova para a mais velha,
+ * [{ id, tipo, navegador, pais, em }].
+ */
+export function useAtividadeSeguranca() {
+  const { uuid } = useAuth();
+  return useQuery({
+    queryKey: chaves.atividade(uuid),
+    queryFn: ({ signal }) =>
+      api('account', 'atividadeSeguranca', {}, { fallback: 'app.erros.buscarAtividade', signal }).then((data) =>
+        Array.isArray(data) ? data : []
+      ),
+    enabled: Boolean(uuid),
   });
 }
 

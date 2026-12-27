@@ -5,10 +5,8 @@ import { Button } from '@/components/ui/button';
 import { Input } from '@/components/ui/input';
 import { Label } from '@/components/ui/label';
 import { useI18n } from '@/i18n';
+import { SENHA_ESPECIAL, SENHA_MIN } from '@/lib/senha';
 import { cn } from '@/lib/utils';
-
-/** Mesmo mínimo do servidor (server/actions/conta-comum.js, SENHA_MIN). */
-export const SENHA_MIN = 6;
 
 function Regra({ ok, children }) {
   const { t } = useI18n();
@@ -44,12 +42,14 @@ export function NovaSenhaForm({
   const [isSubmitting, setIsSubmitting] = useState(false);
 
   const temTamanho = password.length >= SENHA_MIN;
+  const temEspecial = SENHA_ESPECIAL.test(password);
   const saoIguais = password.length > 0 && password === confirmPassword;
-  const podeEnviar = temTamanho && saoIguais && extrasValidos && !isSubmitting;
+  const podeEnviar = temTamanho && temEspecial && saoIguais && extrasValidos && !isSubmitting;
 
   const handleSubmit = async (e) => {
     e.preventDefault();
     if (!temTamanho) return toast.error(r('erroTamanho', { n: SENHA_MIN }));
+    if (!temEspecial) return toast.error(r('erroEspecial'));
     if (!saoIguais) return toast.error(r('erroIguais'));
     setIsSubmitting(true);
     try {
@@ -95,6 +95,7 @@ export function NovaSenhaForm({
 
       <ul id={`${idPrefix}-regras`} aria-live="polite" className="space-y-1.5 rounded-md bg-muted p-3">
         <Regra ok={temTamanho}>{r('regraTamanho', { n: SENHA_MIN })}</Regra>
+        <Regra ok={temEspecial}>{r('regraEspecial')}</Regra>
         <Regra ok={saoIguais}>{r('regraIguais')}</Regra>
       </ul>
 

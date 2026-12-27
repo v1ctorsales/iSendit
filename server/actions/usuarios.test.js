@@ -175,7 +175,18 @@ describe('perfis por ação', () => {
     localidades: ['list', 'inventarioStatus'],
     interfaces: ['list'],
     objetos: ['list'],
-    account: ['me', 'updatePreferencias', 'updateMeusDados', 'changePassword'],
+    account: [
+      'me',
+      'updatePreferencias',
+      'updateMeusDados',
+      'changePassword',
+      'encerrarOutrasSessoes',
+      'atividadeSeguranca',
+      'mfaIniciar',
+      'mfaConfirmar',
+      'mfaDesativar',
+      'mfaNovosCodigos',
+    ],
   };
   // Exceções por papel (014): o cliente só muda status com o perfil Admin; na Administradora, Admin e Analista.
   const POR_PAPEL = {
@@ -186,7 +197,18 @@ describe('perfis por ação', () => {
   };
   // 013: ações que funcionam com a conta da Administradora expirada (todas as outras = 403 conta_inativa).
   const CONTA_INATIVA = {
-    account: ['me', 'updatePreferencias', 'updateMeusDados', 'changePassword'],
+    account: [
+      'me',
+      'updatePreferencias',
+      'updateMeusDados',
+      'changePassword',
+      'encerrarOutrasSessoes',
+      'atividadeSeguranca',
+      'mfaIniciar',
+      'mfaConfirmar',
+      'mfaDesativar',
+      'mfaNovosCodigos',
+    ],
   };
   const ENDPOINTS = {
     account: accountActions,

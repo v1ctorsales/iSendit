@@ -1,22 +1,9 @@
 import { useId, useState } from 'react';
-import {
-  Bell,
-  KeyRound,
-  Languages,
-  Loader2,
-  Monitor,
-  Moon,
-  Save,
-  SlidersHorizontal,
-  Sun,
-  UserRound,
-} from 'lucide-react';
+import { Bell, Languages, Loader2, Monitor, Moon, Save, SlidersHorizontal, Sun, UserRound } from 'lucide-react';
 import { toast } from 'sonner';
-import { NovaSenhaForm } from '@/components/auth/nova-senha-form';
 import { useTheme } from '@/components/theme-provider';
 import { FormSection } from '@/components/forms/form-layout';
 import { Button } from '@/components/ui/button';
-import { Dialog, DialogContent, DialogDescription, DialogHeader, DialogTitle } from '@/components/ui/dialog';
 import { Input } from '@/components/ui/input';
 import { Label } from '@/components/ui/label';
 import { Switch } from '@/components/ui/switch';
@@ -28,7 +15,6 @@ import {
   useAtualizarEmailTarefas,
   useAtualizarMeusDados,
   useAtualizarPreferencias,
-  useTrocarSenha,
 } from '@/features/conta/mutations';
 import { useMe } from '@/features/conta/queries';
 import { MAX_NOME_USUARIO } from '@/features/usuarios/regras';
@@ -186,84 +172,7 @@ function NotificacoesPreferencia() {
   );
 }
 
-/** "Trocar senha" (Dialog): senha atual, nova e confirmar. Sucesso: o token salvo vira o novo. */
-function TrocarSenhaDialog({ open, onOpenChange }) {
-  const { t } = useI18n();
-  const m = (chave) => t(`configuracoes.minhaConta.${chave}`);
-  const base = useId();
-  const [atual, setAtual] = useState('');
-  const [erro, setErro] = useState('');
-  const { mutateAsync: trocar } = useTrocarSenha();
-
-  // Cada abertura começa limpa.
-  const [abertoAntes, setAbertoAntes] = useState(open);
-  if (open !== abertoAntes) {
-    setAbertoAntes(open);
-    if (open) {
-      setAtual('');
-      setErro('');
-    }
-  }
-
-  const enviar = async (novaSenha) => {
-    try {
-      const r = await trocar({ senhaAtual: atual, novaSenha });
-      toast.success(r?.message || m('senhaAlterada'));
-      onOpenChange(false);
-    } catch (err) {
-      setErro(err.message || t('app.erros.trocarSenha'));
-      throw err;
-    }
-  };
-
-  return (
-    <Dialog open={open} onOpenChange={onOpenChange}>
-      <DialogContent className="max-h-[calc(100dvh-2rem)] overflow-y-auto sm:max-w-md">
-        <DialogHeader>
-          <DialogTitle>{m('trocarSenha')}</DialogTitle>
-          <DialogDescription>{m('trocarSenhaDescricao')}</DialogDescription>
-        </DialogHeader>
-        {open && (
-          <NovaSenhaForm
-            idPrefix={`${base}-trocar`}
-            focarSenha={false}
-            extrasValidos={atual.length > 0}
-            onSubmit={enviar}
-            rotuloEnviar={m('trocarSenha')}
-            rotuloEnviando={t('configuracoes.preferencias.salvando')}
-            antes={
-              <div className="space-y-2">
-                <Label htmlFor={`${base}-atual`}>{m('senhaAtual')}</Label>
-                <Input
-                  id={`${base}-atual`}
-                  type="password"
-                  autoComplete="current-password"
-                  className="h-10"
-                  value={atual}
-                  onChange={(e) => {
-                    setAtual(e.target.value);
-                    setErro('');
-                  }}
-                  autoFocus
-                  required
-                  aria-invalid={Boolean(erro) || undefined}
-                  aria-describedby={erro ? `${base}-atual-erro` : undefined}
-                />
-                {erro && (
-                  <p id={`${base}-atual-erro`} role="alert" className="text-xs font-medium text-destructive">
-                    {erro}
-                  </p>
-                )}
-              </div>
-            }
-          />
-        )}
-      </DialogContent>
-    </Dialog>
-  );
-}
-
-/** Minha conta (012): nome (editável), e-mail (só leitura), perfil e Trocar senha. */
+/** Minha conta (012): nome (editável), e-mail (só leitura) e perfil. A senha fica na aba Segurança. */
 function MinhaConta() {
   const { t } = useI18n();
   const m = (chave, vars) => t(`configuracoes.minhaConta.${chave}`, vars);
@@ -271,7 +180,6 @@ function MinhaConta() {
   const { data: me } = useMe();
   const usuario = me?.usuario;
   const [nome, setNome] = useState(null);
-  const [trocando, setTrocando] = useState(false);
   const [erro, setErro] = useState('');
   const salvar = useAtualizarMeusDados();
   const valor = nome ?? usuario?.nome ?? '';
@@ -339,17 +247,6 @@ function MinhaConta() {
           </dd>
         </div>
       </dl>
-
-      <Button
-        type="button"
-        variant="outline"
-        className="h-11 justify-self-start sm:h-10"
-        onClick={() => setTrocando(true)}
-      >
-        <KeyRound aria-hidden="true" />
-        {m('trocarSenha')}
-      </Button>
-      <TrocarSenhaDialog open={trocando} onOpenChange={setTrocando} />
     </div>
   );
 }

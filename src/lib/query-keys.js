@@ -24,6 +24,8 @@ export const chaves = {
   convite: (token) => ['publico', 'convite', token],
   regiao: () => ['publico', 'regiao'],
   me: (uuid) => [...raiz(uuid), 'me'],
+  // Atividade recente da própria pessoa (account/atividadeSeguranca, 022).
+  atividade: (uuid) => [...raiz(uuid), 'atividade'],
   // Clientes da Administradora (account/listClientes).
   clientes: (uuid) => [...raiz(uuid), 'clientes'],
   // Usuários (account/listUsuarios): 'propria' = os da empresa logada; senão o uuid do cliente (Administradora).

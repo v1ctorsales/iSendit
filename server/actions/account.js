@@ -1,15 +1,20 @@
 import bcrypt from 'bcryptjs';
 import { z } from 'zod';
-import { assinarReset, papelDe, verificarTokenSenha } from '../auth.js';
+import { assinarDesafio, assinarReset, papelDe, verificarTokenSenha } from '../auth.js';
 import { reenviarConvitePorEsqueci } from '../convites.js';
+import { avisarSeguranca } from '../avisos-seguranca.js';
 import { env } from '../env.js';
+import { registrarEvento } from '../eventos-seguranca.js';
 import { HttpError } from '../http.js';
 import { enviarEmail, escapeHtml, mascararEmail } from '../mailer.js';
 import { bloco, IDIOMAS, m } from '../i18n.js';
 import { decifrarLinha, decifrarLinhas } from '../campos-cifrados.js';
+import { codigosRestantes, contarTentativaMfa, gastarCodigo, registrarRecuperacaoUsada } from '../mfa.js';
 import { usuariosPorEmail } from '../empresas-por-email.js';
+import { paisDaRequisicao } from '../requisicao.js';
 import { emSegundoPlano } from '../segundo-plano.js';
 import { falhaNoBanco, supabase } from '../supabase.js';
+import { contarTentativa, liberarTentativas, limitesDoLogin } from '../tentativas.js';
 import { texto } from '../validar.js';
 import { clientesActions, usuariosPorEmpresa } from './clientes.js';
 import { cadastroActions } from './cadastro.js';
@@ -18,12 +23,15 @@ import {
   contaDoUsuario,
   empresaDoUsuario,
   gravarSenha,
+  hashAtual,
   idiomaSalvo,
   novaSenha,
   respostaDeLogin,
   SENHA_MAX,
   statusDoConvite,
 } from './conta-comum.js';
+import { codigoMfa, mfaActions } from './mfa.js';
+import { segurancaActions } from './seguranca.js';
 import { usuariosActions } from './usuarios.js';
 
 // Hash de comparação quando o e-mail não existe: o tempo de resposta não revela se a conta existe.
@@ -48,6 +56,14 @@ function registrarAcesso(id) {
     )
   );
 }
+
+/** Entrou de verdade: último acesso, evento `login` e a resposta que o front grava como sessão. */
+async function abrirSessao({ usuario, empresa, conta, req }) {
+  await Promise.all([registrarAcesso(usuario.id), registrarEvento({ usuario: usuario.id, tipo: 'login', req })]);
+  return respostaDeLogin({ usuario, empresa, conta });
+}
+
+const desafioInvalido = () => new HttpError(400, 'conta.mfaDesafioInvalido', 'mfa_desafio_invalido');
 
 /** Por que não há uma conta única para o e-mail (só para o log). */
 function motivoSemConta(linhas) {
@@ -77,19 +93,6 @@ ${rodape}
   };
 }
 
-/** Hash atual da senha de um usuário (assina o token de reset: trocar a senha mata o link). */
-async function hashAtual(id) {
-  const { data, error } = await supabase.from('usuarios').select('senha').eq('id', id).limit(2);
-  if (error) throw falhaNoBanco('Erro ao buscar a senha atual', error);
-  return data?.length === 1 ? data[0].senha : null;
-}
-
-/** Duas letras maiúsculas (ex.: 'BR', 'US'); qualquer outra coisa, ou header ausente, = null. */
-function paisDoHeader(valor) {
-  const pais = Array.isArray(valor) ? valor[0] : valor;
-  return typeof pais === 'string' && /^[A-Z]{2}$/.test(pais) ? pais : null;
-}
-
 const resetToken = z.object({ token: texto('link', { max: 2000 }) });
 
 const validarReset = {
@@ -102,6 +105,8 @@ export const accountActions = {
   ...clientesActions,
   ...usuariosActions,
   ...cadastroActions,
+  ...segurancaActions,
+  ...mfaActions,
 
   login: {
     auth: false,
@@ -112,7 +117,10 @@ export const accountActions = {
         .min(1, m('validacao.senhaObrigatoria'))
         .max(SENHA_MAX, m('conta.loginInvalido')),
     }),
-    run: async ({ input }) => {
+    run: async ({ input, req }) => {
+      // 022: conta a tentativa antes de tudo (429 acima do limite, exista ou não a conta, mesmo com a senha certa).
+      const limites = limitesDoLogin(input.username, req);
+      await contarTentativa(limites);
       // Desde a 012 quem entra é o usuário (cada um com o seu e-mail e a sua senha); a empresa vem dele.
       const usuario = await usuarioPorEmail(input.username, COLUNAS_LOGIN);
       const senhaOk = await bcrypt.compare(input.password, usuario?.senha || HASH_FALSO);
@@ -122,10 +130,53 @@ export const accountActions = {
       }
       const empresa = await empresaDoUsuario(usuario);
       if (!empresa) throw new HttpError(401, 'conta.loginInvalido', 'login_invalido');
+      // 022: verificação em duas etapas ligada. Só o desafio: nada de token, nome ou empresa, e ainda não é um acesso.
+      if (usuario.mfa_ativado_em) {
+        await liberarTentativas(limites);
+        return { mfa: true, desafio: assinarDesafio({ uuid: usuario.id, senhaHash: usuario.senha }) };
+      }
       // Conta expirada (013): o login continua funcionando; o front mostra o aviso a partir de `conta`.
-      const conta = await contaDoUsuario(usuario, empresa);
-      await registrarAcesso(usuario.id);
-      return respostaDeLogin({ usuario, empresa, conta });
+      const [conta] = await Promise.all([contaDoUsuario(usuario, empresa), liberarTentativas(limites)]);
+      return abrirSessao({ usuario, empresa, conta, req });
+    },
+  },
+
+  /**
+   * Segunda etapa do login (022): o desafio que o `login` devolveu e o código do app ou de recuperação. Só aqui sai o
+   * token. Desafio inválido, vencido, de uma senha que já mudou, ou verificação desligada no meio = 400
+   * `mfa_desafio_invalido` (o front volta para a senha).
+   */
+  loginMfa: {
+    auth: false,
+    schema: z.object({
+      desafio: z
+        .string({ error: m('conta.mfaDesafioInvalido') })
+        .min(1, m('conta.mfaDesafioInvalido'))
+        .max(2000, m('conta.mfaDesafioInvalido')),
+      codigo: codigoMfa,
+    }),
+    run: async ({ input, req, idioma }) => {
+      const ok = await verificarTokenSenha(input.desafio, 'mfa', hashAtual);
+      if (!ok) throw desafioInvalido();
+      const { data, error } = await supabase
+        .from('usuarios')
+        .select(`${COLUNAS_LOGIN}, mfa_segredo`)
+        .eq('id', ok.uuid)
+        .maybeSingle();
+      if (error) throw falhaNoBanco('Erro ao buscar o usuário', error);
+      const usuario = decifrarLinha('usuarios', data);
+      if (!usuario?.mfa_ativado_em || usuario.senha !== ok.senhaHash) throw desafioInvalido();
+      const empresa = await empresaDoUsuario(usuario);
+      if (!empresa) throw desafioInvalido();
+
+      const limites = await contarTentativaMfa({ usuario: usuario.id, req, idioma, avisar: true });
+      const tipo = await gastarCodigo(usuario, input.codigo);
+      const [conta] = await Promise.all([contaDoUsuario(usuario, empresa), liberarTentativas(limites)]);
+      if (tipo === 'recuperacao') {
+        const restantes = await codigosRestantes(usuario.id);
+        await registrarRecuperacaoUsada({ usuario: usuario.id, req, idioma, restantes });
+      }
+      return abrirSessao({ usuario, empresa, conta, req });
     },
   },
 
@@ -181,7 +232,7 @@ export const accountActions = {
   regiao: {
     auth: false,
     schema: z.object({}),
-    run: ({ req }) => ({ pais: paisDoHeader(req.headers?.['x-vercel-ip-country']) }),
+    run: ({ req }) => ({ pais: paisDaRequisicao(req) }),
   },
 
   validateResetToken: validarReset,
@@ -193,7 +244,7 @@ export const accountActions = {
     schema: resetToken.extend({
       newPassword: novaSenha,
     }),
-    run: async ({ input, t }) => {
+    run: async ({ input, req, idioma, t }) => {
       const ok = await verificarTokenSenha(input.token, 'reset', hashAtual);
       if (!ok) throw new HttpError(400, 'conta.linkInvalido', 'reset_invalido');
       await gravarSenha(
@@ -202,6 +253,10 @@ export const accountActions = {
         input.newPassword,
         () => new HttpError(400, 'conta.linkInvalido', 'reset_invalido')
       );
+      await Promise.all([
+        registrarEvento({ usuario: ok.uuid, tipo: 'senha_redefinida', req }),
+        avisarSeguranca({ usuario: ok.uuid, req, idioma, aviso: 'senhaAlterada' }),
+      ]);
       return { message: t('conta.senhaRedefinida') };
     },
   },
@@ -219,7 +274,7 @@ export const accountActions = {
           .maybeSingle(),
         supabase
           .from('usuarios')
-          .select('id, nome, email, perfil, dono, idioma, email_mensagens, email_tarefas')
+          .select('id, nome, email, perfil, dono, idioma, email_mensagens, email_tarefas, mfa_ativado_em')
           .eq('id', sessao.usuario)
           .maybeSingle(),
       ]);
@@ -229,6 +284,14 @@ export const accountActions = {
       const usuario = decifrarLinha('usuarios', linhaUsuario);
       // Empresa ou usuário apagados (cliente excluído, acesso removido): 401, e o front desloga.
       if (!empresa || !usuario) throw new HttpError(401, 'http.sessaoInvalida', 'sessao_invalida');
+
+      // 022: verificação em duas etapas da pessoa (os códigos só são contados com ela ligada).
+      const mfaAtiva = Boolean(usuario.mfa_ativado_em);
+      const mfa = {
+        ativa: mfaAtiva,
+        ativadaEm: usuario.mfa_ativado_em ?? null,
+        codigosRestantes: mfaAtiva ? await codigosRestantes(usuario.id) : 0,
+      };
 
       const papel = papelDe(empresa);
       let pai = null;
@@ -309,6 +372,7 @@ export const accountActions = {
           idioma: idiomaSalvo(usuario.idioma),
           emailMensagens: usuario.email_mensagens !== false,
           emailTarefas: usuario.email_tarefas !== false,
+          mfa,
         },
         pai,
         filhas,

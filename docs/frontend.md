@@ -24,13 +24,15 @@ guarda só a sessão. O único `fetch` é o de `src/lib/api.js`.
 | `src/contexts/AuthContext.jsx` | sessão (`isAuthenticated`, `role`, `uuid`, `idioma` da empresa), `login`, `logout`, `setIdiomaDaEmpresa`. Login e logout fazem `queryClient.clear()` antes de mudar a sessão e navegar |
 | `src/features/conta/queries.js` | `useMe()` (`account/me`, 5 min; inclui `idioma`, `emailMensagens`, `filhas[].uuid/email/localidades` da Pai e `localidades` da Filha), `useSemLocalidadesTexto()` |
 | `src/features/conta/mutations.js` | `useAtualizarPreferencias()` (idioma da empresa), `useAtualizarEmailMensagens()` (avisos por e-mail, otimista), fluxos de senha, `useCadastrar()` (`account/signup`, 013) |
+| `src/features/conta/mutations.js` (022) | `useMfaIniciar`, `useMfaConfirmar`, `useMfaDesativar`, `useMfaNovosCodigos` (`gcTime: 0`; os diálogos chamam `reset()` ao fechar: segredo e códigos não ficam na memória nem no `localStorage`) |
+| `src/lib/mfa.js` | duas etapas (022): `precisaAtivarMfa(me)` (a notificação), `normalizarCodigo` (espelho do servidor, testado), `agruparSegredo` |
 | `src/lib/conta.js` | estado da conta (013): `normalizarConta`, `DIAS_AVISO_TESTE`, o cartão de primeiros passos no `localStorage` |
 | `src/features/rede/hooks.js` | `useLocalidades`, `useInterfacesCadastradas` (`[{ nome, tipo, membros }]`, T0), `useInterfaces` (+ `any`; `virtual-wan-link` só se importada/cadastrada, T0 fase 2), `useObjetos` (5 min; `[{ nome, info, categoria }]`), `useInventarioStatus` (T0: `{ importadoEm, temServicos, temRegrasNomes }`; T1: `ngfwModo`, `temPerfis`), `usePrefetchLocalidade` |
 | `src/features/rede/mutations.js` | `useCriarItem(type)` (localidades exigem `filha`), `useAtualizarLocalidade()` (nome + Filha, otimista), `useRenomearItem(type)`, `useExcluirItem(type)` (`type` = `localidades` ou `interfaces`), `useImportarConfig` (T0: devolve `contagem` por categoria, `importadoEm` e `objetosDeTarefaMantidos`; `CONTAGEM_IMPORT` = a ordem do resumo), `erroDeCampo`, `IMPORT_MAX_BYTES` |
 | `src/features/clientes/queries.js` | `useClientes()` (`account/listClientes`, 5 min, só a Administradora) |
 | `src/features/clientes/mutations.js` | `useCriarCliente`, `useAtualizarCliente` (otimista no nome), `useReenviarConvite`, `useExcluirCliente`, `erroDeCampoCliente` |
 | `src/features/usuarios/queries.js` | `useUsuarios(clienteUuid?)` (`account/listUsuarios`, 5 min, só Admin) |
-| `src/features/usuarios/mutations.js` | `useCriarUsuario`, `useAtualizarUsuario` (otimista no perfil e no nome), `useReenviarConviteUsuario`, `useRemoverUsuario`, `erroDeCampoUsuario` (todas recebem `clienteUuid`) |
+| `src/features/usuarios/mutations.js` | `useCriarUsuario`, `useAtualizarUsuario` (otimista no perfil e no nome), `useReenviarConviteUsuario`, `useRemoverUsuario`, `useDesligarMfaUsuario` (022), `erroDeCampoUsuario` (todas recebem `clienteUuid`) |
 | `src/features/usuarios/regras.js` | `MAX_NOME_USUARIO`, `PERFIS`, `iniciais`, `tempoRelativo` |
 | `src/features/clientes/regras.js` | limites (nome 100, e-mail 254), `emailValido`, `STATUS_CLIENTE`, `FILTROS_STATUS` |
 | `src/features/tarefas/queries.js` | `useTarefas({ status, busca, responsavel })` (`useInfiniteQuery`), `useTarefa(id, resumo)`, `useConversa(taskId)` (`useInfiniteQuery` para trás, 15 s), `usePrefetchTarefa`, `useResponsaveis()` (015, 5 min), `useVerificarNome({ localidade, espaco, nome })` (T0 fase 2 e 3: `regra`, `endereco`, `servico`; 300 ms de debounce) |
@@ -44,6 +46,7 @@ nenhum dado da conta anterior aparece, nem por um instante.
 | Chave | Dados | staleTime |
 |---|---|---|
 | `['empresa', uuid, 'me']` | `account/me` normalizado (`{ propria, filhas, pai }`) | 5 min |
+| `['empresa', uuid, 'atividade']` | `account/atividadeSeguranca` (`[{ id, tipo, navegador, pais, em }]`, 022) | 30 s |
 | `['empresa', uuid, 'usuarios', 'propria' \| uuidDoCliente]` | `account/listUsuarios` (`[{ id, nome, email, perfil, dono, status, conviteEnviadoEm, ultimoAcessoEm, voce }]`) | 5 min |
 | `['empresa', uuid, 'clientes']` | `account/listClientes` (`[{ uuid, nome, email, status, conviteEnviadoEm, localidades }]`) | 5 min |
 | `['publico', 'convite', token]` | `account/validateConvite` (sem cache entre visitas, `gcTime: 0`) | ∞ |
@@ -77,7 +80,10 @@ de rede sejam da Pai (o servidor decide pelo token).
 | trocar perfil / nome de usuário | **otimista** na linha; rollback + toast | usuários daquela empresa (e clientes e `me` com `clienteUuid`) |
 | reenviar convite de usuário / remover acesso | remover: sai da lista | idem |
 | o próprio nome (`updateMeusDados`) | `me.usuario.nome` e a sessão (`atualizarUsuario`) | `me`; todas as listas de usuários |
-| trocar a própria senha | o token salvo vira o da resposta (`trocarToken`) | |
+| trocar a própria senha / sair dos outros dispositivos (022) | o token salvo vira o da resposta (`trocarToken`), **antes** de invalidar | atividade |
+| ativar / desativar as duas etapas (022) | o token (`trocarToken`, **antes** de tudo) e `me.usuario.mfa` (a bolinha some ou volta na hora) | atividade; `me`; todas as listas de usuários |
+| gerar novos códigos de recuperação (022) | | `me`; atividade |
+| desligar as duas etapas de outra pessoa (022) | `mfaAtiva` na linha | usuários daquela empresa (e clientes e `me` com `clienteUuid`) |
 | avisos de chamado novo (Preferências) | **otimista**: `me.emailTarefas`; rollback + toast | `me` |
 | criar / renomear / excluir interface | na lista da localidade | interfaces da localidade |
 | importar config | | interfaces, objetos e inventário (`inventarioStatus`) da localidade |
@@ -128,7 +134,7 @@ de rede sejam da Pai (o servidor decide pelo token).
 - **Estado da conta (013):** o `AuthContext` guarda `conta` (do login/convite, no `localStorage` em `conta`); o `AppShell` usa a
   do `me` quando chega (`atualizarConta`). Em teste, os usuários da Administradora veem a **faixa** "Teste do Pro: faltam N
   dias." (âmbar nos 3 últimos; link `/contato?interesse=assinar`; dispensável até o próximo login). Expirada: `ContaInativa`
-  no lugar de todas as telas, menu só Preferências (`/configuracoes` mostra só a aba Preferências) e Sair; texto diferente
+  no lugar de todas as telas, menu só Preferências (`/configuracoes` mostra as Preferências e, abaixo, a Segurança, para a pessoa poder trocar a senha) e Sair; texto diferente
   para Administradora e cliente. Um 403 `conta_inativa` de qualquer chamada dispara `auth:conta-inativa` (`src/lib/api.js`):
   a conta vira expirada na hora, o `me` é relido e os toasts de erro somem. Informações mostra o bloco **Plano** (Admins da
   Administradora).
@@ -146,8 +152,20 @@ de rede sejam da Pai (o servidor decide pelo token).
   "Adicionar cliente" ganhou **Nome do responsável** (o proprietário). A lista de clientes mostra "N usuários".
 - **Primeiro acesso sem nome:** `components/layout/primeiro-acesso-nome.jsx`, um Dialog que não fecha sem salvar o nome
   (`updateMeusDados`). Em `/convite`, com `precisaNome`, o formulário pede **Seu nome** antes da senha.
-- **Preferências pessoais:** Minha conta (nome, e-mail só leitura, perfil, **Trocar senha** com o `NovaSenhaForm` e a senha
-  atual), idioma (vale só para a pessoa), avisos por e-mail (mensagens; chamados novos só na Administradora) e tema.
+- **Aba Segurança (022)** (`configuracoes/seguranca-tab.jsx`, `?aba=seguranca`, `ShieldCheck`, para todos os papéis e perfis):
+  **Senha** (`trocar-senha-dialog.jsx`), **Sessões** ("Sair dos outros dispositivos", `AlertDialog`) e **Atividade recente**
+  (ícone, tipo, navegador, país por `Intl.DisplayNames`, `tempoRelativo` com a data completa no `title`). O `NovaSenhaForm`
+  (convite, redefinição e troca) exige 8 caracteres e um especial (`src/lib/senha.js`, testado contra `server/regra-senha.js`).
+- **Verificação em duas etapas (022):** seção no topo da aba Segurança (`mfa-secao.jsx`): desligada, `AvisoAmbar` com "Ativar";
+  ligada, selo "Ativa desde…", códigos restantes (âmbar com 2 ou menos), "Gerar novos códigos" e "Desativar"
+  (`mfa-senha-codigo-dialog.jsx`). `mfa-ativar-dialog.jsx`: senha → QR (`qrcode.react`, carregado só nesse passo, fundo branco
+  também no escuro) → códigos (`mfa-codigos.jsx`). Enquanto o servidor confirma e com os códigos na tela, o diálogo não fecha
+  (`mfa-travado.js`). Os diálogos ficam montados fora das versões ligada/desligada: a seção muda com eles abertos.
+  **Notificação** (`PontoPendente`, `components/layout/ponto-pendente.jsx`): bolinha âmbar no ícone de Configurações (menu,
+  recolhido, gaveta e conta inativa, com o motivo no tooltip), na aba e no `Select` do celular (fechado também).
+  **Login** (`components/auth/codigo-login-form.jsx`): `login` devolve `{ mfa, desafio }` e `confirmarMfa` abre a sessão.
+  Usuários: selo "2 etapas" e "Desligar verificação em duas etapas" no menu da pessoa.
+- **Preferências pessoais:** Minha conta (nome, e-mail só leitura, perfil; a senha fica na aba Segurança desde a 022), idioma (vale só para a pessoa), avisos por e-mail (mensagens; chamados novos só na Administradora) e tema.
   Informações mostra "Você entra como {nome} · {perfil}".
 - **Conversa:** "Nome · Empresa" em cada bolha (`autorNome`), "Você" nas minhas (`meuUsuario`), "{nome} mudou o status…"; o
   detalhe do chamado mostra "Aberto por {autorNome}".

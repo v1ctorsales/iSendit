@@ -13,6 +13,7 @@ import { env } from '../env.js';
 import { HttpError } from '../http.js';
 import { bloco, IDIOMAS, m } from '../i18n.js';
 import { enviarEmail, escapeHtml, mascararEmail } from '../mailer.js';
+import { ipDaRequisicao } from '../requisicao.js';
 import { emSegundoPlano } from '../segundo-plano.js';
 import { falhaNoBanco, supabase } from '../supabase.js';
 import { texto } from '../validar.js';
@@ -44,15 +45,7 @@ const INTERVALO_JA_TEM_CONTA_MS = 60 * 60 * 1000;
 
 const NOME_EMPRESA_MIN = 2;
 
-/** Primeiro IP de `x-forwarded-for` (a Vercel preenche) ou `x-real-ip`; formato estranho ou ausente = null. */
-export function ipDaRequisicao(req) {
-  const h = req?.headers ?? {};
-  const bruto = [h['x-forwarded-for'], h['x-real-ip']].map((v) => (Array.isArray(v) ? v[0] : v)).find(Boolean);
-  const ip = String(bruto ?? '')
-    .split(',')[0]
-    .trim();
-  return /^[0-9a-fA-F:.]{2,45}$/.test(ip) ? ip : null;
-}
+export { ipDaRequisicao };
 
 /** 429 acima de 30 cadastros por hora no total ou 3 por hora deste IP (sem IP: só o total). */
 async function exigirLimiteCadastros(ipHash) {
