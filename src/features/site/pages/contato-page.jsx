@@ -1,11 +1,11 @@
 import { useState } from 'react';
 import { useSearchParams } from 'react-router-dom';
-import { Mail, MessageCircle } from 'lucide-react';
+import { Mail } from 'lucide-react';
 import { Input } from '@/components/ui/input';
 import { Label } from '@/components/ui/label';
 import { Textarea } from '@/components/ui/textarea';
 import { DIAS_TESTE_PRO } from '@/config/planos';
-import { EMAIL_COMERCIAL, INTERESSES, SITE, WHATSAPP_NUMERO, mailtoUrl, whatsappUrl } from '@/config/site';
+import { EMAIL_COMERCIAL, INTERESSES, SITE, mailtoUrl } from '@/config/site';
 import { adicionarTextos, useI18n } from '@/i18n';
 import { TEXTOS_CONTATO } from '@/i18n/dicionarios/pt-BR/paginas';
 import { cn } from '@/lib/utils';
@@ -15,7 +15,7 @@ import { ctaClasses } from '../components/cta-classes';
 
 adicionarTextos('pt-BR', TEXTOS_CONTATO);
 
-/** Texto da mensagem montado a partir do formulário (o mesmo para WhatsApp e e-mail), no idioma ativo. */
+/** Texto da mensagem montado a partir do formulário (corpo do e-mail), no idioma ativo. */
 function montarMensagem(t, { nome, empresa, firewalls, interesse, mensagem }) {
   const m = (chave, valor) => t(`site.contato.mensagem.${chave}`, { valor });
   const dados = [
@@ -30,11 +30,9 @@ function montarMensagem(t, { nome, empresa, firewalls, interesse, mensagem }) {
 }
 
 export function ContatoPage() {
-  const { t, idioma } = useI18n();
+  const { t } = useI18n();
   const c = (chave, vars) => t(`site.contato.${chave}`, vars);
   usePageMeta({ title: c('seo.titulo'), description: c('seo.descricao', { nome: SITE.nome }), path: '/contato' });
-  // Em inglês, e-mail é o canal principal e WhatsApp o secundário (fora do Brasil, WhatsApp é menos comum).
-  const emailPrimeiro = idioma !== 'pt-BR';
 
   const [params] = useSearchParams();
   const inicial = INTERESSES.includes(params.get('interesse')) ? params.get('interesse') : 'teste-pro';
@@ -62,11 +60,6 @@ export function ContatoPage() {
     return true;
   };
 
-  const enviarWhatsApp = () => {
-    if (!validar()) return;
-    window.open(whatsappUrl(montarMensagem(t, form)), '_blank', 'noopener,noreferrer');
-  };
-
   const enviarEmail = () => {
     if (!validar()) return;
     window.location.href = mailtoUrl(EMAIL_COMERCIAL, {
@@ -77,42 +70,8 @@ export function ContatoPage() {
 
   const onSubmit = (e) => {
     e.preventDefault();
-    if (emailPrimeiro) enviarEmail();
-    else enviarWhatsApp();
+    enviarEmail();
   };
-
-  const canais = [
-    {
-      id: 'whatsapp',
-      href: whatsappUrl(),
-      externo: true,
-      icone: MessageCircle,
-      titulo: c('whatsapp'),
-      detalhe: `+${WHATSAPP_NUMERO}`,
-    },
-    {
-      id: 'email',
-      href: `mailto:${EMAIL_COMERCIAL}`,
-      externo: false,
-      icone: Mail,
-      titulo: c('email'),
-      detalhe: EMAIL_COMERCIAL,
-    },
-  ];
-  if (emailPrimeiro) canais.reverse();
-
-  const botaoWhatsapp = (
-    <>
-      <MessageCircle aria-hidden="true" />
-      {c('form.enviarWhatsapp')}
-    </>
-  );
-  const botaoEmail = (
-    <>
-      <Mail aria-hidden="true" />
-      {c('form.enviarEmail')}
-    </>
-  );
 
   return (
     <Container className="grid gap-12 py-14 sm:py-20 lg:grid-cols-[1fr_1.2fr]">
@@ -122,25 +81,18 @@ export function ContatoPage() {
           <h1 className="text-4xl font-semibold tracking-tight text-balance sm:text-5xl">{c('titulo')}</h1>
           <p className="text-lg text-muted-foreground">{c('texto', { dias: DIAS_TESTE_PRO })}</p>
         </div>
-        <ul className="grid gap-3">
-          {canais.map(({ id, href, externo, icone: Icone, titulo, detalhe }) => (
-            <li key={id}>
-              <a
-                href={href}
-                {...(externo ? { target: '_blank', rel: 'noopener noreferrer' } : {})}
-                className="flex items-center gap-4 rounded-xl border bg-card p-4 outline-none transition-colors hover:bg-muted/60 focus-visible:ring-[3px] focus-visible:ring-ring/50"
-              >
-                <span className="flex size-11 shrink-0 items-center justify-center rounded-lg bg-secondary text-secondary-foreground">
-                  <Icone className="size-5" aria-hidden="true" />
-                </span>
-                <span className="min-w-0">
-                  <span className="block font-semibold">{titulo}</span>
-                  <span className="block text-sm break-all text-muted-foreground">{detalhe}</span>
-                </span>
-              </a>
-            </li>
-          ))}
-        </ul>
+        <a
+          href={`mailto:${EMAIL_COMERCIAL}`}
+          className="flex items-center gap-4 rounded-xl border bg-card p-4 outline-none transition-colors hover:bg-muted/60 focus-visible:ring-[3px] focus-visible:ring-ring/50"
+        >
+          <span className="flex size-11 shrink-0 items-center justify-center rounded-lg bg-secondary text-secondary-foreground">
+            <Mail className="size-5" aria-hidden="true" />
+          </span>
+          <span className="min-w-0">
+            <span className="block font-semibold">{c('email')}</span>
+            <span className="block text-sm break-all text-muted-foreground">{EMAIL_COMERCIAL}</span>
+          </span>
+        </a>
       </div>
 
       <form
@@ -237,18 +189,10 @@ export function ContatoPage() {
           <Textarea id="contato-mensagem" rows={4} value={form.mensagem} onChange={set('mensagem')} />
         </div>
 
-        <div className="flex flex-col gap-3 sm:flex-row">
-          <button type="submit" className={ctaClasses({ className: 'sm:flex-1' })}>
-            {emailPrimeiro ? botaoEmail : botaoWhatsapp}
-          </button>
-          <button
-            type="button"
-            onClick={emailPrimeiro ? enviarWhatsApp : enviarEmail}
-            className={ctaClasses({ variant: 'secondary', className: 'sm:flex-1' })}
-          >
-            {emailPrimeiro ? botaoWhatsapp : botaoEmail}
-          </button>
-        </div>
+        <button type="submit" className={ctaClasses()}>
+          <Mail aria-hidden="true" />
+          {c('form.enviarEmail')}
+        </button>
       </form>
     </Container>
   );

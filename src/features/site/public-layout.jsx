@@ -1,6 +1,6 @@
 import { useState } from 'react';
 import { Link, NavLink, Outlet, useLocation } from 'react-router-dom';
-import { ArrowRight, Mail, Menu, MessageCircle, Moon, Sun } from 'lucide-react';
+import { ArrowRight, Mail, Menu, Moon, Sun } from 'lucide-react';
 import '@fontsource-variable/jetbrains-mono';
 import { useAuth } from '@/contexts/AuthContext';
 import { useTheme } from '@/components/theme-provider';
@@ -9,7 +9,7 @@ import { Button } from '@/components/ui/button';
 import { Sheet, SheetContent, SheetDescription, SheetTitle } from '@/components/ui/sheet';
 import { SeletorIdioma } from '@/components/seletor-idioma';
 import { DIAS_TESTE_PRO } from '@/config/planos';
-import { EMAIL_COMERCIAL, NAV_PUBLICA, REDES, ROTA_CADASTRO, SITE, WHATSAPP_NUMERO, whatsappUrl } from '@/config/site';
+import { EMAIL_COMERCIAL, NAV_PUBLICA, REDES, ROTA_CADASTRO, SITE } from '@/config/site';
 import { useI18n } from '@/i18n';
 import { useRegiaoDoServidor } from '@/i18n/use-regiao-do-servidor';
 import { cn } from '@/lib/utils';
@@ -38,12 +38,6 @@ function ThemeToggle() {
       {escuro ? <Sun aria-hidden="true" /> : <Moon aria-hidden="true" />}
     </Button>
   );
-}
-
-function formatarTelefone(numero) {
-  // 553191173876 → +55 31 9117-3876
-  const m = numero.match(/^(\d{2})(\d{2})(\d{4,5})(\d{4})$/);
-  return m ? `+${m[1]} ${m[2]} ${m[3]}-${m[4]}` : `+${numero}`;
 }
 
 function Header() {
@@ -178,17 +172,6 @@ function Footer() {
         <div className="space-y-3">
           <h2 className="text-sm font-semibold">{t('site.rodape.contato')}</h2>
           <ul className="space-y-2 text-sm">
-            <li>
-              <a
-                href={whatsappUrl()}
-                target="_blank"
-                rel="noopener noreferrer"
-                className="inline-flex items-center gap-2 rounded-sm text-muted-foreground underline-offset-4 outline-none hover:text-foreground hover:underline focus-visible:ring-[3px] focus-visible:ring-ring/50"
-              >
-                <MessageCircle className="size-4" aria-hidden="true" />
-                {t('site.rodape.whatsapp', { telefone: formatarTelefone(WHATSAPP_NUMERO) })}
-              </a>
-            </li>
             <li>
               <a
                 href={`mailto:${EMAIL_COMERCIAL}`}

@@ -21,7 +21,6 @@ export default {
     navegacao: 'Footer',
     produto: 'Product',
     contato: 'Contact',
-    whatsapp: 'WhatsApp {telefone}',
   },
 
   passos: [

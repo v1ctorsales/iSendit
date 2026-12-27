@@ -21,7 +21,6 @@ export default {
     navegacao: 'Rodapé',
     produto: 'Produto',
     contato: 'Contato',
-    whatsapp: 'WhatsApp {telefone}',
   },
 
   passos: [

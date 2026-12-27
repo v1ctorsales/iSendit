@@ -13,15 +13,9 @@ export const SITE = {
   nome: 'iSendIt',
 };
 
-/** WhatsApp comercial (só dígitos, com DDI). */
-export const WHATSAPP_NUMERO = '553191173876';
-
 /** E-mail para contato comercial: por ora, o contato "Administrativo" de contatos.js. */
 export const EMAIL_COMERCIAL = CONTATOS.find((c) => c.chave === 'administrativo')?.email ?? CONTATOS[0].email;
 export const EMAIL_SUPORTE = CONTATOS.find((c) => c.area === 'Suporte')?.email ?? CONTATOS[0].email;
-
-export const whatsappUrl = (mensagem = '') =>
-  `https://wa.me/${WHATSAPP_NUMERO}${mensagem ? `?text=${encodeURIComponent(mensagem)}` : ''}`;
 
 export const mailtoUrl = (email, { assunto = '', corpo = '' } = {}) => {
   const params = new URLSearchParams();
