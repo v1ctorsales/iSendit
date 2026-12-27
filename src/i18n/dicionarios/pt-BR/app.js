@@ -156,6 +156,8 @@ export default {
       mac: 'Objeto MAC',
       servico: 'Serviço',
       grupoServico: 'Grupo de serviços',
+      vip: 'VIP',
+      ippool: 'IP Pool',
       desconhecido: 'Desconhecido',
     },
     lista: {
@@ -273,6 +275,23 @@ export default {
       dns: 'DNS Filter',
       app: 'Application Control',
       ips: 'IPS',
+    },
+    // NAT (023): regra, VIP e IP pool.
+    detalheNat: {
+      interface: 'IP da interface de saída',
+      pool: 'IP pool {pool}',
+      central: 'Não gerado (Central NAT)',
+      campos: {
+        extip: 'IP externo',
+        mappedip: 'IP interno',
+        extintf: 'Interface externa',
+        protocolo: 'Protocolo',
+        extport: 'Porta externa',
+        mappedport: 'Porta interna',
+        tipo: 'Tipo do IP pool',
+        inicio: 'IP inicial',
+        fim: 'IP final',
+      },
     },
     detalheObjeto: {
       macs: 'Endereços MAC',
@@ -435,6 +454,8 @@ export default {
       enviado: 'Objeto enviado.',
       enviadoNumero: 'Objeto enviado: chamado #{numero}',
       naoCabe: {
+        enderecoDestino: 'Objeto criado. Ele já pode ser escolhido no campo Endereço de destino.',
+        ippool: 'Objeto criado. Ele já pode ser escolhido no campo IP pool, na seção NAT.',
         endereco: 'Objeto criado. Ele já pode ser escolhido no campo Endereço.',
         enderecoOrigem: 'Objeto criado. Ele já pode ser escolhido no campo Endereço de origem.',
         servico: 'Objeto criado. Ele já pode ser escolhido no campo Serviço.',
@@ -467,6 +488,7 @@ export default {
       objetosOrigemPlaceholder: 'Pesquisar endereço ou grupo',
       objetosDestinoPlaceholder: 'Pesquisar endereço ou grupo',
       semMac: 'Objetos de MAC não aparecem como destino.',
+      vipInterface: 'Este VIP está associado à interface {interface} e não vai funcionar com a origem escolhida.',
       usuarios: 'Usuários',
       usuariosAjuda: 'Opcional. Usuários locais importados do firewall (set users).',
       usuariosPlaceholder: 'Pesquisar usuário',
@@ -483,7 +505,22 @@ export default {
       acao: 'Ação',
       permitir: 'Permitir',
       negar: 'Negar',
-      natAjuda: 'Traduz o IP de origem (set nat enable).',
+      // NAT (023).
+      nat: {
+        descricao: 'Tradução do IP de origem do tráfego que sai pela regra.',
+        opcoes: { sem: 'Sem NAT', interface: 'NAT com IP da interface de saída', pool: 'NAT com IP pool' },
+        ajudas: {
+          sem: 'O tráfego sai com o IP original.',
+          interface: 'O tráfego sai com o IP da interface de destino.',
+          pool: 'O tráfego sai com um IP do pool escolhido.',
+        },
+        pool: 'IP pool',
+        escolhaPool: 'Escolha um IP pool',
+        semPools: 'Nenhum IP pool encontrado nesta localidade.',
+        informePool: 'Escolha o IP pool.',
+        central: 'Este firewall usa Central NAT. Suporte previsto para uma próxima versão.',
+        reimportar: 'Reimporte esta localidade com os comandos novos para usar IP pool e VIP.',
+      },
       logTodo: 'Registrar todo o tráfego',
       logTodoAjuda: 'Ligado: registra todas as sessões. Desligado: registra apenas eventos de segurança.',
       habilitada: 'Regra habilitada',
@@ -508,6 +545,7 @@ export default {
         origem: 'o endereço de origem',
         destino: 'o endereço de destino',
         portas: 'o serviço',
+        natPool: 'o IP pool',
       },
       solicitarCriacao: 'Não existe no inventário?',
       naoEncontradoInventario: 'Não encontrado no inventário desta localidade.',
@@ -531,6 +569,8 @@ export default {
         objOrigem: 'objeto de origem',
         ifDestino: 'interface de destino',
         objDestino: 'objeto de destino',
+        vip: 'VIP que não serve para a origem',
+        natPool: 'IP pool',
         porta: 'serviço',
         nome: 'nome da regra',
         corrigir: 'item não encontrado',
@@ -545,6 +585,7 @@ export default {
       resumoServicos: { one: '1 serviço', other: '{n} serviços' },
       resumoPermitir: 'Permitir',
       resumoPermitirNat: 'Permitir com NAT',
+      resumoPermitirPool: 'Permitir com NAT (IP pool {pool})',
       resumoNegar: 'Negar',
       // T1: seção "Perfis de segurança".
       perfis: {
@@ -591,11 +632,11 @@ export default {
     objeto: {
       titulo: 'Enviar objeto',
       descricao:
-        'Crie um endereço (IP, FQDN ou MAC), um grupo de endereços, um serviço ou um grupo de serviços no firewall da sua administradora.',
+        'Crie um endereço (IP, FQDN ou MAC), um grupo de endereços, um serviço, um grupo de serviços, um VIP ou um IP pool no firewall da sua administradora.',
       tipoELocalidade: 'Tipo e localidade',
       localidadeFixa: 'O objeto é criado na mesma localidade da regra.',
       tipo: 'Tipo',
-      grupos: { enderecos: 'Endereços', servicos: 'Serviços' },
+      grupos: { enderecos: 'Endereços', servicos: 'Serviços', nat: 'NAT' },
       tipos: {
         ip: 'IP / Subnet',
         fqdn: 'FQDN',
@@ -603,6 +644,8 @@ export default {
         addressGroup: 'Grupo',
         servico: 'Serviço',
         grupoServico: 'Grupo',
+        vip: 'VIP',
+        ippool: 'IP Pool',
       },
       titulos: {
         ip: 'IP',
@@ -611,6 +654,8 @@ export default {
         addressGroup: 'Address Group',
         servico: 'Serviço',
         grupoServico: 'Grupo de serviços',
+        vip: 'VIP',
+        ippool: 'IP Pool',
       },
       verificandoNome: 'Conferindo o nome…',
       nomeRepetido: 'Já existe um objeto com este nome neste firewall.',
@@ -699,7 +744,50 @@ export default {
         portaRepetida: 'porta repetida',
         icmpTipo: 'tipo ICMP válido',
         protocoloNumero: 'número do protocolo',
+        nat: {
+          extip: 'IP externo',
+          mappedip: 'IP interno',
+          extintf: 'interface externa',
+          extport: 'porta externa',
+          mappedport: 'porta interna',
+          inicio: 'IP inicial',
+          fim: 'IP final',
+        },
         nomeRepetido: 'nome repetido',
+      },
+      // NAT (023): VIP e IP pool.
+      nat: {
+        extip: 'IP externo',
+        extipAjuda: 'O IP público que recebe o acesso.',
+        mappedip: 'IP interno',
+        mappedipAjuda: 'O IP do servidor na rede interna.',
+        extintf: 'Interface externa',
+        extintfAjuda: 'Por onde o acesso chega. Com any, o VIP vale em qualquer interface.',
+        portForward: 'Redirecionar portas (port forward)',
+        portForwardAjuda: 'Desligado: todas as portas do IP externo vão para o IP interno.',
+        extport: 'Porta externa',
+        mappedport: 'Porta interna',
+        portaAjuda: 'Porta ou faixa (1000-1010).',
+        tipoPool: 'Tipo do IP pool',
+        tiposPoolAjuda: {
+          overload: 'Vários IPs internos dividem os IPs do pool, com tradução de portas.',
+          'one-to-one': 'Cada IP interno usa um IP do pool, sem tradução de portas.',
+        },
+        inicio: 'IP inicial',
+        fim: 'IP final',
+        fimAjuda: 'Para um IP só, repita o IP inicial.',
+        indisponivel: 'VIP e IP pool indisponíveis nesta localidade.',
+        erros: {
+          extip: 'Informe um IP externo válido.',
+          mappedip: 'Informe um IP interno válido.',
+          extintf: 'Escolha uma interface desta localidade.',
+          extport: 'Porta externa inválida. Use uma porta de 1 a 65535 ou uma faixa como 1000-2000.',
+          mappedport: 'Porta interna inválida. Use uma porta de 1 a 65535 ou uma faixa como 1000-2000.',
+          quantidade: 'As portas externa e interna devem ter a mesma quantidade de portas.',
+          inicio: 'Informe um IP inicial válido.',
+          fim: 'Informe um IP final válido.',
+          invertida: 'O IP final deve ser igual ou maior que o IP inicial.',
+        },
       },
       semNome: 'sem nome',
       resumoMembros: { one: '1 membro', other: '{n} membros' },
@@ -1035,6 +1123,12 @@ export default {
         policyBased: 'perfis de segurança por regra ainda não são suportados',
         reimportar: 'reimporte com os comandos novos para liberar os perfis de segurança',
       },
+      centralNat: {
+        rotulo: 'Central NAT:',
+        ligado: 'ligado (IP pool e VIP ainda não são suportados neste modo)',
+        desligado: 'desligado',
+        desconhecido: 'ainda não lido · reimporte com os comandos novos para liberar IP pool e VIP',
+      },
       reimportarAviso:
         'Novas regras estão bloqueadas nesta localidade até ela ser importada com os comandos novos (serviços, usuários e nomes de regras).',
       reimportarBotao: 'Importar',
@@ -1093,7 +1187,7 @@ export default {
     },
     importar: {
       descricao:
-        'Lê da saída do console o modo NGFW, as zonas e zonas SD-WAN (com as interfaces membro), as interfaces (com alias), os endereços (inclusive MAC) e grupos de endereço, os serviços e grupos de serviço, os usuários locais e grupos de usuário, os nomes das regras de firewall e os nomes dos perfis de segurança, e grava tudo na localidade.',
+        'Lê da saída do console o modo NGFW, o Central NAT, as zonas e zonas SD-WAN (com as interfaces membro), as interfaces (com alias), os endereços (inclusive MAC) e grupos de endereço, os VIPs, grupos de VIP e IP pools, os serviços e grupos de serviço, os usuários locais e grupos de usuário, os nomes das regras de firewall e os nomes dos perfis de segurança, e grava tudo na localidade.',
       privacidade:
         'Senhas e outras credenciais não são lidas nem guardadas: dos usuários, só o nome, o tipo e os membros dos grupos. O arquivo também não é guardado.',
       ultimaImportacao: 'Última importação: {data}.',
@@ -1104,6 +1198,9 @@ export default {
         interfaces: 'Interfaces',
         enderecos: 'Endereços',
         gruposEndereco: 'Grupos de endereço',
+        vips: 'VIPs',
+        gruposVip: 'Grupos de VIP',
+        ippools: 'IP pools',
         servicos: 'Serviços',
         gruposServico: 'Grupos de serviço',
         usuarios: 'Usuários',
@@ -1122,6 +1219,9 @@ export default {
         'profile-based': 'profile-based',
         'policy-based': 'policy-based (perfis de segurança por regra ainda não são suportados)',
       },
+      centralNat: 'Central NAT: {estado}.',
+      semNat:
+        'O arquivo não trouxe os comandos de NAT (firewall vip e firewall ippool). As regras continuam funcionando, mas IP pool e VIP só depois de importar com os comandos atualizados.',
       semSettings:
         'O arquivo não trouxe "show system settings": o modo NGFW foi considerado profile-based (o padrão do FortiGate). Confira se o arquivo foi gerado com os comandos atualizados.',
       confiraComandos:
@@ -1136,7 +1236,7 @@ export default {
       importado: '{arquivo} importado. As interfaces e os objetos de {localidade} foram substituídos.',
       substituiTitulo: 'A importação substitui os dados atuais.',
       substituiTexto:
-        'Todas as interfaces e todos os objetos (endereços, serviços, usuários e perfis de segurança) cadastrados em {localidade} serão apagados e trocados pelos do arquivo.',
+        'Todas as interfaces e todos os objetos (endereços, VIPs, IP pools, serviços, usuários e perfis de segurança) cadastrados em {localidade} serão apagados e trocados pelos do arquivo.',
       arraste: 'Arraste o arquivo .txt aqui',
       cliqueEscolher: 'ou clique para escolher',
       naoTxt: '"{arquivo}" não é um arquivo .txt. Selecione a saída do console salva em .txt.',

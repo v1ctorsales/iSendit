@@ -1,5 +1,17 @@
 import { useEffect, useMemo, useReducer, useState } from 'react';
-import { Boxes, Cable, Combine, EthernetPort, FileText, Globe, Loader2, MapPin, Network } from 'lucide-react';
+import {
+  ArrowRightLeft,
+  Boxes,
+  Cable,
+  Combine,
+  EthernetPort,
+  FileText,
+  Globe,
+  Layers2,
+  Loader2,
+  MapPin,
+  Network,
+} from 'lucide-react';
 import { toast } from 'sonner';
 import { PageContainer, PageHeader } from '@/components/layout/page-header';
 import { ChipsInput } from '@/components/forms/chips-input';
@@ -15,7 +27,14 @@ import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from '@
 import { Textarea } from '@/components/ui/textarea';
 import { ToggleGroup, ToggleGroupItem } from '@/components/ui/toggle-group';
 import { useSemLocalidadesTexto } from '@/features/conta/queries';
-import { useLocalidades, useObjetos, usePrefetchLocalidade } from '@/features/rede/hooks';
+import { AvisoAmbar } from '@/features/configuracoes/aviso-ambar';
+import {
+  useInterfacesCadastradas,
+  useInventarioStatus,
+  useLocalidades,
+  useObjetos,
+  usePrefetchLocalidade,
+} from '@/features/rede/hooks';
 import { useCriarObjeto } from '@/features/tarefas/mutations';
 import { useVerificarNome } from '@/features/tarefas/queries';
 import { useI18n } from '@/i18n';
@@ -24,6 +43,20 @@ import { MAX_COMENTARIO_OBJETO, problemaDoComentario } from '@/lib/comentario';
 import { sugestoesDoCampo } from '@/lib/inventario';
 import { isByte, isFaixaDePorta, isFqdn, normalizarMac, parseCidr, prefixToMask, separarPortas } from '@/lib/net';
 import { idsDaLinha, MAX_FAIXAS_POR_PROTOCOLO, novaLinha, problemasDasLinhas, resumoDasLinhas } from '@/lib/servico';
+import {
+  descricaoDoPool,
+  descricaoDoVip,
+  idDoCampoNat,
+  interfacesParaVip,
+  POOL_INICIAL,
+  poolDoPayload,
+  problemasDoPool,
+  problemasDoVip,
+  situacaoDoNat,
+  VIP_INICIAL,
+  vipDoPayload,
+} from '@/lib/nat';
+import { PoolCampos, VipCampos } from './nat-campos';
 import { ServicoLinhas } from './servico-linhas';
 
 const MASCARA_PADRAO = '/32';
@@ -32,31 +65,36 @@ const MAX_NOME_OBJETO = 79;
 const MAX_MACS = 50;
 
 /**
- * Valores gravados em `formType`, agrupados pelo espaço de nomes do FortiOS (T0 fase 3): endereços (address + addrgrp)
- * e serviços (service custom + service group). `membros`: categoria do inventário dos membros do grupo
+ * Valores gravados em `formType`, em grupos no seletor. `espaco`: o espaço de nomes do FortiOS (checagem do nome): VIP
+ * divide o de endereços; IP pool tem o próprio (023). `membros`: categoria do inventário dos membros do grupo
  * (src/lib/inventario.js). Rótulos em formularios.objeto.tipos/titulos.
  */
 const GRUPOS_DE_TIPO = [
   {
     chave: 'enderecos',
-    espaco: 'endereco',
     tipos: [
-      { value: 'ip', icon: Network },
-      { value: 'fqdn', icon: Globe },
-      { value: 'mac', icon: EthernetPort },
-      { value: 'addressGroup', icon: Boxes, membros: 'enderecoOrigem' },
+      { value: 'ip', espaco: 'endereco', icon: Network },
+      { value: 'fqdn', espaco: 'endereco', icon: Globe },
+      { value: 'mac', espaco: 'endereco', icon: EthernetPort },
+      { value: 'addressGroup', espaco: 'endereco', icon: Boxes, membros: 'enderecoOrigem' },
     ],
   },
   {
     chave: 'servicos',
-    espaco: 'servico',
     tipos: [
-      { value: 'servico', icon: Cable },
-      { value: 'grupoServico', icon: Combine, membros: 'servico' },
+      { value: 'servico', espaco: 'servico', icon: Cable },
+      { value: 'grupoServico', espaco: 'servico', icon: Combine, membros: 'servico' },
+    ],
+  },
+  {
+    chave: 'nat',
+    tipos: [
+      { value: 'vip', espaco: 'endereco', icon: ArrowRightLeft },
+      { value: 'ippool', espaco: 'ippool', icon: Layers2 },
     ],
   },
 ];
-const TIPOS = GRUPOS_DE_TIPO.flatMap((g) => g.tipos.map((tipo) => ({ ...tipo, espaco: g.espaco })));
+const TIPOS = GRUPOS_DE_TIPO.flatMap((g) => g.tipos);
 const tipoDe = (value) => TIPOS.find((t) => t.value === value) ?? TIPOS[0];
 
 /** Tipo do serviço (ajuste da T0): 'portas' = linhas TCP/UDP/SCTP; ICMP e IP com os campos próprios. */
@@ -87,6 +125,9 @@ const INITIAL = {
   linhasServico: [novaLinha(1)],
   icmpTipo: '',
   protocoloNumero: '',
+  // NAT (023): src/lib/nat.js.
+  vip: VIP_INICIAL,
+  ippool: POOL_INICIAL,
   desc: '',
   obs: '',
 };
@@ -104,8 +145,14 @@ function reducer(state, event) {
     }
     case 'localidade':
       if (event.value === state.localidade) return state;
-      // Os membros do grupo são objetos da localidade: trocar a localidade limpa a seleção.
-      return { ...state, localidade: event.value, membros: [], membrosText: '' };
+      // Os membros do grupo e a interface do VIP são da localidade: trocar a localidade limpa a seleção.
+      return {
+        ...state,
+        localidade: event.value,
+        membros: [],
+        membrosText: '',
+        vip: { ...state.vip, extintf: VIP_INICIAL.extintf },
+      };
     case 'reset':
       // Reset completo após o envio (inclui os membros: corrige B17). Mantém tipo e localidade.
       return { ...INITIAL, tipo: state.tipo, localidade: state.localidade };
@@ -135,14 +182,14 @@ function ipEMascara(form) {
 }
 
 /**
- * Formulário de objeto (os 6 tipos), usado pela página Enviar objeto e pelo painel Novo objeto da regra (T1 fase 3):
+ * Formulário de objeto (os 8 tipos), usado pela página Enviar objeto e pelo painel Novo objeto da regra (T1 fase 3):
  * mesma validação, mesma checagem de nome em tempo real e o mesmo envio (`createObjeto`).
  *
  * - inicial: `{ tipo, localidade, nome }` (lido só na montagem; para recomeçar, troque a `key`).
  * - localidadeFixa: a localidade aparece só para leitura (o painel: o objeto é da localidade da regra).
  * - variante: 'pagina' (cabeçalho da página e a barra de envio presa ao rodapé) | 'painel' (só o conteúdo, com a barra
  *   no fim do painel).
- * - onEnviado({ resposta, formType, nome, macs }): depois do envio com sucesso (o toast é de quem usa). Na página, o
+ * - onEnviado({ resposta, formType, nome, macs, vip, ippool }): depois do envio com sucesso (o toast é de quem usa). Na página, o
  *   formulário é limpo em seguida (mantém tipo e localidade).
  * - onSujoChange(sujo): avisa quando algo difere do estado inicial (o painel pede confirmação para descartar).
  */
@@ -182,6 +229,14 @@ export function ObjetoForm({
   // Nome único no espaço do tipo (7b): trocar entre endereço e serviço refaz a checagem (outra chave).
   const nome = useVerificarNome({ localidade: form.localidade, espaco: tipo.espaco, nome: form.nomeObj });
   const nomeRepetido = nome.livre === false;
+
+  // NAT (023): VIP e IP pool só com o Central NAT desligado (e lido). O VIP escolhe a interface da localidade.
+  const ehNat = tipo.value === 'vip' || tipo.value === 'ippool';
+  const inventario = useInventarioStatus(ehNat ? form.localidade : '', { refetchOnWindowFocus: 'always' });
+  const situacaoNat = ehNat && form.localidade ? situacaoDoNat(inventario.data) : null;
+  const natBloqueado = Boolean(situacaoNat) && situacaoNat !== 'ok';
+  const interfaces = useInterfacesCadastradas(tipo.value === 'vip' ? form.localidade : '');
+  const interfacesDoVip = useMemo(() => interfacesParaVip(interfaces.data), [interfaces.data]);
 
   // T0: membros de um grupo de endereços = endereços e grupos de endereço; de um grupo de serviços = serviços e grupos
   // de serviço. Digitar em outra caixa resolve para o nome exato do inventário (o mesmo do formulário de regra).
@@ -282,6 +337,22 @@ export function ObjetoForm({
     }
   }
 
+  if (ehNat) {
+    const problemas = form.tipo === 'vip' ? problemasDoVip(form.vip) : problemasDoPool(form.ippool);
+    if (form.tipo === 'vip' && !interfaces.loading && !interfacesDoVip.includes(form.vip.extintf)) {
+      problemas.push({ campo: 'extintf', motivo: 'invalido' });
+    }
+    for (const { campo, motivo } of problemas) {
+      const chave = ['quantidade', 'invertida'].includes(motivo) ? motivo : campo;
+      problems.push([
+        idDoCampoNat(campo),
+        falta(`nat.${campo}`),
+        t(`formularios.objeto.nat.erros.${chave}`),
+        motivo !== 'obrigatorio',
+      ]);
+    }
+  }
+
   // Auditoria (020): o comentário não pode ter ISendIt# nem passar do limite (contado escapado, como no servidor).
   const comentarioProblema = problemaDoComentario(form.desc, MAX_COMENTARIO_OBJETO);
   if (comentarioProblema) {
@@ -305,6 +376,7 @@ export function ObjetoForm({
   const described = (id, help) => fieldIds(id, { help, error: errorFor(id) });
 
   const summary = (() => {
+    if (natBloqueado) return t('formularios.objeto.nat.indisponivel');
     const nomeObj = form.nomeObj.trim() || t('formularios.objeto.semNome');
     const partes = [titulo(form.tipo), nomeObj];
     if (form.tipo === 'ip') partes.push(endereco ? `${endereco.ip}${endereco.masc}` : '?');
@@ -316,13 +388,15 @@ export function ObjetoForm({
         const detalhe = form.tipoServico === 'ICMP' ? form.icmpTipo.trim() : form.protocoloNumero.trim();
         partes.push([form.tipoServico, detalhe].filter(Boolean).join(' '));
       }
-    } else partes.push(t('formularios.objeto.resumoMembros', { n: membrosFinal.length }));
+    } else if (form.tipo === 'vip') partes.push(descricaoDoVip(form.vip));
+    else if (form.tipo === 'ippool') partes.push(descricaoDoPool(form.ippool));
+    else partes.push(t('formularios.objeto.resumoMembros', { n: membrosFinal.length }));
     return partes.join(' · ');
   })();
 
   const handleSubmit = async (e) => {
     e.preventDefault();
-    if (submitting) return;
+    if (submitting || natBloqueado) return;
     if (problems.length) {
       setShowErrors(true);
       focusField(problems[0][0]);
@@ -357,12 +431,21 @@ export function ObjetoForm({
       portaOrigem: '',
       icmpTipo: servico && form.tipoServico === 'ICMP' ? form.icmpTipo.trim() : '',
       protocoloNumero: servico && form.tipoServico === 'IP' ? form.protocoloNumero.trim() : '',
+      vip: formType === 'vip' ? vipDoPayload(form.vip) : null,
+      ippool: formType === 'ippool' ? poolDoPayload(form.ippool) : null,
       localidade: form.localidade,
     };
 
     try {
       const resposta = await criarObjeto(payload);
-      onEnviado?.({ resposta, formType, nome: form.nomeObj.trim(), macs: payload.macs });
+      onEnviado?.({
+        resposta,
+        formType,
+        nome: form.nomeObj.trim(),
+        macs: payload.macs,
+        vip: payload.vip,
+        ippool: payload.ippool,
+      });
       if (variante === 'pagina') {
         dispatch({ type: 'reset' });
         setShowErrors(false);
@@ -384,10 +467,14 @@ export function ObjetoForm({
       <FormSection icon={MapPin} title={t('formularios.objeto.tipoELocalidade')}>
         <fieldset className="grid gap-3">
           <legend className="mb-2 text-sm font-medium">{t('formularios.objeto.tipo')}</legend>
-          {/* Dois grupos (endereços e serviços), uma escolha só: o grupo sem o tipo atual fica sem item marcado. */}
-          <div className="grid gap-3 sm:grid-cols-[2fr_1fr]">
+          {/* Três grupos (endereços na linha de cima; serviços e NAT embaixo), uma escolha só: os grupos sem o tipo atual
+              ficam sem item marcado. */}
+          <div className="grid gap-3 sm:grid-cols-2">
             {GRUPOS_DE_TIPO.map((grupo) => (
-              <div key={grupo.chave} className="grid content-start gap-1.5">
+              <div
+                key={grupo.chave}
+                className={cn('grid content-start gap-1.5', grupo.tipos.length === 4 && 'sm:col-span-2')}
+              >
                 <span id={`obj-tipo-${grupo.chave}`} className="text-xs font-medium text-muted-foreground">
                   {t(`formularios.objeto.grupos.${grupo.chave}`)}
                 </span>
@@ -457,6 +544,11 @@ export function ObjetoForm({
       </FormSection>
 
       <FormSection icon={tipo.icon} title={titulo(form.tipo)}>
+        {natBloqueado && (
+          <AvisoAmbar>
+            {t(situacaoNat === 'central_nat' ? 'formularios.regra.nat.central' : 'formularios.regra.nat.reimportar')}
+          </AvisoAmbar>
+        )}
         <FormField
           id="obj-nome"
           label={t('formularios.objeto.nome')}
@@ -693,6 +785,32 @@ export function ObjetoForm({
           </>
         )}
 
+        {form.tipo === 'vip' &&
+          (form.localidade && interfaces.error ? (
+            <InlineError message={interfaces.error} onRetry={interfaces.reload} />
+          ) : (
+            <VipCampos
+              vip={form.vip}
+              onChange={set('vip')}
+              interfaces={interfacesDoVip}
+              loading={interfaces.loading}
+              disabled={!form.localidade}
+              errorFor={errorFor}
+              touch={touch}
+              described={described}
+            />
+          ))}
+
+        {form.tipo === 'ippool' && (
+          <PoolCampos
+            pool={form.ippool}
+            onChange={set('ippool')}
+            errorFor={errorFor}
+            touch={touch}
+            described={described}
+          />
+        )}
+
         {ehGrupo && (
           <>
             {form.localidade && objetos.error ? (
@@ -782,8 +900,9 @@ export function ObjetoForm({
   const barra = (
     <SubmitBar
       summary={summary}
-      missing={problems.map(([, text]) => text)}
+      missing={natBloqueado ? [] : problems.map(([, text]) => text)}
       submitting={submitting}
+      disabled={natBloqueado}
       width={variante === 'pagina' ? 'max-w-3xl' : 'max-w-none'}
     />
   );

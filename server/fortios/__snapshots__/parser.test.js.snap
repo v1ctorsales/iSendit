@@ -2,13 +2,16 @@
 
 exports[`parseFortigateConfig > saída completa 1`] = `
 {
+  "centralNat": null,
   "contagem": {
     "enderecos": 6,
     "gruposEndereco": 3,
     "gruposPerfis": 0,
     "gruposServico": 0,
     "gruposUsuario": 0,
+    "gruposVip": 0,
     "interfaces": 4,
+    "ippools": 0,
     "perfisApp": 0,
     "perfisAv": 0,
     "perfisDns": 0,
@@ -19,6 +22,7 @@ exports[`parseFortigateConfig > saída completa 1`] = `
     "sdwan": 0,
     "servicos": 1,
     "usuarios": 0,
+    "vips": 0,
     "zonas": 2,
   },
   "interfaces": [
@@ -126,13 +130,16 @@ exports[`parseFortigateConfig > saída completa 1`] = `
 
 exports[`parseFortigateConfig: T0 (serviços, usuários, MAC, SD-WAN e nomes de regras) > saída completa 1`] = `
 {
+  "centralNat": null,
   "contagem": {
     "enderecos": 7,
     "gruposEndereco": 1,
     "gruposPerfis": 0,
     "gruposServico": 1,
     "gruposUsuario": 2,
+    "gruposVip": 0,
     "interfaces": 2,
+    "ippools": 0,
     "perfisApp": 0,
     "perfisAv": 0,
     "perfisDns": 0,
@@ -143,6 +150,7 @@ exports[`parseFortigateConfig: T0 (serviços, usuários, MAC, SD-WAN e nomes de 
     "sdwan": 2,
     "servicos": 6,
     "usuarios": 2,
+    "vips": 0,
     "zonas": 1,
   },
   "interfaces": [
@@ -298,13 +306,16 @@ exports[`parseFortigateConfig: T0 (serviços, usuários, MAC, SD-WAN e nomes de 
 
 exports[`parseFortigateConfig: T1 (system settings e perfis de segurança) > saída completa 1`] = `
 {
+  "centralNat": null,
   "contagem": {
     "enderecos": 7,
     "gruposEndereco": 1,
     "gruposPerfis": 2,
     "gruposServico": 1,
     "gruposUsuario": 2,
+    "gruposVip": 0,
     "interfaces": 2,
+    "ippools": 0,
     "perfisApp": 2,
     "perfisAv": 3,
     "perfisDns": 2,
@@ -315,6 +326,7 @@ exports[`parseFortigateConfig: T1 (system settings e perfis de segurança) > sa�
     "sdwan": 2,
     "servicos": 6,
     "usuarios": 2,
+    "vips": 0,
     "zonas": 1,
   },
   "interfaces": [

@@ -19,7 +19,7 @@ import { useI18n } from '@/i18n';
 import { cn } from '@/lib/utils';
 
 /**
- * Painel Novo objeto da regra (T1 fase 3): os 6 formulários de Enviar objeto (`ObjetoForm`) num Sheet, sem sair da regra.
+ * Painel Novo objeto da regra (T1 fase 3): os 8 formulários de Enviar objeto (`ObjetoForm`) num Sheet, sem sair da regra.
  * À direita no desktop (`sm:max-w-xl`), tela cheia no celular com "Voltar à regra" no topo (além do X). A localidade é
  * a da regra (fixa); o tipo e o nome vêm do campo que abriu (`contexto`: `{ id, campo, tipo, nome, opener }`).
  *
@@ -27,7 +27,7 @@ import { cn } from '@/lib/utils';
  * alterações pede confirmação. Ao fechar sem enviar, o foco volta a quem abriu (o botão, ou o campo se quem abriu era a
  * mensagem "Objeto não encontrado"); depois de enviar, ao campo que abriu o painel.
  *
- * - onCriado({ formType, nome, macs, resposta }): o chamado do objeto foi criado (a página seleciona e mostra o toast).
+ * - onCriado({ formType, nome, macs, vip, ippool, resposta }): o chamado do objeto foi criado (a página seleciona e mostra o toast).
  * - onFechar(): o painel fechou (enviado ou não).
  */
 export function NovoObjetoPainel({ aberto, contexto, localidade, onCriado, onFechar }) {

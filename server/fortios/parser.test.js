@@ -39,9 +39,13 @@ const VAZIO = {
     perfisDns: 0,
     perfisApp: 0,
     perfisIps: 0,
+    vips: 0,
+    gruposVip: 0,
+    ippools: 0,
   },
   ngfwModo: 'profile-based',
   settingsPresente: false,
+  centralNat: null,
 };
 
 describe('parseFortigateConfig', () => {
@@ -656,5 +660,97 @@ describe('parseFortigateConfig: T1 (system settings e perfis de segurança)', ()
 
   it('CRLF dá o mesmo resultado', () => {
     expect(parseFortigateConfig(t1.replace(/\n/g, '\r\n'))).toEqual(r);
+  });
+});
+
+describe('parseFortigateConfig: NAT (023: VIP, grupo de VIP, IP pool e central-nat)', () => {
+  const ler = (nome) => fs.readFileSync(path.join(__dirname, '__fixtures__', nome), 'utf8');
+  const config = ler('config-nat.txt');
+  const r = parseFortigateConfig(config);
+  const info = (nome) => JSON.parse(r.objetos.find((o) => o.nome === nome).info);
+  const SEM_PF = { portforward: false, protocolo: null, extport: null, mappedport: null };
+
+  it('contagens e centralNat desligado (system settings e as seções novas no arquivo)', () => {
+    expect(r.contagem).toMatchObject({ vips: 6, gruposVip: 2, ippools: 4, enderecos: 2, gruposEndereco: 1 });
+    expect(r.centralNat).toBe(false);
+  });
+
+  it('VIP: os padrões que o show omite são completados', () => {
+    expect(info('VIP_SIMPLES')).toEqual({
+      tipo: 'static-nat',
+      extip: '203.0.113.10',
+      mappedip: '10.0.0.5',
+      extintf: 'any',
+      ...SEM_PF,
+    });
+    // Sem a linha `protocol`: TCP.
+    expect(info('VIP_TCP')).toMatchObject({
+      extintf: 'wan1',
+      portforward: true,
+      protocolo: 'TCP',
+      extport: '443',
+      mappedport: '8443',
+    });
+    // Sem `mappedport`: a mesma faixa externa.
+    expect(info('VIP_UDP_FAIXA')).toMatchObject({ protocolo: 'UDP', extport: '5000-5010', mappedport: '5000-5010' });
+  });
+
+  it('server-load-balance: os realservers não viram VIP nem mudam o IP; access-proxy entra pelo nome', () => {
+    expect(info('VIP_BALANCEADO')).toEqual({
+      tipo: 'server-load-balance',
+      extip: '203.0.113.14',
+      mappedip: null,
+      extintf: 'wan1',
+      ...SEM_PF,
+    });
+    expect(info('VIP_ZTNA').tipo).toBe('access-proxy');
+    expect(r.objetos.some((o) => o.nome === '1' || o.nome === '2')).toBe(false);
+  });
+
+  it('vários mappedip são juntados; sem mappedip vale o mapped-addr', () => {
+    const vip = (linhas) => {
+      const saida = parseFortigateConfig(`config firewall vip\nedit "V"\n${linhas}\nnext\nend`);
+      return JSON.parse(saida.objetos[0].info);
+    };
+    expect(vip('set mappedip "10.0.0.1" "10.0.0.2"')).toMatchObject({ extip: null, mappedip: '10.0.0.1, 10.0.0.2' });
+    expect(vip('set type fqdn\nset mapped-addr "SRV"')).toMatchObject({ tipo: 'fqdn', mappedip: 'SRV' });
+  });
+
+  it('grupo de VIP e IP pool (os 4 tipos; sem a linha type = overload)', () => {
+    expect(info('GRP_VIP_WAN1')).toEqual({ extintf: 'wan1', membros: ['VIP_TCP', 'VIP_BALANCEADO'] });
+    expect(info('GRP_VIP_QUALQUER')).toEqual({ extintf: 'any', membros: ['VIP_SIMPLES'] });
+    expect(info('POOL_OVERLOAD')).toEqual({ tipo: 'overload', inicio: '203.0.113.20', fim: '203.0.113.30' });
+    expect(['POOL_1_1', 'POOL_FPR', 'POOL_PBA'].map((n) => info(n).tipo)).toEqual([
+      'one-to-one',
+      'fixed-port-range',
+      'port-block-allocation',
+    ]);
+  });
+
+  it('centralNat: enable em qualquer VDOM, seções vazias e arquivos antigos', () => {
+    const ligado = config.replace('    set gui-dns-database enable', '    set central-nat enable');
+    expect(parseFortigateConfig(ligado).centralNat).toBe(true);
+    const settings = (linha = '') => `config system settings\n${linha}\nend\n`;
+    const vazias = 'config firewall vip\nend\nconfig firewall ippool\nend\n';
+    expect(parseFortigateConfig(settings() + settings('set central-nat enable') + vazias).centralNat).toBe(true);
+    expect(parseFortigateConfig(settings('set central-nat disable') + vazias).centralNat).toBe(false);
+    // Tabelas vazias: o show traz só `config ... end`.
+    expect(parseFortigateConfig(settings() + vazias)).toMatchObject({
+      centralNat: false,
+      contagem: { vips: 0, gruposVip: 0, ippools: 0 },
+    });
+    // Sem system settings ou sem uma das seções: não se sabe.
+    expect(parseFortigateConfig(vazias).centralNat).toBeNull();
+    expect(parseFortigateConfig(`${settings()}config firewall vip\nend`).centralNat).toBeNull();
+    for (const antigo of ['config-exemplo.txt', 'config-t0.txt', 'config-t1.txt']) {
+      expect(parseFortigateConfig(ler(antigo)).centralNat).toBeNull();
+    }
+  });
+
+  it('VIP divide o espaço de nomes com os endereços (vale o endereço); IP pool tem o próprio', () => {
+    const saida = parseFortigateConfig(
+      ['address', 'vip', 'ippool'].map((s) => `config firewall ${s}\nedit "X"\nnext\nend`).join('\n')
+    );
+    expect(saida.objetos.map((o) => o.categoria)).toEqual(['endereco', 'ippool']);
   });
 });

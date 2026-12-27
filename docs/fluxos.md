@@ -430,3 +430,19 @@ Perdeu o celular e os códigos: Admin → Usuários (ou Clientes > Acesso) → m
   etapas" → mfaResetUsuario → sessões caem, e-mail para a pessoa. Proprietário da Administradora: npm run cripto -- desativar-mfa
 Redefinir a senha pelo e-mail NÃO desliga: o código continua sendo pedido
 ```
+
+## 33. NAT: IP pool, VIP e Central NAT (migration 023)
+```
+Importação: show firewall vip / vipgrp / ippool entram no TXT → importar_config_nat (+ localidades.central_nat)
+  central-nat enable em system settings → true; TXT novo sem a linha → false; TXT antigo → null (e os VIPs e pools saem)
+Enviar regra → seção NAT (só Permitir): Sem NAT | NAT com IP da interface de saída | NAT com IP pool (escolhe o pool)
+  centralNat true: aviso "Este firewall usa Central NAT…", a regra segue sem NAT · null: só o IP pool fica desabilitado
+  Destino: VIPs e grupos com o selo VIP; os escolhidos aparecem abaixo com o IP externo → interno
+    VIP de uma interface que não serve para a origem → erro no campo e envio bloqueado (conferido de novo ao trocar a origem)
+  enviar → createRegra { ..., nat, natPool } → 400 nat_indisponivel | objeto_inexistente | vip_interface
+    → script com set ippool enable / set poolname → tasks.nat_info cifrado
+Pedir VIP ou IP pool: Enviar objeto (grupo NAT) ou "Novo objeto" no Destino e no IP pool da regra (fluxo 27)
+  VIP: a porta interna acompanha a externa até ser editada · pool: overload ou one-to-one
+  → createObjeto { formType: 'vip' | 'ippool' } → config firewall vip | ippool → inventário com o selo Pendente
+  A regra que usa o objeto fica bloqueada até ele ser concluído; cancelar o objeto cancela a regra (fluxos 26 e 30)
+```

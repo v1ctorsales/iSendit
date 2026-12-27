@@ -4,7 +4,8 @@ import { cifrarLinha, decifrarLinhas, garantirObjetosCifrados } from '../campos-
 import { conferirImpressoes } from '../cripto.js';
 import { empresaDona } from '../empresa.js';
 import { HttpError } from '../http.js';
-import { CATEGORIAS, CATEGORIAS_DE_PERFIL, espacoDe } from '../fortios/inventario.js';
+import { CATEGORIAS, CATEGORIAS_DE_PERFIL } from '../fortios/inventario.js';
+import { CATEGORIAS_DE_NAT, descricaoDeNat, natParaResposta } from '../fortios/nat.js';
 import { parseFortigateConfig } from '../fortios/parser.js';
 import { m } from '../i18n.js';
 import { falhaNoBanco, supabase } from '../supabase.js';
@@ -194,7 +195,7 @@ export const localidadesActions = {
       const [loc, servicos, perfis] = await Promise.all([
         supabase
           .from('localidades')
-          .select('importado_em, regras_nomes, ngfw_modo')
+          .select('importado_em, regras_nomes, ngfw_modo, central_nat')
           .eq('empresa', empresa)
           .eq('nome', input.localidade)
           .maybeSingle(),
@@ -212,6 +213,8 @@ export const localidadesActions = {
         temRegrasNomes: Boolean(loc.data.regras_nomes),
         ngfwModo: loc.data.ngfw_modo ?? null,
         temPerfis: (perfis.count ?? 0) > 0,
+        // NAT (023): true | false | null (null = ainda não importada com os comandos novos).
+        centralNat: loc.data.central_nat ?? null,
       };
     },
   },
@@ -228,7 +231,7 @@ export const localidadesActions = {
       }
 
       // O conteúdo do arquivo nunca vai para log nem para o banco: só o que o parser devolve (sem credenciais).
-      const { interfaces, objetos, regras, contagem, ngfwModo, settingsPresente } = parseFortigateConfig(
+      const { interfaces, objetos, regras, contagem, ngfwModo, settingsPresente, centralNat } = parseFortigateConfig(
         input.conteudo
       );
       if (interfaces.length === 0 && objetos.length === 0 && regras.length === 0) {
@@ -246,7 +249,7 @@ export const localidadesActions = {
           info: o.info,
           categoria: o.categoria,
           // Coluna antiga, só informativa: endereços como antes, o resto sem.
-          tipo: espacoDe(o.categoria) === 'endereco' ? 'origem/destino' : null,
+          tipo: ['endereco', 'grupo_endereco'].includes(o.categoria) ? 'origem/destino' : null,
           empresa: sessao.sub,
         });
         return { nome, nome_hash, tipo, info, categoria };
@@ -262,10 +265,10 @@ export const localidadesActions = {
         ? cifrarLinha('localidades', { regras_nomes: JSON.stringify(regras) }).regras_nomes
         : null;
 
-      // Uma ida ao banco, numa transação (B12; importar_config_t1 desde a T1, 017): se algo falhar, nada muda. A função confere que a
-      // localidade é desta empresa (404 se não: S3) e mantém os objetos de tarefas ainda abertas (B14).
+      // Uma ida ao banco, numa transação (B12; importar_config_nat desde o NAT, 023): se algo falhar, nada muda. A função
+      // confere que a localidade é desta empresa (404 se não: S3) e mantém os objetos de tarefas ainda abertas (B14).
       const total = await rpc(
-        'importar_config_t1',
+        'importar_config_nat',
         {
           p_empresa: sessao.sub,
           p_localidade: input.localidade,
@@ -274,6 +277,7 @@ export const localidadesActions = {
           p_regras_nomes: regrasNomes,
           // T1: sem `config system settings` no arquivo (ou sem a linha), o padrão do FortiOS (profile-based).
           p_ngfw_modo: ngfwModo,
+          p_central_nat: centralNat,
         },
         'Erro ao importar o config'
       );
@@ -285,6 +289,7 @@ export const localidadesActions = {
         contagem,
         ngfwModo,
         settingsPresente,
+        centralNat,
         importadoEm: total.importado_em ?? null,
         objetosDeTarefaMantidos: total.objetos_de_tarefa_mantidos ?? 0,
       };
@@ -422,6 +427,16 @@ export const objetosActions = {
       // nome e info cifrados (010); os legados em texto puro passam como estão.
       return decifrarLinhas('objetos', data).map(({ nome, info, categoria, origem, tarefa_id: tarefaId }) => {
         const pendente = origem === 'tarefa' && tarefaId != null ? pendentes.get(Number(tarefaId)) : undefined;
+        // NAT (023): o JSON do inventário nunca sai; `info` é o texto legível e `nat` o que o formulário precisa.
+        if (CATEGORIAS_DE_NAT.includes(categoria)) {
+          return {
+            nome,
+            info: descricaoDeNat(categoria, info),
+            categoria,
+            nat: natParaResposta(categoria, info),
+            ...(pendente ? { pendente } : {}),
+          };
+        }
         // Usuário local: o info é o `set type` do FortiOS (password, ldap…). "type: password" deixa claro que é o tipo de
         // autenticação, não a senha (que nunca é lida).
         const infoVisivel = categoria === 'usuario' && info ? `type: ${info}` : info;

@@ -10,6 +10,7 @@ import { AvisoAmbar } from './aviso-ambar';
 import { useI18n } from '@/i18n';
 import { cn } from '@/lib/utils';
 import { SCRIPT_EXPORTACAO } from '@/config/fortigate';
+import { estadoDoCentralNat } from '@/lib/nat';
 
 /** Tamanho do arquivo com o separador decimal do idioma (`formatarNumero` do useI18n). */
 function formatBytes(bytes, formatarNumero) {
@@ -165,6 +166,12 @@ export function ImportarConfig({ localidade }) {
             modo: t(`configuracoes.importar.ngfwModos.${result.ngfwModo ?? 'profile-based'}`),
           })}
         </p>
+        <p className="text-sm">
+          {t('configuracoes.importar.centralNat', {
+            estado: t(`configuracoes.localidades.centralNat.${estadoDoCentralNat(result.centralNat)}`),
+          })}
+        </p>
+        {result.centralNat === null && <AvisoAmbar>{t('configuracoes.importar.semNat')}</AvisoAmbar>}
         {!result.settingsPresente && <AvisoAmbar>{t('configuracoes.importar.semSettings')}</AvisoAmbar>}
         <ResumoImportacao contagem={result.contagem} />
         {/* Todo FortiGate tem serviços; zero nomes de regras pode ser legítimo (firewall novo), por isso só avisa. */}

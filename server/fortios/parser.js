@@ -1,3 +1,4 @@
+import { infoDoGrupoVip, infoDoPool, infoDoVip } from './nat.js';
 import { espacoDe, NGFW_MODOS, NGFW_PADRAO, SECOES_DE_PERFIL } from './inventario.js';
 
 /**
@@ -20,6 +21,8 @@ import { espacoDe, NGFW_MODOS, NGFW_PADRAO, SECOES_DE_PERFIL } from './inventari
  * antivirus profile, webfilter profile, dnsfilter profile, application list, ips sensor): só o NOME de cada `edit` de
  * primeiro nível (os `edit` numéricos de `config entries`, `config filters` etc. ficam nos sub-blocos e não contam) e,
  * em AV e Web Filter, `proxy` se `set feature-set proxy`, senão `flow`.
+ * NAT (023): firewall vip, vipgrp e ippool (`info` em JSON, server/fortios/nat.js; o `show` omite os padrões, que são
+ * completados aqui) e o `central-nat` de system settings.
  *
  * SEGURANÇA: de `user local` e `user group` só `type` e `member` são lidos (lista de permissão). Senhas (`passwd`),
  * tokens, e-mails, telefones e qualquer outro campo nunca chegam ao retorno, e o texto original não fica em nenhuma
@@ -35,6 +38,8 @@ import { espacoDe, NGFW_MODOS, NGFW_PADRAO, SECOES_DE_PERFIL } from './inventari
  * - `sdwan`: { habilitado, zonas }.
  * - `ngfwModo`: `profile-based` | `policy-based` (`set ngfw-mode` de `config system settings`; sem a linha ou sem a
  *   seção, `profile-based`, o padrão do FortiOS). `settingsPresente`: a seção veio no arquivo.
+ * - `centralNat`: true (algum `set central-nat enable`), false (o arquivo trouxe system settings, firewall vip e firewall
+ *   ippool, mesmo vazias) ou null (arquivo gerado com os comandos antigos: não se sabe).
  * - `contagem`: quantos de cada (números, nunca nomes).
  */
 export function parseFortigateConfig(texto) {
@@ -61,8 +66,8 @@ export function parseFortigateConfig(texto) {
     interfaces.push({ nome: alias ? `${nome} (alias: ${alias})` : nome, tipo: 'interface', membros: [] });
   }
 
-  const objetos = [...enderecos(linhas), ...servicos(linhas), ...usuarios(linhas), ...perfis(linhas)];
-  const { ngfwModo, settingsPresente } = lerSettings(linhas);
+  const objetos = [...enderecos(linhas), ...servicos(linhas), ...usuarios(linhas), ...perfis(linhas), ...nat(linhas)];
+  const { ngfwModo, settingsPresente, centralNat } = lerSettings(linhas);
   const unicosObjetos = unicos(objetos, (o) => `${espacoDe(o.categoria)}:${o.nome}`);
   const todasInterfaces = unicos([...zonas, ...sdwan.zonas, ...interfaces], (i) => i.nome);
   const regras = nomesDeRegras(linhas);
@@ -81,6 +86,7 @@ export function parseFortigateConfig(texto) {
     sdwan: { habilitado: sdwan.habilitado, zonas: sdwan.zonas.map((z) => z.nome) },
     ngfwModo,
     settingsPresente,
+    centralNat,
     contagem: {
       interfaces: porTipo('interface'),
       zonas: porTipo('zona'),
@@ -99,6 +105,9 @@ export function parseFortigateConfig(texto) {
       perfisDns: porCategoria('perfil_dns'),
       perfisApp: porCategoria('perfil_app'),
       perfisIps: porCategoria('perfil_ips'),
+      vips: porCategoria('vip'),
+      gruposVip: porCategoria('grupo_vip'),
+      ippools: porCategoria('ippool'),
     },
   };
 }
@@ -225,7 +234,50 @@ function lerSettings(linhas) {
     const valor = valores(b.sets, 'ngfw-mode')[0];
     if (valor) ngfwModo = NGFW_MODOS.includes(valor) ? valor : NGFW_PADRAO;
   }
-  return { ngfwModo, settingsPresente: blocos.length > 0 };
+  const settingsPresente = blocos.length > 0;
+  // Vários VDOMs: qualquer `enable` liga o aviso. Desligado só se o arquivo tem as seções novas (o `show` de uma tabela
+  // vazia traz `config ... end`); sem elas, null = comandos antigos.
+  const ligado = blocos.some((b) => valores(b.sets, 'central-nat').includes('enable'));
+  const comandosNovos =
+    settingsPresente &&
+    ['config firewall vip', 'config firewall ippool'].every((secao) => blocosDaSecao(linhas, secao).length > 0);
+  return { ngfwModo, settingsPresente, centralNat: ligado ? true : comandosNovos ? false : null };
+}
+
+/** VIPs, grupos de VIP e IP pools (023), com os padrões que o `show` omite. Sub-blocos (`realservers`) não contam. */
+function nat(linhas) {
+  const saida = [];
+  for (const { nome, sets } of itensDaSecao(linhas, 'config firewall vip')) {
+    const v = (chave) => valores(sets, chave)[0];
+    const mapeados = valores(sets, 'mappedip');
+    saida.push({
+      nome,
+      categoria: 'vip',
+      info: infoDoVip({
+        tipo: v('type'),
+        extip: v('extip'),
+        mappedip: mapeados.length ? mapeados.join(', ') : v('mapped-addr'),
+        extintf: v('extintf'),
+        portforward: v('portforward') === 'enable',
+        protocolo: v('protocol'),
+        extport: v('extport'),
+        mappedport: v('mappedport'),
+      }),
+    });
+  }
+  for (const { nome, sets } of itensDaSecao(linhas, 'config firewall vipgrp')) {
+    const info = infoDoGrupoVip({ extintf: valores(sets, 'interface')[0], membros: valores(sets, 'member') });
+    saida.push({ nome, categoria: 'grupo_vip', info });
+  }
+  for (const { nome, sets } of itensDaSecao(linhas, 'config firewall ippool')) {
+    const v = (chave) => valores(sets, chave)[0];
+    saida.push({
+      nome,
+      categoria: 'ippool',
+      info: infoDoPool({ tipo: v('type'), inicio: v('startip'), fim: v('endip') }),
+    });
+  }
+  return saida;
 }
 
 /**

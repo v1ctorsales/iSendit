@@ -96,6 +96,27 @@ describe('depois de enviar: seleção no campo', () => {
     }
   });
 
+  it('NAT (023): VIP cabe no destino e pool no campo dele; senão, o aviso diz em que campo escolher', () => {
+    const POOL = { chave: 'natPool', id: 'regra-ippool', campo: 'ippool', pedir: 'ippool' };
+    const vip = { extip: '200.1.1.10', mappedip: '10.0.0.5', extintf: 'wan1', portForward: false };
+    const ippool = { tipo: 'overload', inicio: '200.1.1.20', fim: '200.1.1.30' };
+    const criar = (cfg, formType) =>
+      resultadoDoPainel(contextoDoCampo(cfg), { formType, nome: 'N', vip, ippool, resposta });
+
+    expect(contextoDoCampo(POOL)).toMatchObject({ chave: 'natPool', tipo: 'ippool', nome: '' });
+    expect(criar(CAMPO.destino, 'vip')).toMatchObject({ cabe: true, outroCampo: null });
+    expect(criar(CAMPO.destino, 'vip').objeto.nat).toEqual({ tipo: 'static-nat', extintf: 'wan1' });
+    expect(criar(CAMPO.origem, 'vip')).toMatchObject({ cabe: false, outroCampo: 'enderecoDestino' });
+    expect(criar(POOL, 'vip')).toMatchObject({ cabe: false, outroCampo: 'enderecoDestino' });
+    expect(criar(POOL, 'ippool').cabe).toBe(true);
+    expect(criar(CAMPO.destino, 'ippool')).toMatchObject({ cabe: false, outroCampo: 'ippool' });
+    expect(criar(POOL, 'ip')).toMatchObject({ cabe: false, outroCampo: 'endereco' });
+
+    // O pool entra no lugar do anterior e o resto da regra fica.
+    const novo = selecionarNoCampo({ ...estado, natOpcao: 'pool', natPool: 'ANTIGO' }, 'natPool', 'N');
+    expect(novo).toEqual({ ...estado, natOpcao: 'pool', natPool: 'N' });
+  });
+
   it('objetos importados não têm pendente', () => {
     const lista = sugestoesDoCampo(
       [{ nome: 'all', info: 'set subnet 0.0.0.0 0.0.0.0', categoria: 'endereco' }],

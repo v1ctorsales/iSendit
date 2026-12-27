@@ -318,6 +318,15 @@ de rede sejam da Pai (o servidor decide pelo token).
   Novo objeto) tem `maxLength`, contador e a ajuda `AjudaDoComentario` (`components/forms/ajuda-do-comentario.jsx`): "O
   identificador ISendIt#<nº do chamado> é adicionado automaticamente ao final do comentário no script.". Texto com `ISendIt#`
   (qualquer caixa) ou acima do limite contado escapado: erro no campo enquanto digita e o envio fica no "Falta:".
+- **NAT (023)** (lógica pura em `src/lib/nat.js`, espelho de `server/fortios/nat.js`; os dois são testados juntos em
+  `server/fortios/nat.test.js`): seção NAT da regra (`regras/nat-secao.jsx`), no lugar do interruptor, só com Permitir: três
+  opções em `RadioGroup` e, em IP pool, o Combobox dos pools com "Novo objeto". `situacaoDoNat(inventarioStatus)`: `ok`,
+  `central_nat` (aviso no lugar das opções) ou `reimportar` (só o IP pool desabilitado). Destino: selo **VIP**
+  (`components/forms/vip-badge.jsx`), a descrição de cada VIP escolhido abaixo do campo e, em vermelho, o que não serve para a
+  origem (`vipsComInterfaceErrada`). Enviar objeto e o painel: grupo **NAT** com VIP e IP Pool (`objetos/nat-campos.jsx`,
+  `problemasDoVip`, `problemasDoPool`); sem suporte na localidade, aviso e envio desabilitado. Detalhe do chamado: NAT da regra
+  (interface, `IP pool X` ou "Não gerado (Central NAT)") e os campos do VIP ou do pool, de `natInfo`. Importação e painel da
+  localidade: contagens novas e a linha do Central NAT.
 
 ---
 

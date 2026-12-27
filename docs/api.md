@@ -114,7 +114,7 @@ Um token de um tipo nunca é aceito no lugar do outro (assinaturas e `purpose` d
 
 ### Códigos (`code`) usados
 
-`mfa_codigo_invalido` 400 · `mfa_codigo_usado` 400 · `mfa_desafio_invalido` 400 · `mfa_a_si` 400 · `mfa_ja_ativa` 409 · `mfa_reinicie` 409 · `mfa_inativa` 409 · `muitas_tentativas` 429 (com `segundos`) · `sessoes_conflito` 409 · `dependencia_pendente` 409 · `tem_dependentes` 409 · `perfis_deny` 400 · `perfis_indisponiveis` 400 (com `motivo`: `policy_based` | `reimportar`) · `perfil_proxy` 400 (com `campos`) · `inventario_desatualizado` 409 · `nome_duplicado` 409 (com `motivo`; regra e, desde a T0 fase 3, objeto) · `objeto_inexistente` 400 (com `campos`; regra e membros de grupo) · `sem_responsavel` 422 · `responsavel_invalido` 400 · `status_nao_permitido` 422 · `conta_inativa` 403 (com `motivo`) · `limite_cadastros` 429 · `perfil` 403 · `limite_usuarios` 422 · `dono_imutavel` 400 · `proprio_perfil` 400 · `remover_a_si` 400 · `senha_atual_incorreta` 400 ·
+`nat_indisponivel` 400 (com `motivo`: `central_nat` | `reimportar`) · `vip_interface` 400 (com `campos`) · `mfa_codigo_invalido` 400 · `mfa_codigo_usado` 400 · `mfa_desafio_invalido` 400 · `mfa_a_si` 400 · `mfa_ja_ativa` 409 · `mfa_reinicie` 409 · `mfa_inativa` 409 · `muitas_tentativas` 429 (com `segundos`) · `sessoes_conflito` 409 · `dependencia_pendente` 409 · `tem_dependentes` 409 · `perfis_deny` 400 · `perfis_indisponiveis` 400 (com `motivo`: `policy_based` | `reimportar`) · `perfil_proxy` 400 (com `campos`) · `inventario_desatualizado` 409 · `nome_duplicado` 409 (com `motivo`; regra e, desde a T0 fase 3, objeto) · `objeto_inexistente` 400 (com `campos`; regra e membros de grupo) · `sem_responsavel` 422 · `responsavel_invalido` 400 · `status_nao_permitido` 422 · `conta_inativa` 403 (com `motivo`) · `limite_cadastros` 429 · `perfil` 403 · `limite_usuarios` 422 · `dono_imutavel` 400 · `proprio_perfil` 400 · `remover_a_si` 400 · `senha_atual_incorreta` 400 ·
 `limite_mensagens` 429 · `email_em_uso` 409 · `email_bloqueado` 400 · `ja_ativo` 400 · `aguarde_reenvio` 429 (com `segundos`) · `limite_convites` 429 · `convite_invalido` 400 ·
 `metodo` 405 · `content_type` 415 · `json_invalido` 400 · `acao_desconhecida` 400 · `validacao` 400 · `filha_invalida` 400 · `sem_token` 401 · `sessao_invalida` 401 · `papel` 403 · `sem_pai` 403 · `login_invalido` 401 · `reset_invalido` 400 · `nao_encontrada` 404 · `duplicado` 409 · `arquivo_grande` 413 · `vazio` 400 · `configuracao` 500 · `interno` 500.
 
@@ -403,6 +403,49 @@ já tem o SSL dele). Snapshots `buildPolicyScript (T1, perfis de segurança)`; o
 
 `get` devolve `perfis` (objeto ou null) para todos que veem o chamado. O e-mail de chamado novo traz os perfis nos detalhes.
 `objetos.list` aceita as categorias de perfil no filtro `categorias`.
+
+### NAT na regra e pedidos de VIP e IP pool (migration 023)
+
+Só `server/fortios/nat.js` monta e lê o JSON de NAT (`tasks.nat_info` e o `info` dos objetos `vip`, `grupo_vip` e `ippool`).
+
+**Regra.** `createRegra` aceita `natPool` (um nome só, nunca uma lista: nome com vírgula é um nome). `natPool` com `nat: disable`
+ou com `deny` = 400 `validacao`. VIP e grupo de VIP valem em `objetodestino`, sozinhos ou junto com endereços, também com `deny`.
+
+| Localidade (`central_nat`) | IP da interface (`nat: enable`) | IP pool | VIP no destino |
+|---|---|---|---|
+| `false` | sim | sim | sim |
+| `null` (não reimportada com os comandos novos) | sim | 400 `nat_indisponivel`, `motivo: reimportar` | não há VIP no inventário |
+| `true` (Central NAT) | 400 `nat_indisponivel`, `motivo: central_nat` | idem | idem |
+
+Num firewall com Central NAT a regra sem NAT é aceita: `tasks.nat` fica **null**, o script sai sem nenhuma linha de NAT e o
+e-mail diz que o NAT não foi gerado.
+
+Ordem dos erros: 404 → 409 `inventario_desatualizado` → 409 `nome_duplicado` → 400 `perfis_indisponiveis` → **400
+`nat_indisponivel`** → 400 `objeto_inexistente` (o pool no campo `natPool`) → **400 `vip_interface`** → 400 `perfil_proxy`.
+
+`vip_interface` (`campos: [{ campo: 'objetodestino', nomes }]`): a `extintf` do VIP tem que casar com a interface de origem. Casa
+quando a `extintf` é `any`, a origem é `any`, as duas são iguais (sem o alias) ou a origem é uma zona (comum ou SD-WAN) que tem
+a `extintf` entre os membros. No grupo de VIP vale a interface do grupo. VIP `access-proxy` (ZTNA) é importado, mas não é aceito.
+
+Script: `set nat "enable"` como antes (com aspas) e, com pool, `set ippool enable` e `set poolname "<nome>"` logo depois. Regra
+sem pool e sem Central NAT sai idêntica à de antes. O VIP entra no `set dstaddr` como qualquer endereço.
+
+**Pedidos** (`createObjeto`), só com `central_nat = false` (senão 400 `nat_indisponivel`):
+
+| `formType` | Campos | Script |
+|---|---|---|
+| `vip` | `vip: { extip, mappedip, extintf?, portForward, protocolo?, extport?, mappedport? }`. Um IPv4 cada (nunca `0.0.0.0`); `extintf` padrão `any`, senão uma interface do inventário, inclusive membro de zona, nunca a própria zona (400 `objeto_inexistente`, campo `vip.extintf`). Com `portForward`: `TCP`/`UDP`, porta ou faixa, as duas com a mesma quantidade de portas. Sem: protocolo e portas são descartados | `config firewall vip` |
+| `ippool` | `ippool: { tipo: overload \| one-to-one, inicio, fim }` (`overload` por padrão; a faixa é comparada como número) | `config firewall ippool`, com `set comments` (**plural**: é o nome do campo no FortiOS) |
+
+- Nome: o VIP divide o espaço `endereco` com address e addrgrp; o IP pool tem o espaço dele (`verificarNome` aceita `ippool`).
+- Gravado: `tasks.nat_info` (cifrado) e o objeto no inventário. `get` devolve `natInfo` decifrado, nunca `nat_info`.
+- Dependências (018/021): o VIP do destino e o IP pool da regra bloqueiam, desbloqueiam, cancelam em cascata e religam como
+  qualquer objeto pedido.
+
+**Importação e listas:** `import` grava com `importar_config_nat` e devolve também `centralNat` (`true`, `false` ou `null` = o
+arquivo não veio com os comandos novos) e as contagens `vips`, `gruposVip`, `ippools`. `inventarioStatus` devolve `centralNat`.
+`objetos.list` devolve o `info` já em texto (`203.0.113.11 → 10.0.0.6 · TCP 443 → 8443`) e `nat` (`{ tipo, extintf }`, com
+`membros` no grupo de VIP; `{ tipo }` no pool).
 
 ### Objetos (T0 fase 3): MAC, serviço e grupo de serviços
 

@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest';
 import { resolvedorDeNomes, mergeTokens } from '../components/forms/chips.js';
-import { sugestoesDoCampo } from './inventario.js';
+import { objetoDoChamado, sugestoesDoCampo } from './inventario.js';
 
 const OBJETOS = [
   { nome: 'REDE', info: 'set subnet 10.0.0.0 255.255.255.0', categoria: 'endereco' },
@@ -27,6 +27,67 @@ describe('sugestoesDoCampo (T0)', () => {
       { nome: 'HTTPS', info: 'TCP 443', grupo: false },
       { nome: 'Web Access', info: 'HTTPS', grupo: true },
     ]);
+  });
+});
+
+describe('NAT (023): VIP só no destino, IP pool só no campo dele', () => {
+  const lista = [
+    ...OBJETOS,
+    { nome: 'VIP_WEB', info: '200.1.1.10 → 10.0.0.5', categoria: 'vip', nat: { tipo: 'static-nat', extintf: 'wan1' } },
+    { nome: 'ZTNA', info: '200.1.1.11 → ?', categoria: 'vip', nat: { tipo: 'access-proxy', extintf: 'any' } },
+    {
+      nome: 'GRP_VIP',
+      info: 'set member VIP_WEB',
+      categoria: 'grupo_vip',
+      nat: { extintf: 'wan1', membros: ['VIP_WEB'] },
+    },
+    { nome: 'POOL', info: '200.1.1.20 - 200.1.1.30 · overload', categoria: 'ippool', nat: { tipo: 'overload' } },
+  ];
+  const nomes = (campo) => sugestoesDoCampo(lista, campo).map((o) => o.nome);
+
+  it('cada campo com a sua categoria; access-proxy nunca', () => {
+    expect(nomes('enderecoOrigem')).toEqual(['REDE', 'LEGADO', 'MAC', 'GRP']);
+    expect(nomes('enderecoDestino')).toEqual(['REDE', 'LEGADO', 'GRP', 'VIP_WEB', 'GRP_VIP']);
+    expect(nomes('servico')).toEqual(['HTTPS', 'Web Access']);
+    expect(nomes('ippool')).toEqual(['POOL']);
+  });
+
+  it('selo VIP, grupo e descrição', () => {
+    expect(sugestoesDoCampo(lista, 'enderecoDestino').slice(-2)).toEqual([
+      { nome: 'VIP_WEB', info: '200.1.1.10 → 10.0.0.5', grupo: false, vip: true },
+      { nome: 'GRP_VIP', info: 'VIP_WEB', grupo: true, vip: true },
+    ]);
+  });
+
+  it('objeto recém-pedido: descrição e `nat` iguais aos que a lista do servidor devolve', () => {
+    const vip = { extip: '200.1.1.10', mappedip: '10.0.0.5', extintf: 'wan1', portForward: true };
+    expect(
+      objetoDoChamado({
+        formType: 'vip',
+        nome: 'V',
+        vip: { ...vip, protocolo: 'TCP', extport: '443', mappedport: '8443' },
+        taskId: 9,
+        numero: 3,
+      })
+    ).toEqual({
+      nome: 'V',
+      info: '200.1.1.10 → 10.0.0.5 · TCP 443 → 8443',
+      categoria: 'vip',
+      nat: { tipo: 'static-nat', extintf: 'wan1' },
+      pendente: { tarefaId: 9, numero: 3, status: 'aberto' },
+    });
+    expect(
+      objetoDoChamado({
+        formType: 'ippool',
+        nome: 'P',
+        ippool: { tipo: 'one-to-one', inicio: '200.1.1.20', fim: '200.1.1.20' },
+        taskId: 9,
+      })
+    ).toMatchObject({
+      info: '200.1.1.20 - 200.1.1.20 · one-to-one',
+      categoria: 'ippool',
+      nat: { tipo: 'one-to-one' },
+    });
   });
 });
 

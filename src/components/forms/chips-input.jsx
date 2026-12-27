@@ -8,6 +8,7 @@ import { Popover, PopoverAnchor, PopoverContent } from '@/components/ui/popover'
 import { cn } from '@/lib/utils';
 import { mergeTokens, resolvedorDeNomes, splitTokens } from './chips';
 import { PendenteBadge } from './pendente-badge';
+import { VipBadge } from './vip-badge';
 
 const MAX_SUGGESTIONS = 50;
 const CREATE_VALUE = '__isendit_criar__';
@@ -19,7 +20,8 @@ const identity = (x) => x;
  * - value / onChange: lista de strings (nomes).
  * - inputValue / onInputValueChange: texto ainda não transformado em chip. Controlado pelo pai
  *   para que o submit também aproveite o que ficou digitado (ver `finalTokens`).
- * - suggestions: [{ nome, info, grupo?, pendente? }]; `info` aparece como texto secundário; `grupo` mostra o selo "Grupo";
+ * - suggestions: [{ nome, info, grupo?, vip?, pendente? }]; `info` aparece como texto secundário; `grupo` mostra o selo
+ *   "Grupo"; `vip` (023), o selo "VIP" na sugestão e no chip;
  *   `pendente` (T1 fase 3) mostra o selo "Pendente – chamado #N" na sugestão e no chip selecionado.
  * - filter(suggestion): esconde sugestões (ex.: objetos com `set macaddr` no destino).
  * - transform(token): aplicado a cada chip novo (ex.: maiúsculas nas portas).
@@ -74,9 +76,9 @@ export function ChipsInput({
   );
 
   const selected = useMemo(() => new Set(value), [value]);
-  // Chamado pendente de cada nome (T1 fase 3): o chip selecionado também mostra o selo.
-  const pendentes = useMemo(
-    () => new Map(suggestions.filter((s) => s?.pendente).map((s) => [s.nome, s.pendente])),
+  // Selos do chip selecionado: VIP (023) e o chamado pendente (T1 fase 3).
+  const comSelo = useMemo(
+    () => new Map(suggestions.filter((s) => s?.pendente || s?.vip).map((s) => [s.nome, s])),
     [suggestions]
   );
   const query = text.trim().toLowerCase();
@@ -170,11 +172,16 @@ export function ChipsInput({
               )}
             >
               {value.map((chip) => (
-                <Badge key={chip} variant="secondary" className="max-w-full gap-1 py-1 pr-1 pl-2 text-xs">
-                  <span className="truncate" title={chip}>
+                <Badge
+                  key={chip}
+                  variant="secondary"
+                  className="max-w-full flex-wrap justify-start gap-1 py-1 pr-1 pl-2 text-xs"
+                >
+                  <span className="max-w-full truncate" title={chip}>
                     {chip}
                   </span>
-                  <PendenteBadge pendente={pendentes.get(chip)} className="h-5 px-1.5 text-[11px]" />
+                  {comSelo.get(chip)?.vip && <VipBadge className="h-5 px-1.5 text-[11px]" />}
+                  <PendenteBadge pendente={comSelo.get(chip)?.pendente} className="h-5 px-1.5 text-[11px]" />
                   <button
                     type="button"
                     onClick={(e) => {
@@ -257,6 +264,7 @@ export function ChipsInput({
                             {o.info && <span className="truncate text-xs text-muted-foreground">{o.info}</span>}
                           </div>
                           <PendenteBadge pendente={o.pendente} estatico className="shrink-0" />
+                          {o.vip && <VipBadge className="shrink-0" />}
                           {o.grupo && (
                             <Badge variant="outline" className="shrink-0 font-normal text-muted-foreground">
                               <Boxes aria-hidden="true" />

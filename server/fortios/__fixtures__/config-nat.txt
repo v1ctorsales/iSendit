@@ -1,0 +1,178 @@
+FW02 # config system console
+
+FW02 (console) # set output standard
+
+FW02 (console) # end
+
+FW02 # show system settings
+config system settings
+    set gui-dns-database enable
+end
+
+FW02 # show system zone
+config system zone
+    edit "ZONA_WAN"
+        set interface "wan2" "port7"
+    next
+    edit "ZONA_LAN"
+        set interface "port3" "port4"
+    next
+end
+
+FW02 # show system interface
+config system interface
+    edit "wan1"
+        set vdom "root"
+        set ip 203.0.113.2 255.255.255.0
+        set alias "INTERNET_A"
+    next
+    edit "wan2"
+        set vdom "root"
+    next
+    edit "port3"
+        set vdom "root"
+    next
+    edit "port4"
+        set vdom "root"
+    next
+    edit "port5"
+        set vdom "root"
+    next
+    edit "port7"
+        set vdom "root"
+    next
+    edit "lte1"
+        set vdom "root"
+    next
+end
+
+FW02 # show system sdwan
+config system sdwan
+    set status enable
+    config zone
+        edit "virtual-wan-link"
+        next
+    end
+    config members
+        edit 1
+            set interface "lte1"
+        next
+    end
+end
+
+FW02 # show firewall address
+config firewall address
+    edit "REDE_LAN"
+        set subnet 10.0.0.0 255.255.255.0
+    next
+    edit "all"
+    next
+end
+
+FW02 # show firewall addrgrp
+config firewall addrgrp
+    edit "GRP_LAN"
+        set member "REDE_LAN"
+    next
+end
+
+FW02 # show firewall vip
+config firewall vip
+    edit "VIP_SIMPLES"
+        set extip 203.0.113.10
+        set mappedip "10.0.0.5"
+        set extintf "any"
+    next
+    edit "VIP_TCP"
+        set extip 203.0.113.11
+        set mappedip "10.0.0.6"
+        set extintf "wan1"
+        set portforward enable
+        set extport 443
+        set mappedport 8443
+    next
+    edit "VIP_UDP_FAIXA"
+        set extip 203.0.113.12
+        set mappedip "10.0.0.7"
+        set extintf "wan2"
+        set portforward enable
+        set protocol udp
+        set extport 5000-5010
+    next
+    edit "VIP_LTE"
+        set extip 203.0.113.13
+        set mappedip "10.0.0.8"
+        set extintf "lte1"
+    next
+    edit "VIP_BALANCEADO"
+        set type server-load-balance
+        set extip 203.0.113.14
+        set extintf "wan1"
+        set server-type http
+        set extport 80
+        config realservers
+            edit 1
+                set ip 10.0.0.21
+                set port 8080
+            next
+            edit 2
+                set ip 10.0.0.22
+                set port 8080
+            next
+        end
+    next
+    edit "VIP_ZTNA"
+        set type access-proxy
+        set extip 203.0.113.15
+        set extintf "wan1"
+        set server-type https
+        set extport 443
+    next
+end
+
+FW02 # show firewall vipgrp
+config firewall vipgrp
+    edit "GRP_VIP_WAN1"
+        set interface "wan1"
+        set member "VIP_TCP" "VIP_BALANCEADO"
+    next
+    edit "GRP_VIP_QUALQUER"
+        set member "VIP_SIMPLES"
+    next
+end
+
+FW02 # show firewall ippool
+config firewall ippool
+    edit "POOL_OVERLOAD"
+        set startip 203.0.113.20
+        set endip 203.0.113.30
+    next
+    edit "POOL_1_1"
+        set type one-to-one
+        set startip 203.0.113.31
+        set endip 203.0.113.40
+    next
+    edit "POOL_FPR"
+        set type fixed-port-range
+        set startip 203.0.113.41
+        set endip 203.0.113.42
+        set source-startip 10.0.0.1
+        set source-endip 10.0.0.100
+    next
+    edit "POOL_PBA"
+        set type port-block-allocation
+        set startip 203.0.113.43
+        set endip 203.0.113.43
+        set block-size 128
+    next
+end
+
+FW02 # show firewall service custom
+config firewall service custom
+    edit "HTTPS"
+        set tcp-portrange 443
+    next
+end
+
+FW02 # show firewall policy | grep "set name"
+        set name "LAN_PARA_INTERNET"

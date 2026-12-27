@@ -4,7 +4,7 @@ import { useI18n } from '@/i18n';
 import { ObjetoForm } from './objeto-form';
 
 /**
- * Enviar objeto. O formulário (6 tipos) é o `ObjetoForm`, o mesmo do painel Novo objeto da regra (T1 fase 3).
+ * Enviar objeto. O formulário (8 tipos) é o `ObjetoForm`, o mesmo do painel Novo objeto da regra (T1 fase 3).
  * Continua aceitando `?localidade=&tipo=&nome=` (links da T0 fase 2 e antigos).
  */
 export function EnviarObjetoPage() {

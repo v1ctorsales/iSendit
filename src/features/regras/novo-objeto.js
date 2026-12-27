@@ -21,27 +21,39 @@ export const contextoDoCampo = (cfg, texto) => ({
 
 /**
  * Resultado do envio pelo painel: o objeto (como entra no inventário), se ele cabe no campo que abriu o painel e, se não,
- * em que campo da regra ele pode ser escolhido ('endereco' | 'enderecoOrigem' (MAC) | 'servico').
+ * em que campo da regra ele pode ser escolhido ('endereco' | 'enderecoOrigem' (MAC) | 'servico' | 'enderecoDestino' (VIP)
+ * | 'ippool').
  */
-export function resultadoDoPainel(contexto, { formType, nome, macs, resposta }) {
-  const objeto = objetoDoChamado({ formType, nome, macs, taskId: resposta?.taskId, numero: resposta?.numero });
+export function resultadoDoPainel(contexto, { formType, nome, macs, vip, ippool, resposta }) {
+  const objeto = objetoDoChamado({
+    formType,
+    nome,
+    macs,
+    vip,
+    ippool,
+    taskId: resposta?.taskId,
+    numero: resposta?.numero,
+  });
   const cabe = cabeNoCampo(objeto, contexto.campo);
-  const categoria = categoriaDe(objeto);
-  const outroCampo = cabe
-    ? null
-    : ['servico', 'grupo_servico'].includes(categoria)
-      ? 'servico'
-      : formType === 'mac'
-        ? 'enderecoOrigem'
-        : 'endereco';
-  return { objeto, cabe, outroCampo };
+  return { objeto, cabe, outroCampo: cabe ? null : campoDoObjeto(formType, categoriaDe(objeto)) };
+}
+
+/** Campo da regra em que um objeto pode ser escolhido (texto do aviso "não cabe"). */
+function campoDoObjeto(formType, categoria) {
+  if (['servico', 'grupo_servico'].includes(categoria)) return 'servico';
+  if (formType === 'mac') return 'enderecoOrigem';
+  if (categoria === 'vip') return 'enderecoDestino';
+  if (categoria === 'ippool') return 'ippool';
+  return 'endereco';
 }
 
 /**
  * Seleciona o objeto novo no campo da regra (estado do reducer): entra nos chips (sem repetir) e sai do texto ainda não
- * confirmado o item com o mesmo nome (sem diferenciar maiúsculas); o resto do texto fica.
+ * confirmado o item com o mesmo nome (sem diferenciar maiúsculas); o resto do texto fica. IP pool (023): um só, no lugar
+ * do anterior.
  */
 export function selecionarNoCampo(state, chave, nome) {
+  if (chave === 'natPool') return { ...state, natOpcao: 'pool', natPool: nome };
   const chips = state[chave];
   const texto = splitTokens(state[`${chave}Text`])
     .filter((token) => token.toLowerCase() !== nome.toLowerCase())

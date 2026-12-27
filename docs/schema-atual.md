@@ -488,3 +488,18 @@ Roteiro em `docs/deploy-seguranca.md`. Só aditiva. Vale para as duas fases da s
 - As 3 tabelas com RLS ligado e sem policies.
 - Funções (`security invoker`, execute só para `service_role`): `registrar_tentativas(jsonb)`, `liberar_tentativas(text[], text[])`,
   `registrar_evento_seguranca(uuid, text, text, text)`, `mfa_ativar`, `mfa_desativar`, `mfa_trocar_codigos`.
+
+## Migration 023 `nat` (pendente: rodar antes do deploy do NAT)
+
+Roteiro em `docs/deploy-nat.md`. Compatível com o código no ar.
+
+- `objetos`: `categoria` aceita também `vip`, `grupo_vip` e `ippool`. `espaco` (gerada) recriada: `vip` e `grupo_vip` no espaço
+  `endereco`; `ippool` no dele. O índice único `(empresa, localidade, espaco, nome_hash)` sai e volta igual.
+- `localidades.central_nat`: boolean null. `true` = Central NAT ligado; `false` = importada com o TXT novo, desligado; null = não
+  se sabe (ainda não importada com os comandos novos).
+- `tasks.nat_info`: text null, **cifrado** (CHECK `tasks_nat_info_cifrado_check`). Regra: `{ pool }`; VIP: `{ extip, mappedip,
+  extintf, portforward, protocolo, extport, mappedport }`; IP pool: `{ tipo, inicio, fim }`. Regra em firewall com Central NAT:
+  `tasks.nat` null.
+- `tasks_type_check`: + `vip`, `ippool` (NOT VALID, como antes).
+- Funções: `importar_config_nat` (a `importar_config_t1` + `p_central_nat` e o espaço dos VIPs) e `criar_chamado` recriada (grava
+  `nat_info`; a religação conhece VIP e IP pool). A `importar_config_t1` continua.

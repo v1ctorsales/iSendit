@@ -1,7 +1,7 @@
 // Textos de FortiGate compartilhados entre o app (importação) e o site público.
 
 /**
- * Comandos para gerar o arquivo no console do FortiGate (T1: exatamente o bloco do item 1.1 da especificação). O parser
+ * Comandos para gerar o arquivo no console do FortiGate (T1: o bloco do item 1.1 da especificação, mais vip, vipgrp e ippool do NAT). O parser
  * (server/fortios/parser.js) lê o ngfw-mode (system settings), zonas, interfaces, SD-WAN, address/addrgrp, serviços,
  * usuários e grupos (sem senhas), os nomes das regras (linhas do grep) e os nomes dos perfis de segurança.
  */
@@ -15,6 +15,9 @@ show system interface
 show system sdwan
 show firewall address
 show firewall addrgrp
+show firewall vip
+show firewall vipgrp
+show firewall ippool
 show firewall service custom
 show firewall service group
 show user local

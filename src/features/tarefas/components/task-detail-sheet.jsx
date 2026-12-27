@@ -77,6 +77,8 @@ const OCULTOS = new Set([
   'bloqueado',
   'dependencias',
   'dependentes',
+  // NAT (023): lido pelos campos próprios (NAT da regra, VIP e IP pool).
+  'natInfo',
 ]);
 
 const LISTAS = new Set(['objeto_origem', 'objeto_destino', 'user', 'grupo', 'porta', 'membros']);
@@ -107,6 +109,7 @@ const ORDEM_OBJETO = [
   'mascara',
   'fqdn',
   'membros',
+  'natInfo',
   'protocolo',
   'porta',
   'descricao',
@@ -164,6 +167,31 @@ function camposDosPerfis(perfis, t) {
   ];
 }
 
+/** NAT de uma regra com Permitir (023): IP da saída, IP pool, desativado, ou null = Central NAT (nada no script). */
+function natDaRegra(task, valor, t) {
+  if (task.nat === null) return t('tarefas.detalheNat.central');
+  if (!isAccept(task.nat)) return valor('nat', task.nat);
+  const pool = task.natInfo?.pool;
+  return pool ? t('tarefas.detalheNat.pool', { pool }) : t('tarefas.detalheNat.interface');
+}
+
+/** Campos de um pedido de VIP ou de IP pool (023), de `natInfo`. */
+function camposDeNat(type, info, t) {
+  if (!info) return [];
+  const chaves =
+    type === 'vip'
+      ? ['extip', 'mappedip', 'extintf', ...(info.portforward ? ['protocolo', 'extport', 'mappedport'] : [])]
+      : ['tipo', 'inicio', 'fim'];
+  return chaves
+    .filter((chave) => info[chave])
+    .map((chave) => ({
+      key: `nat.${chave}`,
+      label: t(`tarefas.detalheNat.campos.${chave}`),
+      value: info[chave],
+      mono: true,
+    }));
+}
+
 const vazio = (v) => v === null || v === undefined || (typeof v === 'string' && v.trim() === '');
 
 /** Monta a lista de campos { key, label, value, list?, wide? } na ordem certa para o tipo. `i18n` = useI18n(). */
@@ -187,7 +215,11 @@ function buildFields(task, i18n) {
     if (key === 'nat') {
       usados.add('nat');
       // NAT só faz sentido (e só entra no script) quando a ação é accept.
-      if (isRegra && isAccept(task.acao) && !vazio(raw)) push('nat', rotulo('nat'), valor('nat', raw));
+      if (isRegra && isAccept(task.acao) && raw !== undefined) push('nat', rotulo('nat'), natDaRegra(task, valor, t));
+      continue;
+    }
+    if (key === 'natInfo') {
+      if (task.type === 'vip' || task.type === 'ippool') fields.push(...camposDeNat(task.type, raw, t));
       continue;
     }
     if (key === 'log_trafego') {

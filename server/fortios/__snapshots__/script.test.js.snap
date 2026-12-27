@@ -1,5 +1,118 @@
 // Vitest Snapshot v1, https://vitest.dev/guide/snapshot.html
 
+exports[`NAT (023) > IP pool one-to-one com aspas e barra 1`] = `
+"config firewall ippool
+    edit "P\\"1\\\\"
+    set type one-to-one
+    set startip 200.1.1.20
+    set endip 200.1.1.20
+    set comments "diz \\"oi\\" \\\\ | ISendIt#12"
+next
+end"
+`;
+
+exports[`NAT (023) > IP pool overload 1`] = `
+"config firewall ippool
+    edit "OBJ"
+    set type overload
+    set startip 200.1.1.20
+    set endip 200.1.1.30
+    set comments "Pedido | ISendIt#12"
+next
+end"
+`;
+
+exports[`NAT (023) > VIP com aspas e barra 1`] = `
+"config firewall vip
+    edit "V\\"1\\\\"
+    set extip 200.1.1.10
+    set mappedip "10.0.0.5"
+    set extintf "a\\"b"
+    set comment "diz \\"oi\\" \\\\ | ISendIt#12"
+next
+end"
+`;
+
+exports[`NAT (023) > VIP com faixa UDP 1`] = `
+"config firewall vip
+    edit "OBJ"
+    set extip 200.1.1.10
+    set mappedip "10.0.0.5"
+    set extintf "any"
+    set portforward enable
+    set protocol udp
+    set extport 1000-1010
+    set mappedport 2000-2010
+    set comment "Pedido | ISendIt#12"
+next
+end"
+`;
+
+exports[`NAT (023) > VIP com port forward 1`] = `
+"config firewall vip
+    edit "OBJ"
+    set extip 200.1.1.10
+    set mappedip "10.0.0.5"
+    set extintf "wan1"
+    set portforward enable
+    set protocol tcp
+    set extport 443
+    set mappedport 8443
+    set comment "Pedido | ISendIt#12"
+next
+end"
+`;
+
+exports[`NAT (023) > VIP sem port forward 1`] = `
+"config firewall vip
+    edit "OBJ"
+    set extip 200.1.1.10
+    set mappedip "10.0.0.5"
+    set extintf "any"
+    set comment "Pedido | ISendIt#12"
+next
+end"
+`;
+
+exports[`NAT (023) > regra com Central NAT: a mesma regra sem nenhuma linha de NAT 1`] = `
+"config firewall policy
+    edit 0
+    set name "R"
+    set srcintf "lan"
+    set dstintf "wan1"
+    set action "accept"
+    set srcaddr "A"
+    set dstaddr "B"
+    set schedule "always"
+    set service "HTTPS"
+    set logtraffic utm
+    set status enable
+    set comment "ISendIt#12"
+next
+end"
+`;
+
+exports[`NAT (023) > regra com IP pool: ippool e poolname logo depois do set nat 1`] = `
+"config firewall policy
+    edit 0
+    set name "R"
+    set srcintf "lan"
+    set dstintf "wan1"
+    set action "accept"
+    set srcaddr "A"
+    set dstaddr "B"
+    set schedule "always"
+    set service "HTTPS"
+    set nat "enable"
+    set ippool enable
+    set poolname "POOL \\"A\\" \\\\ 1, x"
+    set logtraffic utm
+    set status enable
+    set comment "ISendIt#12"
+next
+end"
+`;
+
 exports[`buildObjetoScript (T0 fase 3) > grupo de serviços 1`] = `
 "config firewall service group
     edit "WEB_E_DNS"

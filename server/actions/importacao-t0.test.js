@@ -118,14 +118,20 @@ describe('importação T0 (016)', () => {
         perfisDns: 0,
         perfisApp: 0,
         perfisIps: 0,
+        // 023: nem as seções de NAT (centralNat null = comandos antigos).
+        vips: 0,
+        gruposVip: 0,
+        ippools: 0,
       },
       ngfwModo: 'profile-based',
       settingsPresente: false,
+      centralNat: null,
       objetosDeTarefaMantidos: 0,
     });
     expect(r.body.importadoEm).toEqual(expect.any(String));
     expect(Object.keys(r.body).sort()).toEqual(
       [
+        'centralNat',
         'contagem',
         'importadoEm',
         'message',
@@ -348,6 +354,7 @@ describe('localidades.inventarioStatus (016)', () => {
       temRegrasNomes: false,
       ngfwModo: null,
       temPerfis: false,
+      centralNat: null,
     });
     await importar(CONFIG_T0);
     for (const tk of [token.paiA, token.filhaA]) {
@@ -360,6 +367,7 @@ describe('localidades.inventarioStatus (016)', () => {
         temRegrasNomes: true,
         ngfwModo: 'profile-based',
         temPerfis: false,
+        centralNat: null,
       });
     }
     // Arquivo antigo (sem serviços nem nomes de regras): o aviso da fase 2.

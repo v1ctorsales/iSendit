@@ -1,0 +1,62 @@
+iSendIt – Entrega T1, seção 5 (NAT)
+(Texto colado pelo Victor no projeto em 27/12/2026. O entrega-t1.txt não tinha esta seção. Só as quebras de linha, perdidas na
+cópia do PDF, foram refeitas.)
+
+5. NAT
+
+Hoje
+A regra tem apenas NAT habilitado/desabilitado.
+
+Escopo deste T1
+Somente firewalls sem central NAT. Se system settings tiver set central-nat enable, a seção de NAT mostra: "Este firewall usa
+Central NAT. Suporte previsto para uma próxima versão." e o campo nat não é gerado no script.
+
+a) SNAT (saída)
+• Opções: Sem NAT; NAT com IP da interface de saída; NAT com IP pool.
+• Com IP pool: autocompletar restrito com os pools importados (ou pendentes).
+
+   set nat enable
+   set ippool enable
+   set poolname "<pool>"
+
+b) DNAT (publicação com VIP)
+• VIPs e grupos de VIP importados aparecem no autocompletar do campo Destino, com selo VIP.
+• Ao selecionar um VIP, mostrar na descrição: IP externo → IP interno e portas.
+• Validação: o extintf do VIP precisa ser any ou a interface de origem da regra. Caso contrário, avisar: "Este VIP está associado à
+  interface X e não vai funcionar com a origem escolhida."
+
+c) Novos tipos em Enviar objeto
+Como o autocompletar é restrito desde o T0, é preciso permitir pedir VIP e IP pool que ainda não existem.
+
+VIP
+Campos: nome; IP externo; IP interno; interface externa (padrão any); port forward (sim/não); protocolo TCP/UDP; porta externa e
+porta interna (porta única ou faixa); comentário.
+
+config firewall vip
+   edit "<nome>"
+       set extip <ip_externo>
+       set mappedip "<ip_interno>"
+       set extintf "any"
+       set portforward enable
+       set protocol tcp
+       set extport 443
+       set mappedport 443
+       set comment "<comentário>"
+   next
+end
+
+IP pool
+Campos: nome; tipo (overload ou one-to-one); IP inicial; IP final; comentário.
+
+config firewall ippool
+   edit "<nome>"
+       set type overload
+       set startip <ip_inicial>
+       set endip <ip_final>
+       set comment "<comentário>"
+   next
+end
+
+• VIP e IP pool seguem as mesmas regras do T0: proteção contra injeção, nome único e dependência (seção 3).
+• Tratar VIP, grupo de VIP, endereço e grupo de endereços como um único espaço de nomes.
+• Validar IPs, faixas (IP final maior ou igual ao inicial) e portas (1 a 65535).

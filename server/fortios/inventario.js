@@ -1,9 +1,9 @@
 /**
  * Categorias do inventário de uma localidade (migrations 016 e 017, `objetos.categoria`) e os espaços de nomes do FortiOS.
  *
- * No FortiOS, `firewall address` e `firewall addrgrp` dividem um espaço de nomes (um addrgrp não pode ter o nome de um
- * address), `service custom` e `service group` dividem outro, e `user local` e `user group` têm um cada. Um address e
- * um service podem ter o mesmo nome (ex.: `DNS`): estão em espaços diferentes. A unicidade no banco é por
+ * No FortiOS, `firewall address`, `firewall addrgrp`, `firewall vip` e `firewall vipgrp` dividem um espaço de nomes (um
+ * addrgrp não pode ter o nome de um address), `firewall ippool` tem o dele, `service custom` e `service group` dividem
+ * outro, e `user local` e `user group` têm um cada. Um address e um service podem ter o mesmo nome (ex.: `DNS`): estão em espaços diferentes. A unicidade no banco é por
  * `(empresa, localidade, espaco, nome_hash)`, e a coluna `espaco` é gerada a partir da categoria com a mesma regra
  * de `espacoDe` (016).
  */
@@ -22,6 +22,10 @@ export const CATEGORIAS = Object.freeze([
   'perfil_dns',
   'perfil_app',
   'perfil_ips',
+  // NAT (023): VIP, grupo de VIP e IP pool. `info` = JSON (server/fortios/nat.js).
+  'vip',
+  'grupo_vip',
+  'ippool',
 ]);
 
 /**
@@ -47,10 +51,11 @@ export const NGFW_PADRAO = 'profile-based';
 /** Categoria das linhas antigas (antes da 016) e das criadas por `createObjeto`. */
 export const CATEGORIA_PADRAO = 'endereco';
 
-/** Espaço de nomes da categoria: `endereco` | `servico` | `usuario` | `grupo_usuario` | a categoria do perfil (T1). */
+/** Espaço da categoria: `endereco` | `servico` | `usuario` | `grupo_usuario` | `ippool` | a categoria do perfil (T1). */
 export function espacoDe(categoria) {
   const c = categoria ?? CATEGORIA_PADRAO;
-  if (c === 'endereco' || c === 'grupo_endereco') return 'endereco';
+  // VIP e grupo de VIP dividem o espaço de nomes com address e addrgrp (023).
+  if (['endereco', 'grupo_endereco', 'vip', 'grupo_vip'].includes(c)) return 'endereco';
   if (c === 'servico' || c === 'grupo_servico') return 'servico';
   return c;
 }

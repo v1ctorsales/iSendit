@@ -41,8 +41,11 @@ import { useCriarRegra } from '@/features/tarefas/mutations';
 import { useVerificarNome } from '@/features/tarefas/queries';
 import { useI18n } from '@/i18n';
 import { MAX_COMENTARIO_REGRA, problemaDoComentario } from '@/lib/comentario';
-import { sugestoesDoCampo } from '@/lib/inventario';
+import { ehVip, infoLegivel, sugestoesDoCampo } from '@/lib/inventario';
+import { natDoPayload, situacaoDoNat, vipsComInterfaceErrada } from '@/lib/nat';
+import { cn } from '@/lib/utils';
 import { faltasDosPerfis, idDoPerfil, PERFIS_INICIAL, perfisDoPayload, situacaoDosPerfis } from '@/lib/perfis';
+import { ID_NAT_POOL, NatSecao } from './nat-secao';
 import { NovoObjetoPainel } from './novo-objeto-painel';
 import { contextoDoCampo, resultadoDoPainel, selecionarNoCampo } from './novo-objeto';
 import { PerfisSecao } from './perfis-secao';
@@ -62,6 +65,9 @@ const CAMPOS = [
   { chave: 'grupos', id: 'regra-grupos', campo: 'grupoUsuario', pedir: null },
 ];
 
+/** IP pool do NAT (023): um só, num Combobox (não é uma lista de chips, então fica fora de CAMPOS). */
+const CAMPO_POOL = { chave: 'natPool', id: ID_NAT_POOL, campo: 'ippool', pedir: 'ippool' };
+
 const INITIAL = {
   localidade: '',
   interfaceOrigem: '',
@@ -77,7 +83,9 @@ const INITIAL = {
   portas: [],
   portasText: '',
   action: 'accept',
-  nat: 'disable',
+  // NAT (023): 'sem' | 'interface' | 'pool' (src/lib/nat.js).
+  natOpcao: 'sem',
+  natPool: '',
   // Log e status da regra: desligado = só eventos de segurança (`set logtraffic utm`); habilitada = `set status enable`.
   logTodo: false,
   habilitada: true,
@@ -91,9 +99,9 @@ const INITIAL = {
 function reducer(state, event) {
   switch (event.type) {
     case 'set':
-      // T1: com Negar, os perfis escolhidos são descartados (só valem para Permitir).
+      // Com Negar, os perfis (T1) e o NAT (023) escolhidos são descartados (só valem para Permitir).
       if (event.field === 'action' && event.value !== 'accept') {
-        return { ...state, action: event.value, perfis: PERFIS_INICIAL };
+        return { ...state, action: event.value, perfis: PERFIS_INICIAL, natOpcao: 'sem', natPool: '' };
       }
       return { ...state, [event.field]: event.value };
     case 'localidade': {
@@ -105,13 +113,15 @@ function reducer(state, event) {
           [`${chave}Text`, ''],
         ])
       );
-      // Os perfis também são da localidade (T1).
+      // Os perfis (T1) e o NAT (023) também são da localidade.
       return {
         ...state,
         localidade: event.value,
         interfaceOrigem: '',
         interfaceDestino: '',
         perfis: PERFIS_INICIAL,
+        natOpcao: 'sem',
+        natPool: '',
         ...limpos,
       };
     }
@@ -130,7 +140,7 @@ function reducer(state, event) {
  * O que impede o envio, na ordem da tela: [id do campo, chave do texto do "Falta:"]. Além dos obrigatórios: texto
  * digitado que não existe no inventário (T0) e nome de regra repetido.
  */
-function missingFields(form, lists, { rejeitados, nomeRepetido, faltasPerfis }) {
+function missingFields(form, lists, { rejeitados, nomeRepetido, faltasPerfis, vipBloqueado, faltaPool }) {
   const out = [];
   const f = (chave) => `formularios.regra.faltam.${chave}`;
   const corrigir = (id) => rejeitados[id] && out.push([id, f('corrigir')]);
@@ -142,12 +152,14 @@ function missingFields(form, lists, { rejeitados, nomeRepetido, faltasPerfis }) 
   corrigir('regra-grupos');
   if (!form.interfaceDestino) out.push(['regra-if-destino', f('ifDestino')]);
   if (!lists.destino.length) out.push(['regra-obj-destino', f('objDestino')]);
-  else corrigir('regra-obj-destino');
+  else if (rejeitados['regra-obj-destino']) corrigir('regra-obj-destino');
+  else if (vipBloqueado) out.push(['regra-obj-destino', f('vip')]);
   if (!lists.portas.length) out.push(['regra-portas', f('porta')]);
   else corrigir('regra-portas');
   // T1: perfis (só com a seção ligada, Permitir e a localidade profile-based).
   const ID_DA_FALTA = { ssl: idDoPerfil('ssl'), alemDoSsl: idDoPerfil('av'), grupo: idDoPerfil('grupo') };
   for (const falta of faltasPerfis) out.push([ID_DA_FALTA[falta], f(`perfis.${falta}`)]);
+  if (faltaPool) out.push([ID_NAT_POOL, f('natPool')]);
   if (!form.nomeRegra.trim()) out.push(['regra-nome', f('nome')]);
   else if (nomeRepetido) out.push(['regra-nome', f('nomeRepetido')]);
   // Auditoria (020): sem ISendIt# e dentro do limite (contado escapado, como no servidor).
@@ -180,11 +192,22 @@ export function EnviarRegraPage() {
   const perfisValem = situacaoPerfis === 'ok' && form.action === 'accept';
   const faltasPerfis = perfisValem ? faltasDosPerfis(form.perfis) : [];
 
+  // NAT (023): VIP e IP pool só com o Central NAT desligado (e lido: null = comandos antigos).
+  const situacaoNat = form.localidade ? situacaoDoNat(inventario.data) : null;
+  const vipsValem = situacaoNat === 'ok';
+
   // Sugestões e resolvedor de cada campo restrito (o que entra é o nome exato do inventário).
   const sugestoes = useMemo(
-    () => Object.fromEntries(CAMPOS.map(({ chave, campo }) => [chave, sugestoesDoCampo(objetos.data, campo)])),
-    [objetos.data]
+    () =>
+      Object.fromEntries(
+        CAMPOS.map(({ chave, campo }) => [
+          chave,
+          sugestoesDoCampo(objetos.data, campo).filter((o) => vipsValem || !o.vip),
+        ])
+      ),
+    [objetos.data, vipsValem]
   );
+  const pools = useMemo(() => sugestoesDoCampo(objetos.data, CAMPO_POOL.campo), [objetos.data]);
   const resolvers = useMemo(
     () =>
       Object.fromEntries(
@@ -216,7 +239,36 @@ export function EnviarRegraPage() {
     ])
   );
 
-  const missing = missingFields(form, lists, { rejeitados, nomeRepetido, faltasPerfis });
+  // VIPs escolhidos no destino (023): a interface de cada um tem que servir para a origem, conferida na hora (também
+  // quando a origem muda depois).
+  const vipsDoDestino = useMemo(
+    () => objetos.data.filter((o) => ehVip(o) && lists.destino.includes(o.nome)),
+    [objetos.data, lists.destino]
+  );
+  const vipsErrados = vipsComInterfaceErrada(vipsDoDestino, form.interfaceOrigem, interfaces.data);
+  const vipErro =
+    vipsDoDestino.length && situacaoNat && !vipsValem
+      ? t(situacaoNat === 'central_nat' ? 'formularios.regra.nat.central' : 'formularios.regra.nat.reimportar')
+      : vipsErrados.length
+        ? t('formularios.regra.vipInterface', {
+            interface: [...new Set(vipsErrados.map((v) => v.extintf))].join(', '),
+          })
+        : undefined;
+  const natValem = form.action === 'accept' && situacaoNat !== 'central_nat';
+  const faltaPool =
+    natValem && form.natOpcao === 'pool' && !objetosLoading && !pools.some((p) => p.nome === form.natPool);
+  const nat = natDoPayload(
+    { opcao: form.natOpcao, pool: form.natPool },
+    { action: form.action, situacao: situacaoNat }
+  );
+
+  const missing = missingFields(form, lists, {
+    rejeitados,
+    nomeRepetido,
+    faltasPerfis,
+    vipBloqueado: Boolean(vipErro),
+    faltaPool,
+  });
   const missingIds = new Set(missing.map(([id]) => id));
   const errorFor = (id, text) => (showErrors && missingIds.has(id) ? text : undefined);
   /** Erro de um campo restrito: o obrigatório, ou "não encontrado" para o texto que sobrou. */
@@ -225,6 +277,7 @@ export function EnviarRegraPage() {
       id,
       rejeitados[id] ? t('formularios.regra.naoEncontrados', { itens: rejeitados[id].join(', ') }) : obrigatorio
     );
+  const erroDestino = vipErro ?? erroDoCampo('regra-obj-destino', t('formularios.regra.informeObjDestino'));
   const errosPerfis = Object.fromEntries(
     showErrors ? faltasPerfis.map((falta) => [falta, t(`formularios.regra.perfis.erros.${falta}`)]) : []
   );
@@ -298,7 +351,7 @@ export function EnviarRegraPage() {
     ) : null;
   /** ChipsInput com o botão Novo objeto ao lado (endereços de origem e destino, serviço). */
   const comNovoObjeto = (cfgCampo, chips) => (
-    <div className="flex items-start gap-2">
+    <div className="flex min-w-0 items-start gap-2">
       <div className="min-w-0 flex-1">{chips}</div>
       <Button
         type="button"
@@ -337,10 +390,13 @@ export function EnviarRegraPage() {
     t('formularios.regra.resumoServicos', { n: lists.portas.length }),
     t(
       form.action === 'accept'
-        ? form.nat === 'enable'
-          ? 'formularios.regra.resumoPermitirNat'
+        ? nat.nat === 'enable'
+          ? form.natOpcao === 'pool'
+            ? 'formularios.regra.resumoPermitirPool'
+            : 'formularios.regra.resumoPermitirNat'
           : 'formularios.regra.resumoPermitir'
-        : 'formularios.regra.resumoNegar'
+        : 'formularios.regra.resumoNegar',
+      { pool: form.natPool || '?' }
     ),
     perfisValem && form.perfis.ativo
       ? form.perfis.tipo === 'grupo'
@@ -380,7 +436,8 @@ export function EnviarRegraPage() {
       obs: form.obs,
       action: form.action,
       localidade: form.localidade,
-      nat: form.nat,
+      // 023: `{ nat, natPool }` (Central NAT e Negar = disable, sem pool).
+      ...nat,
       logTodo: form.logTodo,
       habilitada: form.habilitada,
       // T1: null sem perfis (seção desligada, Negar ou localidade que não aceita perfis).
@@ -405,7 +462,7 @@ export function EnviarRegraPage() {
     } catch (err) {
       toast.error(err.message || t('app.erros.enviarRegra'));
       // T0 fase 2: o servidor confere de novo o inventário e o nome; os campos mostram o motivo.
-      if (err.code === 'nome_duplicado' || err.code === 'objeto_inexistente') setShowErrors(true);
+      if (['nome_duplicado', 'objeto_inexistente', 'vip_interface'].includes(err.code)) setShowErrors(true);
       // Perfis (T1): os erros vêm do servidor e já estão no toast.
       // 404: a localidade deixou de ser desta Filha. Limpa só a localidade (e o que depende dela);
       // o resto do que foi digitado fica.
@@ -576,7 +633,7 @@ export function EnviarRegraPage() {
                   required
                   labelFor={false}
                   help={t('formularios.regra.semMac')}
-                  error={erroDoCampo('regra-obj-destino', t('formularios.regra.informeObjDestino'))}
+                  error={erroDestino}
                 >
                   {comNovoObjeto(
                     cfg.destino,
@@ -584,12 +641,26 @@ export function EnviarRegraPage() {
                       {...restrito(cfg.destino)}
                       label={t('formularios.regra.objetosDestino')}
                       placeholder={t('formularios.regra.objetosDestinoPlaceholder')}
-                      invalid={missingIds.has('regra-obj-destino') && showErrors}
-                      aria-describedby={fieldIds('regra-obj-destino', {
-                        help: true,
-                        error: errorFor('regra-obj-destino', true),
-                      })}
+                      invalid={Boolean(erroDestino)}
+                      aria-describedby={fieldIds('regra-obj-destino', { help: true, error: erroDestino })}
                     />
+                  )}
+                  {/* 023: para onde cada VIP escolhido traduz (o que não serve para a origem, em vermelho). */}
+                  {vipsDoDestino.length > 0 && (
+                    <ul className="grid gap-1 text-xs text-muted-foreground">
+                      {vipsDoDestino.map((v) => (
+                        <li
+                          key={v.nome}
+                          className={cn(
+                            '[overflow-wrap:anywhere]',
+                            vipsErrados.some((e) => e.nome === v.nome) && 'text-destructive'
+                          )}
+                        >
+                          <span className="font-medium">{v.nome}</span>:{' '}
+                          <span className="font-mono">{infoLegivel(v) ?? '?'}</span>
+                        </li>
+                      ))}
+                    </ul>
                   )}
                   {pedirAbaixo(cfg.destino)}
                 </FormField>
@@ -638,7 +709,7 @@ export function EnviarRegraPage() {
 
             {/* 5. Ação */}
             <FormSection icon={ShieldCheck} title={t('formularios.regra.acao')}>
-              {/* Ação sozinha no topo; embaixo, os três interruptores num grid (3 colunas no desktop, 1 no celular). */}
+              {/* Ação sozinha no topo; embaixo, os dois interruptores num grid (2 colunas no desktop, 1 no celular). */}
               <div className="grid gap-2">
                 <Label id="regra-acao-label">{t('formularios.regra.acao')}</Label>
                 <ToggleGroup
@@ -665,24 +736,7 @@ export function EnviarRegraPage() {
                 </ToggleGroup>
               </div>
 
-              <div className="grid gap-4 sm:grid-cols-3">
-                {/* NAT só faz sentido com Permitir; com Negar o valor atual segue no payload, como antes. */}
-                {form.action === 'accept' && (
-                  <div className="flex items-start gap-3">
-                    <Switch
-                      id="regra-nat"
-                      checked={form.nat === 'enable'}
-                      onCheckedChange={(checked) => set('nat')(checked ? 'enable' : 'disable')}
-                      aria-describedby="regra-nat-ajuda"
-                    />
-                    <div className="grid gap-1">
-                      <Label htmlFor="regra-nat">NAT</Label>
-                      <p id="regra-nat-ajuda" className="text-xs text-muted-foreground">
-                        {t('formularios.regra.natAjuda')}
-                      </p>
-                    </div>
-                  </div>
-                )}
+              <div className="grid gap-4 sm:grid-cols-2">
                 {/* Log e status: sempre explícitos no script (set logtraffic e set status). */}
                 <div className="flex items-start gap-3">
                   <Switch
@@ -714,6 +768,21 @@ export function EnviarRegraPage() {
                 </div>
               </div>
             </FormSection>
+
+            {/* 5b. NAT (023): só com Permitir. */}
+            {form.action === 'accept' && (
+              <NatSecao
+                opcao={form.natOpcao}
+                onOpcao={set('natOpcao')}
+                pool={form.natPool}
+                onPool={set('natPool')}
+                pools={pools}
+                loading={objetosLoading}
+                situacao={situacaoNat}
+                erroPool={errorFor(ID_NAT_POOL, t('formularios.regra.nat.informePool'))}
+                comNovoObjeto={(controle) => comNovoObjeto(CAMPO_POOL, controle)}
+              />
+            )}
 
             {/* 6. Identificação */}
             <FormSection icon={FileText} title={t('formularios.identificacao')} columns={2}>

@@ -62,8 +62,9 @@ export function comentarioComMarcador(texto, numero) {
   return t === '' ? `${MARCADOR}${numero}` : `${t} | ${MARCADOR}${numero}`;
 }
 
-const linhaComentario = (desc, numeroChamado) =>
-  `${IND}set comment ${aspas(comentarioComMarcador(desc, numeroChamado))}`;
+/** `chave`: o IP pool usa `comments`, no plural (referência de CLI do FortiOS 7.4); o resto, `comment`. */
+const linhaComentario = (desc, numeroChamado, chave = 'comment') =>
+  `${IND}set ${chave} ${aspas(comentarioComMarcador(desc, numeroChamado))}`;
 
 /** "a, b" → ['a', 'b'] (sem itens vazios). */
 export function separarLista(valor) {
@@ -127,7 +128,8 @@ export function linhasDePerfis(perfis) {
 
 /**
  * Script "config firewall policy". `interfaceOrigem`/`interfaceDestino` já sem alias. `perfis` (T1, opcional, só com
- * accept): as linhas entram depois de set groups/set users e antes de set nat.
+ * accept): as linhas entram depois de set groups/set users e antes de set nat. `natPool` (023, só com nat enable): nome do
+ * IP pool. `centralNat`: true = nenhuma linha de NAT.
  */
 export function buildPolicyScript({
   nomeRegra,
@@ -140,6 +142,8 @@ export function buildPolicyScript({
   objetogrupo,
   objetouser,
   nat,
+  natPool,
+  centralNat = false,
   desc,
   perfis,
   logTodo = false,
@@ -163,7 +167,11 @@ export function buildPolicyScript({
     separarLista(objetouser).length > 0 && `${IND}set users ${varios(objetouser)}`,
     ...(accept ? linhasDePerfis(perfis) : []),
     // set nat só quando a ação é accept (contrato).
-    accept && `${IND}set nat ${aspas(nat === 'enable' ? 'enable' : 'disable')}`,
+    // 023: com Central NAT o NAT não é da policy (nenhuma linha); com IP pool, ippool e poolname logo depois.
+    accept && !centralNat && `${IND}set nat ${aspas(nat === 'enable' ? 'enable' : 'disable')}`,
+    ...(accept && !centralNat && nat === 'enable' && natPool
+      ? [`${IND}set ippool enable`, `${IND}set poolname ${aspas(natPool)}`]
+      : []),
     // Ajuste de log e status: sempre explícitos, para o analista ver o que será aplicado. Ligado = todas as sessões
     // (`all`); desligado = só eventos de segurança (`utm`, o padrão do FortiOS). As outras opções de log ficam com o
     // padrão do firewall e não aparecem.
@@ -195,7 +203,7 @@ export function faixasDoServico(portas, portaOrigem) {
 
 /**
  * Script de objeto: `ip` (address subnet), `fqdn` (address fqdn), `mac` (address type mac), `addressGroup` (addrgrp),
- * `servico` (service custom) ou `grupoServico` (service group). Os campos já vêm validados e normalizados pelo schema
+ * `servico` (service custom), `grupoServico` (service group), `vip` (firewall vip) ou `ippool` (firewall ippool). Os campos já vêm validados e normalizados pelo schema
  * (MACs em minúsculas, portas como números e faixas, protocolo da lista).
  */
 export function buildObjetoScript({
@@ -212,12 +220,49 @@ export function buildObjetoScript({
   linhas: linhasServico,
   icmpTipo,
   protocoloNumero,
+  vip,
+  ippool,
   desc,
   numeroChamado,
 }) {
   exigirNumero(numeroChamado);
   // Auditoria (020): sempre, com o marcador do chamado no fim.
   const comentario = linhaComentario(desc, numeroChamado);
+
+  // 023: IPs, portas, protocolo e tipo já validados (números e valores de lista): sem aspas, como o FortiOS mostra.
+  if (formType === 'vip') {
+    return linhas(
+      'config firewall vip',
+      `${IND}edit ${aspas(nomeObj)}`,
+      `${IND}set extip ${vip.extip}`,
+      `${IND}set mappedip ${aspas(vip.mappedip)}`,
+      `${IND}set extintf ${aspas(vip.extintf)}`,
+      ...(vip.portforward
+        ? [
+            `${IND}set portforward enable`,
+            `${IND}set protocol ${vip.protocolo.toLowerCase()}`,
+            `${IND}set extport ${vip.extport}`,
+            `${IND}set mappedport ${vip.mappedport}`,
+          ]
+        : []),
+      comentario,
+      'next',
+      'end'
+    );
+  }
+
+  if (formType === 'ippool') {
+    return linhas(
+      'config firewall ippool',
+      `${IND}edit ${aspas(nomeObj)}`,
+      `${IND}set type ${ippool.tipo}`,
+      `${IND}set startip ${ippool.inicio}`,
+      `${IND}set endip ${ippool.fim}`,
+      linhaComentario(desc, numeroChamado, 'comments'),
+      'next',
+      'end'
+    );
+  }
 
   if (formType === 'mac') {
     return linhas(

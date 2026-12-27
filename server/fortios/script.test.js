@@ -576,3 +576,65 @@ describe('marcador de auditoria (020)', () => {
     );
   });
 });
+
+describe('NAT (023)', () => {
+  const REGRA = {
+    nomeRegra: 'R',
+    interfaceOrigem: 'lan',
+    interfaceDestino: 'wan1',
+    action: 'accept',
+    objetoorigem: 'A',
+    objetodestino: 'B',
+    porta: 'HTTPS',
+    nat: 'enable',
+    desc: '',
+    numeroChamado: 12,
+  };
+  const VIP = { extip: '200.1.1.10', mappedip: '10.0.0.5', extintf: 'any', portforward: false };
+  const objeto = (formType, dados, extra = {}) =>
+    buildObjetoScript({ formType, nomeObj: 'OBJ', desc: 'Pedido', numeroChamado: 12, [formType]: dados, ...extra });
+
+  it('regra com IP pool: ippool e poolname logo depois do set nat', () => {
+    expect(buildPolicyScript({ ...REGRA, natPool: 'POOL "A" \\ 1, x' })).toMatchSnapshot();
+  });
+
+  it('regra com Central NAT: a mesma regra sem nenhuma linha de NAT', () => {
+    const script = buildPolicyScript({ ...REGRA, nat: 'disable', centralNat: true });
+    expect(script).toMatchSnapshot();
+    expect(script).not.toMatch(/set (nat|ippool|poolname)/);
+  });
+
+  it('sem pool e sem Central NAT: igual ao de antes; pool sem nat ou com deny é ignorado', () => {
+    const antes = buildPolicyScript(REGRA);
+    expect(buildPolicyScript({ ...REGRA, natPool: '', centralNat: false })).toBe(antes);
+    for (const extra of [{ nat: 'disable' }, { action: 'deny' }]) {
+      expect(buildPolicyScript({ ...REGRA, ...extra, natPool: 'P' })).toBe(buildPolicyScript({ ...REGRA, ...extra }));
+    }
+  });
+
+  it.each([
+    ['VIP sem port forward', 'vip', VIP, {}],
+    [
+      'VIP com port forward',
+      'vip',
+      { ...VIP, extintf: 'wan1', portforward: true, protocolo: 'TCP', extport: '443', mappedport: '8443' },
+      {},
+    ],
+    [
+      'VIP com faixa UDP',
+      'vip',
+      { ...VIP, portforward: true, protocolo: 'UDP', extport: '1000-1010', mappedport: '2000-2010' },
+      {},
+    ],
+    ['VIP com aspas e barra', 'vip', { ...VIP, extintf: 'a"b' }, { nomeObj: 'V"1\\', desc: 'diz "oi" \\' }],
+    ['IP pool overload', 'ippool', { tipo: 'overload', inicio: '200.1.1.20', fim: '200.1.1.30' }, {}],
+    [
+      'IP pool one-to-one com aspas e barra',
+      'ippool',
+      { tipo: 'one-to-one', inicio: '200.1.1.20', fim: '200.1.1.20' },
+      { nomeObj: 'P"1\\', desc: 'diz "oi" \\' },
+    ],
+  ])('%s', (_nome, formType, dados, extra) => {
+    expect(objeto(formType, dados, extra)).toMatchSnapshot();
+  });
+});

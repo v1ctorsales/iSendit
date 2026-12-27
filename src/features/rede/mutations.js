@@ -30,6 +30,10 @@ export const CONTAGEM_IMPORT = [
   'interfaces',
   'enderecos',
   'gruposEndereco',
+  // NAT (023).
+  'vips',
+  'gruposVip',
+  'ippools',
   'servicos',
   'gruposServico',
   'usuarios',
@@ -225,6 +229,8 @@ export function useImportarConfig() {
         // T1: modo NGFW lido do arquivo e se `config system settings` veio nele.
         ngfwModo: data.ngfwModo ?? null,
         settingsPresente: data.settingsPresente !== false,
+        // NAT (023): true | false | null (null = arquivo gerado com os comandos antigos).
+        centralNat: data.centralNat ?? null,
         objetosDeTarefaMantidos: Number(data.objetosDeTarefaMantidos) || 0,
       };
     },

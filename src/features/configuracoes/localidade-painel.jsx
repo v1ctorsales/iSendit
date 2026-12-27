@@ -17,6 +17,7 @@ import { Label } from '@/components/ui/label';
 import { Sheet, SheetContent, SheetDescription, SheetHeader, SheetTitle } from '@/components/ui/sheet';
 import { Tabs, TabsContent, TabsList, TabsTrigger } from '@/components/ui/tabs';
 import { useInventarioStatus } from '@/features/rede/hooks';
+import { estadoDoCentralNat } from '@/lib/nat';
 import { useAtualizarLocalidade, useExcluirItem } from '@/features/rede/mutations';
 import { useMediaQuery } from '@/hooks/use-media-query';
 import { useI18n } from '@/i18n';
@@ -66,6 +67,11 @@ function ModoNgfw({ localidade }) {
       <span className="font-mono text-foreground">{modo ?? t('configuracoes.localidades.ngfw.desconhecido')}</span>
       {modo === 'policy-based' && ` · ${t('configuracoes.localidades.ngfw.policyBased')}`}
       {(!modo || !data.temPerfis) && modo !== 'policy-based' && ` · ${t('configuracoes.localidades.ngfw.reimportar')}`}
+      <br />
+      {t('configuracoes.localidades.centralNat.rotulo')}{' '}
+      <span className="text-foreground">
+        {t(`configuracoes.localidades.centralNat.${estadoDoCentralNat(data.centralNat)}`)}
+      </span>
     </p>
   );
 }

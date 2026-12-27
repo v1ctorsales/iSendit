@@ -74,10 +74,11 @@ export default {
       'Interfaces, com o alias',
       'Objetos firewall address: subnet, intervalo de IP, FQDN e MAC',
       'Grupos de objetos (firewall addrgrp) e seus membros',
+      'VIPs (firewall vip), grupos de VIP e IP pools',
       'Serviços (firewall service custom), inclusive os padrão, e grupos de serviço',
       'Usuários locais e grupos de usuário: só o nome, o tipo e os membros',
       'Os nomes das regras de firewall',
-      'O modo NGFW (profile-based ou policy-based)',
+      'O modo NGFW (profile-based ou policy-based) e se o Central NAT está ligado',
       'Os nomes dos perfis de segurança: Profile Groups, SSL/SSH, antivírus, Web Filter, DNS Filter, Application Control e IPS',
     ],
     itensNaoImportados: [

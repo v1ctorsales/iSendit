@@ -5,6 +5,18 @@ import { HttpError } from '../http.js';
 import { enviarEmails, escapeHtml } from '../mailer.js';
 import { cidrToMask, normalizarMac, separarPortas } from '../net.js';
 import {
+  ehIpDeNat,
+  infoDoPool,
+  infoDoVip,
+  INTERFACE_QUALQUER,
+  ipParaNumero,
+  lerJsonDeNat,
+  natInfoDoChamado,
+  PROTOCOLOS_VIP,
+  quantidadeDePortas,
+  TIPOS_IPPOOL,
+} from '../fortios/nat.js';
+import {
   MAX_FAIXAS_POR_PROTOCOLO,
   MAX_LINHAS_SERVICO,
   PROTOCOLOS_COM_PORTAS,
@@ -31,6 +43,8 @@ import { falhaNoBanco, supabase } from '../supabase.js';
 import {
   carregarInventario,
   carregarObjetos,
+  conferirInterfaceDosVips,
+  conferirInterfaceDoVipPedido,
   conferirMembros,
   conferirPerfisProxy,
   conferirRegra,
@@ -38,8 +52,10 @@ import {
   dependenciasDos,
   dependentesDo,
   estaBloqueado,
+  exigirNatDaRegra,
+  exigirNatParaObjeto,
   exigirPerfisDisponiveis,
-  lerNgfwModo,
+  lerModosDaLocalidade,
   espacoDoTipo,
   ESPACOS_DE_NOME,
   exigirInventarioAtual,
@@ -86,13 +102,13 @@ function linhaDaLista(papel, linha) {
  * Campos do detalhe. O script vai para a Administradora (Admin e Analista) e, desde a 014, para o Admin do cliente; o
  * Analista do cliente não recebe (como antes). As colunas de CAMPOS.tasks vêm cifradas e passam por
  * `decifrarLinha` (a `mascara` volta como número; `mascara_cifrada` não aparece na resposta). `perfis` (T1) volta como
- * objeto (o JSON gravado) para todos que veem o chamado.
+ * objeto (o JSON gravado) para todos que veem o chamado, e `nat_info` (023) como `natInfo`.
  */
 const COLUNAS_DETALHE_COMUNS =
   'id, numero, created_at, status, type, nome, descricao, observacao, localidade, empresa_origem, empresa_destino, ' +
   'autor_nome, responsavel_usuario, ' +
   'porta, nat, acao, interface_origem, interface_destino, objeto_origem, objeto_destino, user, grupo, ' +
-  'ip, mascara, mascara_cifrada, fqdn, membros, protocolo, perfis, log_trafego, habilitada';
+  'ip, mascara, mascara_cifrada, fqdn, membros, protocolo, perfis, nat_info, log_trafego, habilitada';
 const COLUNAS_DETALHE_SCRIPT = `${COLUNAS_DETALHE_COMUNS}, script, script_formato`;
 
 /** O usuário da sessão vê o script do chamado? Administradora: sempre; cliente: só o Admin. */
@@ -118,8 +134,9 @@ const colunaDona = (papel) => (papel === 'pai' ? 'empresa_destino_uuid' : 'empre
 const MAX_NOME_POLICY = 35;
 const MAX_NOME_OBJETO = 79;
 
-/** Tipos de objeto (`formType` = `tasks.type`). T0 fase 3: `mac`, `servico` e `grupoServico`. */
-const TIPOS_OBJETO = ['ip', 'fqdn', 'mac', 'addressGroup', 'servico', 'grupoServico'];
+/** Tipos de objeto (`formType` = `tasks.type`). T0 fase 3: `mac`, `servico`, `grupoServico`; 023: `vip`, `ippool`. */
+const TIPOS_OBJETO = ['ip', 'fqdn', 'mac', 'addressGroup', 'servico', 'grupoServico', 'vip', 'ippool'];
+const TIPOS_NAT = ['vip', 'ippool'];
 
 /** Categoria do objeto no inventário da localidade (016), por tipo de chamado. */
 const CATEGORIA_DO_TIPO = {
@@ -129,6 +146,8 @@ const CATEGORIA_DO_TIPO = {
   addressGroup: 'grupo_endereco',
   servico: 'servico',
   grupoServico: 'grupo_servico',
+  vip: 'vip',
+  ippool: 'ippool',
 };
 
 /** Limites da fase 3: MACs por objeto (o FortiOS aceita bem mais; acima disso, melhor um grupo) e faixas de destino. */
@@ -408,6 +427,27 @@ function camposDoObjetoNoEmail(input, c) {
         input.icmpTipo ? campo(c.icmpTipo, input.icmpTipo) : '',
         input.protocoloNumero ? campo(c.protocoloNumero, input.protocoloNumero) : '',
       ].join('');
+    case 'vip': {
+      const { vip } = input;
+      return [
+        campo(c.ipExterno, vip.extip),
+        campo(c.ipInterno, vip.mappedip),
+        campo(c.interfaceExterna, vip.extintf),
+        ...(vip.portforward
+          ? [
+              campo(c.protocolo, vip.protocolo),
+              campo(c.portaExterna, vip.extport),
+              campo(c.portaInterna, vip.mappedport),
+            ]
+          : []),
+      ].join('');
+    }
+    case 'ippool':
+      return [
+        campo(c.tipoPool, input.ippool.tipo),
+        campo(c.ipInicial, input.ippool.inicio),
+        campo(c.ipFinal, input.ippool.fim),
+      ].join('');
     default:
       return '';
   }
@@ -556,27 +596,34 @@ const perfisSchema = z
   .nullish()
   .transform((v) => v ?? null);
 
-const regraSchema = z.object({
-  nomeRegra: linha('nomeRegra', { max: MAX_NOME_POLICY }),
-  porta: linha('porta', { max: 4000 }),
-  interfaceOrigem: linha('interfaceOrigem', { max: 200 }),
-  interfaceDestino: linha('interfaceDestino', { max: 200 }),
-  objetoorigem: linha('objetoOrigem', { max: 4000 }),
-  objetodestino: linha('objetoDestino', { max: 4000 }),
-  objetouser: linhaOpcional('usuarios', { max: 4000 }),
-  objetogrupo: linhaOpcional('grupos', { max: 4000 }),
-  desc: comentarioDoScript(MAX_COMENTARIO_REGRA),
-  // A observação só vai para o e-mail e a tarefa (nunca para o script): aceita várias linhas.
-  obs: textoOpcional('observacao', { max: 4000 }),
-  action: z.enum(['accept', 'deny'], { error: m('validacao.acao') }),
-  localidade: chave('localidade'),
-  nat: z.enum(['enable', 'disable'], { error: m('validacao.nat') }).default('disable'),
-  perfis: perfisSchema,
-  // Log e status da regra: `logTodo` = registrar todas as sessões (`set logtraffic all`; padrão: só eventos de
-  // segurança, `utm`); `habilitada` = `set status enable` (padrão) ou `disable` (regra pedida desabilitada).
-  logTodo: z.boolean({ error: m('validacao.logTodo') }).default(false),
-  habilitada: z.boolean({ error: m('validacao.habilitada') }).default(true),
-});
+const regraSchema = z
+  .object({
+    nomeRegra: linha('nomeRegra', { max: MAX_NOME_POLICY }),
+    porta: linha('porta', { max: 4000 }),
+    interfaceOrigem: linha('interfaceOrigem', { max: 200 }),
+    interfaceDestino: linha('interfaceDestino', { max: 200 }),
+    objetoorigem: linha('objetoOrigem', { max: 4000 }),
+    objetodestino: linha('objetoDestino', { max: 4000 }),
+    objetouser: linhaOpcional('usuarios', { max: 4000 }),
+    objetogrupo: linhaOpcional('grupos', { max: 4000 }),
+    desc: comentarioDoScript(MAX_COMENTARIO_REGRA),
+    // A observação só vai para o e-mail e a tarefa (nunca para o script): aceita várias linhas.
+    obs: textoOpcional('observacao', { max: 4000 }),
+    action: z.enum(['accept', 'deny'], { error: m('validacao.acao') }),
+    localidade: chave('localidade'),
+    nat: z.enum(['enable', 'disable'], { error: m('validacao.nat') }).default('disable'),
+    // 023: IP pool do NAT (um nome só, nunca uma lista). Só com nat enable e accept.
+    natPool: linhaOpcional('natPool', { max: MAX_NOME_OBJETO }),
+    perfis: perfisSchema,
+    // Log e status da regra: `logTodo` = registrar todas as sessões (`set logtraffic all`; padrão: só eventos de
+    // segurança, `utm`); `habilitada` = `set status enable` (padrão) ou `disable` (regra pedida desabilitada).
+    logTodo: z.boolean({ error: m('validacao.logTodo') }).default(false),
+    habilitada: z.boolean({ error: m('validacao.habilitada') }).default(true),
+  })
+  .refine((v) => !v.natPool || (v.nat === 'enable' && v.action === 'accept'), {
+    path: ['natPool'],
+    error: m('validacao.natPool'),
+  });
 
 /** `tasks.perfis` decifrado (JSON) → objeto; vazio, null ou inválido = null. */
 function lerPerfis(json) {
@@ -587,6 +634,13 @@ function lerPerfis(json) {
   } catch {
     return null;
   }
+}
+
+/** NAT da regra no e-mail de chamado novo (023). */
+function natNoEmail({ nat, natPool }, centralNat, e) {
+  if (centralNat) return e.natCentral;
+  if (nat !== 'enable') return e.natDesativado;
+  return natPool ? e.natPool.replace('{pool}', () => natPool) : e.natInterface;
 }
 
 /** Perfis da regra no e-mail de chamado novo (T1), no idioma do destinatário. */
@@ -618,6 +672,34 @@ const numeroComoTexto = (rotulo) =>
   z.preprocess((v) => (typeof v === 'number' ? String(v) : v), linhaOpcional(rotulo, { max: 3 }));
 const ehByte = (v) => /^\d{1,3}$/.test(v) && Number(v) <= 255;
 
+/** Problemas de um pedido de VIP (023): `[campo, mensagem]`. */
+function problemasDoVip(vip) {
+  if (!vip) return [['extip', m('validacao.ipExterno')]];
+  const problemas = [];
+  if (!ehIpDeNat(vip.extip)) problemas.push(['extip', m('validacao.ipExterno')]);
+  if (!ehIpDeNat(vip.mappedip)) problemas.push(['mappedip', m('validacao.ipInterno')]);
+  if (!vip.portForward) return problemas;
+  if (!PROTOCOLOS_VIP.includes(vip.protocolo)) problemas.push(['protocolo', m('validacao.protocoloVip')]);
+  const externas = quantidadeDePortas(vip.extport);
+  const internas = quantidadeDePortas(vip.mappedport);
+  if (!externas) problemas.push(['extport', m('validacao.portaExterna')]);
+  if (!internas) problemas.push(['mappedport', m('validacao.portaInterna')]);
+  if (externas && internas && externas !== internas) problemas.push(['mappedport', m('validacao.portasQuantidade')]);
+  return problemas;
+}
+
+/** Problemas de um pedido de IP pool (023): `[campo, mensagem]`. */
+function problemasDoPool(pool) {
+  if (!pool) return [['inicio', m('validacao.ipInicial')]];
+  const problemas = [];
+  if (!ehIpDeNat(pool.inicio)) problemas.push(['inicio', m('validacao.ipInicial')]);
+  if (!ehIpDeNat(pool.fim)) problemas.push(['fim', m('validacao.ipFinal')]);
+  if (!problemas.length && ipParaNumero(pool.fim) < ipParaNumero(pool.inicio)) {
+    problemas.push(['fim', m('validacao.faixaInvertida')]);
+  }
+  return problemas;
+}
+
 const objetoSchema = z
   .object({
     formType: z.enum(TIPOS_OBJETO, { error: m('validacao.tipoObjeto') }),
@@ -646,6 +728,25 @@ const objetoSchema = z
       .nullish(),
     icmpTipo: numeroComoTexto('icmpTipo'),
     protocoloNumero: numeroComoTexto('protocoloNumero'),
+    // 023: VIP e IP pool, cada um com os campos dele (conferidos no superRefine só para o próprio tipo).
+    vip: z
+      .object({
+        extip: linhaOpcional('ipExterno', { max: 15 }),
+        mappedip: linhaOpcional('ipInterno', { max: 15 }),
+        extintf: linhaOpcional('interfaceExterna', { max: 200 }),
+        portForward: z.boolean({ error: m('validacao.portForward') }).default(false),
+        protocolo: linhaOpcional('protocolo', { max: 4 }),
+        extport: linhaOpcional('portaExterna', { max: 11 }),
+        mappedport: linhaOpcional('portaInterna', { max: 11 }),
+      })
+      .nullish(),
+    ippool: z
+      .object({
+        tipo: z.enum(TIPOS_IPPOOL, { error: m('validacao.tipoPool') }).default('overload'),
+        inicio: linhaOpcional('ipInicial', { max: 15 }),
+        fim: linhaOpcional('ipFinal', { max: 15 }),
+      })
+      .nullish(),
     desc: comentarioDoScript(MAX_COMENTARIO_OBJETO),
     obs: textoOpcional('observacao', { max: 4000 }),
     localidade: chave('localidade'),
@@ -655,6 +756,12 @@ const objetoSchema = z
     if (v.formType === 'ip') {
       if (!IPV4.test(v.ip)) erro('ip', m('validacao.ip'));
       if (!/^\/(3[0-2]|[12]?\d)$/.test(v.masc)) erro('masc', m('validacao.mascara'));
+    }
+    if (TIPOS_NAT.includes(v.formType)) {
+      const problemas = v.formType === 'vip' ? problemasDoVip(v.vip) : problemasDoPool(v.ippool);
+      for (const [campoNat, message] of problemas) {
+        ctx.addIssue({ code: 'custom', path: [v.formType, campoNat], message });
+      }
     }
     if (v.formType === 'fqdn' && !v.fqdn) erro('fqdn', m('validacao.fqdn'));
     if ((v.formType === 'addressGroup' || v.formType === 'grupoServico') && separarLista(v.membros).length === 0) {
@@ -719,6 +826,20 @@ const objetoSchema = z
       portaOrigem: '',
       icmpTipo: servico && v.protocolo === 'ICMP' ? v.icmpTipo : '',
       protocoloNumero: servico && v.protocolo === 'IP' ? v.protocoloNumero : '',
+      // Sem port forward, protocolo e portas são descartados.
+      vip:
+        v.formType === 'vip'
+          ? {
+              extip: v.vip.extip,
+              mappedip: v.vip.mappedip,
+              extintf: cleanAlias(v.vip.extintf) || INTERFACE_QUALQUER,
+              portforward: v.vip.portForward,
+              protocolo: v.vip.portForward ? v.vip.protocolo : null,
+              extport: v.vip.portForward ? v.vip.extport : null,
+              mappedport: v.vip.portForward ? v.vip.mappedport : null,
+            }
+          : null,
+      ippool: v.formType === 'ippool' ? v.ippool : null,
     };
   });
 
@@ -750,6 +871,9 @@ function portaDoServico(input) {
 function infoDoObjeto(input) {
   const { formType, ip, masc, fqdn, membros, macs, protocolo } = input;
   if (formType === 'ip') return `set subnet ${ip} ${cidrToMask(masc)}`;
+  // 023: JSON (server/fortios/nat.js); `objetos.list` devolve o texto legível.
+  if (formType === 'vip') return infoDoVip(input.vip);
+  if (formType === 'ippool') return infoDoPool(input.ippool);
   if (formType === 'fqdn') return `set fqdn "${escapeFortiValue(fqdn)}"`;
   if (formType === 'mac')
     return `set macaddr ${separarLista(macs)
@@ -1312,6 +1436,7 @@ export const tasksActions = {
       const {
         autor_nome: autorNome,
         perfis,
+        nat_info: natInfo,
         script,
         script_formato: scriptFormato,
         ...task
@@ -1330,6 +1455,7 @@ export const tasksActions = {
         task: {
           ...comResponsavel,
           perfis: lerPerfis(perfis),
+          natInfo: lerJsonDeNat(natInfo),
           autorNome: autorNome ?? null,
           // Bloqueado: o script NUNCA sai (nem o formato), para nenhum papel ou perfil (3.5 / 3.7).
           ...(veScript(sessao) && !bloqueado ? { script, script_formato: scriptFormato } : {}),
@@ -1344,7 +1470,7 @@ export const tasksActions = {
 
   /**
    * O nome está livre na localidade (T0)? Tempo real nos formulários. `{ livre, motivo? }`, nunca nomes.
-   * `espaco`: 'regra' (fase 2), 'endereco' ou 'servico' (fase 3, Enviar objeto).
+   * `espaco`: 'regra' (fase 2), 'endereco', 'servico' (fase 3, Enviar objeto) ou 'ippool' (023).
    */
   verificarNome: {
     papeis: ['filha'],
@@ -1376,25 +1502,35 @@ export const tasksActions = {
       }
       // T0 fase 2: o inventário e o nome em paralelo com o acesso; os erros saem na ordem da lista (o 404 de
       // acesso vem antes de qualquer coisa sobre a localidade).
-      const [{ filha, pai }, , autorEmail, inventario, situacaoNome, ngfwModo] = await filhaEPaiComAcesso(
+      const [{ filha, pai }, , autorEmail, inventario, situacaoNome, modos] = await filhaEPaiComAcesso(
         sessao,
         input.localidade,
         carregarInventario(sessao.pai, input.localidade),
         situacaoDoNomeRegra({ empresa: sessao.pai, localidade: input.localidade, nome: input.nomeRegra }),
-        input.perfis ? lerNgfwModo(sessao.pai, input.localidade) : null
+        lerModosDaLocalidade(sessao.pai, input.localidade)
       );
       exigirInventarioAtual(inventario); // 409 inventario_desatualizado
       exigirNomeLivre(situacaoNome); // 409 nome_duplicado
-      if (input.perfis) exigirPerfisDisponiveis(ngfwModo); // 400 perfis_indisponiveis
+      if (input.perfis) exigirPerfisDisponiveis(modos.ngfwModo); // 400 perfis_indisponiveis
+      exigirNatDaRegra(input, inventario, modos.centralNat); // 400 nat_indisponivel
       conferirRegra(input, inventario); // 400 objeto_inexistente (inclusive perfis.<chave>)
+      conferirInterfaceDosVips(input, inventario); // 400 vip_interface
       conferirPerfisProxy(input.perfis, inventario); // 400 perfil_proxy
+      const centralNat = modos.centralNat === true;
       const interfaceOrigem = cleanAlias(input.interfaceOrigem);
       const interfaceDestino = cleanAlias(input.interfaceDestino);
-      const natBinary = input.nat === 'enable' ? 1 : 0;
+      // 023: com Central NAT o NAT não é da regra (null; o detalhe mostra "Não gerado").
+      const natBinary = centralNat ? null : input.nat === 'enable' ? 1 : 0;
 
       // Auditoria (020): toda validação já passou; reserva o número e gera o script com o marcador.
       const numero = await reservarNumeroChamado(pai, 'Erro ao salvar a tarefa de regra');
-      const script = buildPolicyScript({ ...input, interfaceOrigem, interfaceDestino, numeroChamado: numero });
+      const script = buildPolicyScript({
+        ...input,
+        interfaceOrigem,
+        interfaceDestino,
+        centralNat,
+        numeroChamado: numero,
+      });
 
       // O script é gerado do texto puro (server/fortios não muda); a linha é cifrada só para gravar.
       const linhaRegra = await paraGravar(supabase, 'tasks', {
@@ -1410,6 +1546,7 @@ export const tasksActions = {
         type: 'regrafw',
         porta: input.porta,
         nat: natBinary,
+        nat_info: natInfoDoChamado('regrafw', { pool: input.natPool }),
         interface_origem: interfaceOrigem,
         interface_destino: interfaceDestino,
         objeto_origem: input.objetoorigem,
@@ -1460,7 +1597,7 @@ export const tasksActions = {
         ${campo(c.objetoDestino, input.objetodestino)}
         ${campo(c.acao, input.action === 'accept' ? e.aceitar : e.recusar)}
         ${campo(c.porta, input.porta)}
-        ${campo(c.nat, natBinary === 1 ? e.natAtivado : e.natDesativado)}
+        ${campo(c.nat, natNoEmail(input, centralNat, e))}
         ${campo(c.log, input.logTodo ? e.logTodo : e.logSeguranca)}
         ${campo(c.statusRegra, input.habilitada ? e.habilitada : e.desabilitada)}
         ${perfisNoEmail(input.perfis, e)}
@@ -1495,18 +1632,29 @@ export const tasksActions = {
       // Empresas, acesso à localidade, inventário e nome em paralelo; os erros saem na ordem da lista. O inventário usa
       // a Pai do token; filhaEPai confere que é a mesma do banco (senão 401), então o resultado vale. O 404 de acesso
       // vem antes do 409: sem acesso, a Filha nunca descobre que o objeto existe numa localidade de outra Filha.
-      const objetos = sessao.pai ? carregarObjetos(sessao.pai, localidade) : Promise.resolve([]);
-      const [{ filha, pai }, , autorEmail, inventario, situacaoNome] = await filhaEPaiComAcesso(
+      // 023: VIP e IP pool leem também o Central NAT da localidade; o VIP, as interfaces.
+      const ehNat = TIPOS_NAT.includes(formType);
+      const daRede = !sessao.pai
+        ? Promise.resolve({ interfaces: [], objetos: [] })
+        : formType === 'vip'
+          ? carregarInventario(sessao.pai, localidade)
+          : carregarObjetos(sessao.pai, localidade).then((lista) => ({ interfaces: [], objetos: lista }));
+      const objetos = daRede.then((r) => r.objetos);
+      const [{ filha, pai }, , autorEmail, rede, situacaoNome, modos] = await filhaEPaiComAcesso(
         sessao,
         localidade,
-        objetos,
+        daRede,
         // 7b: nome único no espaço (endereço ou serviço), sem diferenciar maiúsculas, no inventário e nos chamados.
         objetos.then((lista) =>
           situacaoDoNomeObjeto({ empresa: sessao.pai, localidade, nome: nomeObj, espaco, objetos: lista })
-        )
+        ),
+        ehNat ? lerModosDaLocalidade(sessao.pai, localidade) : null
       );
+      const inventario = rede.objetos;
+      if (ehNat) exigirNatParaObjeto(modos.centralNat); // 400 nat_indisponivel
       exigirNomeLivre(situacaoNome, espaco); // 409 nome_duplicado
       conferirMembros(input, inventario); // 400 objeto_inexistente (grupos)
+      if (formType === 'vip') conferirInterfaceDoVipPedido(input.vip.extintf, rede); // 400 objeto_inexistente
 
       // Auditoria (020): toda validação já passou; reserva o número e gera o script com o marcador.
       const numero = await reservarNumeroChamado(pai, 'Erro ao salvar a tarefa de objeto');
@@ -1531,6 +1679,7 @@ export const tasksActions = {
         membros: formType === 'mac' ? input.macs : input.membros,
         // Serviço (T0 fase 3): protocolo e portas/tipo ICMP/número do protocolo, cifrados (CAMPOS).
         ...(servico ? { protocolo: input.protocolo, porta: portaDoServico(input) } : {}),
+        ...(ehNat ? { nat_info: natInfoDoChamado(formType, input[formType]) } : {}),
         localidade,
         empresa_origem: filha.nome,
         empresa_destino: pai.nome,

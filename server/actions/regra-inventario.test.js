@@ -320,7 +320,10 @@ describe('tasks.verificarNome', () => {
 
 describe('nomesForaDoInventario (unidade)', () => {
   const inventario = {
-    interfaces: ['port1 (alias: WAN)', 'ZONA'],
+    interfaces: [
+      { nome: 'port1', tipo: 'interface', membros: [] },
+      { nome: 'ZONA', tipo: 'zona', membros: [] },
+    ],
     objetos: [
       { nome: 'A', info: 'set subnet 1.1.1.1 255.255.255.255', categoria: 'endereco' },
       { nome: 'MAC', info: 'set macaddr "aa"', categoria: 'endereco' },

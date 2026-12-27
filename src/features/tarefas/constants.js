@@ -1,4 +1,15 @@
-import { Box, Cable, CircleCheck, CircleDot, CircleHelp, CircleX, Flame, Hourglass, RefreshCw } from 'lucide-react';
+import {
+  ArrowRightLeft,
+  Box,
+  Cable,
+  CircleCheck,
+  CircleDot,
+  CircleHelp,
+  CircleX,
+  Flame,
+  Hourglass,
+  RefreshCw,
+} from 'lucide-react';
 
 /**
  * Status gravados em tasks.status. As cores vêm dos tokens --status-* (globals.css).
@@ -72,8 +83,9 @@ export function getStatus(value) {
 const COR_REGRA = 'text-[#d9480f] dark:text-[#ff8a50]';
 const COR_OBJETO = 'text-[#1c7ed6] dark:text-[#5cb8ff]';
 const COR_SERVICO = 'text-[#0c8599] dark:text-[#3bc9db]';
+const COR_NAT = 'text-[#6741d9] dark:text-[#b197fc]';
 
-/** Tipos gravados em tasks.type (T0 fase 3: `mac`, `servico` e `grupoServico`). */
+/** Tipos gravados em tasks.type (T0 fase 3: `mac`, `servico` e `grupoServico`; 023: `vip` e `ippool`). */
 export const TIPOS = {
   regrafw: { value: 'regrafw', chave: 'tarefas.tipos.regrafw', icon: Flame, cor: COR_REGRA },
   ip: { value: 'ip', chave: 'tarefas.tipos.ip', icon: Box, cor: COR_OBJETO },
@@ -82,6 +94,8 @@ export const TIPOS = {
   addressGroup: { value: 'addressGroup', chave: 'tarefas.tipos.addressGroup', icon: Box, cor: COR_OBJETO },
   servico: { value: 'servico', chave: 'tarefas.tipos.servico', icon: Cable, cor: COR_SERVICO },
   grupoServico: { value: 'grupoServico', chave: 'tarefas.tipos.grupoServico', icon: Cable, cor: COR_SERVICO },
+  vip: { value: 'vip', chave: 'tarefas.tipos.vip', icon: ArrowRightLeft, cor: COR_NAT },
+  ippool: { value: 'ippool', chave: 'tarefas.tipos.ippool', icon: ArrowRightLeft, cor: COR_NAT },
 };
 
 /** Tipo desconhecido: mostra o valor gravado como está (ou "Desconhecido"). */

@@ -185,7 +185,15 @@ export function useCriarRegra() {
       // T0 fase 2: o servidor recusou pelo inventário ou pelo nome; o que está em cache pode estar velho.
       if (err.code === 'nome_duplicado') queryClient.invalidateQueries({ queryKey: chaves.nomes(uuid) });
       // T1: perfis recusados (localidade reimportada, modo NGFW mudou, perfil proxy): idem.
-      const deInventario = ['inventario_desatualizado', 'objeto_inexistente', 'perfis_indisponiveis', 'perfil_proxy'];
+      // NAT (023): Central NAT mudou ou o VIP é de outra interface: idem.
+      const deInventario = [
+        'inventario_desatualizado',
+        'objeto_inexistente',
+        'perfis_indisponiveis',
+        'perfil_proxy',
+        'nat_indisponivel',
+        'vip_interface',
+      ];
       if (deInventario.includes(err.code)) {
         queryClient.invalidateQueries({ queryKey: chaves.inventario(uuid, payload.localidade) });
         queryClient.invalidateQueries({ queryKey: chaves.objetos(uuid, payload.localidade) });
@@ -217,6 +225,8 @@ export function useCriarObjeto() {
                 formType: payload.formType,
                 nome,
                 macs: payload.macs,
+                vip: payload.vip,
+                ippool: payload.ippool,
                 taskId: data?.taskId,
                 numero: data?.numero,
               }),
@@ -234,9 +244,12 @@ export function useCriarObjeto() {
     onError: (err, payload) => {
       invalidarRedeSe404(queryClient, uuid, err);
       if (err.code === 'nome_duplicado') queryClient.invalidateQueries({ queryKey: chaves.nomes(uuid) });
-      // Um membro do grupo saiu do inventário (chamado cancelado, nova importação): a lista de sugestões está velha.
-      if (err.code === 'objeto_inexistente') {
+      // Um membro do grupo (ou a interface do VIP, 023) saiu do inventário (chamado cancelado, nova importação): a lista
+      // de sugestões está velha. nat_indisponivel: o Central NAT da localidade mudou.
+      if (err.code === 'objeto_inexistente' || err.code === 'nat_indisponivel') {
         queryClient.invalidateQueries({ queryKey: chaves.objetos(uuid, payload.localidade) });
+        queryClient.invalidateQueries({ queryKey: chaves.interfaces(uuid, payload.localidade) });
+        queryClient.invalidateQueries({ queryKey: chaves.inventario(uuid, payload.localidade) });
       }
     },
   });

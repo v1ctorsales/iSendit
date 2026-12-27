@@ -463,8 +463,9 @@ function inserirEvento(banco, linha) {
 
 /** Tipos de chamado de objeto por espaço de nomes (religação da 018). */
 const TIPOS_POR_ESPACO = {
-  endereco: ['ip', 'fqdn', 'mac', 'addressGroup'],
+  endereco: ['ip', 'fqdn', 'mac', 'addressGroup', 'vip'],
   servico: ['servico', 'grupoServico'],
+  ippool: ['ippool'],
 };
 
 /** Chamados que dependem de `id` (tarefa_dependencias.depende_de = id). */
@@ -807,6 +808,15 @@ const FUNCOES = {
     return importarT0OuT1(banco, { ...args, t1: true });
   },
 
+  /** 023: a importar_config_t1 + `central_nat` (true | false | null, sempre o que recebeu). */
+  importar_config_nat(banco, args) {
+    const r = FUNCOES.importar_config_t1(banco, args);
+    if (r.error) return r;
+    const { p_empresa: e, p_localidade: loc } = args;
+    banco.tabelas.localidades.find((l) => l.empresa === e && l.nome === loc).central_nat = args.p_central_nat ?? null;
+    return r;
+  },
+
   /** 011: status + evento (+ remoção dos objetos ao cancelar) numa transação. */
   mudar_status_tarefa(banco, args) {
     return FUNCOES.mudar_status_chamado(banco, { ...args, p_papel: 'pai' });
@@ -987,7 +997,7 @@ const FUNCOES = {
       return erroSql('IS422');
     }
     // CHECKs de valor cifrado (os da 010/016/017 que valem para as colunas que o servidor grava).
-    for (const c of ['script', 'autor', 'perfis', 'protocolo']) {
+    for (const c of ['script', 'autor', 'perfis', 'protocolo', 'nat_info']) {
       if (linha[c] != null && linha[c] !== '' && !String(linha[c]).startsWith('enc:v')) return erroSql('23514');
     }
     // 020: o número reservado antes do script (reservar_numero_chamado). Tem que ser > 0 e já reservado pela empresa

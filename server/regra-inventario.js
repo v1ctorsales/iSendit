@@ -5,16 +5,21 @@
  * - `conferirRegra`: cada nome enviado tem que existir no inventário do campo (tabela abaixo); 409
  *   `inventario_desatualizado` numa localidade sem serviços (importada antes da 016) e 400 `objeto_inexistente`.
  * - `VERIFICADORES_DE_NOME`: o nome está livre? (`tasks.verificarNome`, `createRegra` e `createObjeto`). Por espaço:
- *   `regra`, `endereco` (address e addrgrp) e `servico` (service custom e service group) (fase 3).
+ *   `regra`, `endereco` (address, addrgrp e, desde a 023, vip e vipgrp), `servico` (service custom e service group)
+ *   (fase 3) e `ippool` (023).
  * - `conferirMembros` (fase 3): os membros de um grupo de endereços ou de serviços existem no inventário.
- * - T1: perfis de segurança da regra (`CAMPOS_DE_PERFIL`, `lerNgfwModo`, `exigirPerfisDisponiveis`,
+ * - T1: perfis de segurança da regra (`CAMPOS_DE_PERFIL`, `lerModosDaLocalidade`, `exigirPerfisDisponiveis`,
  *   `conferirPerfisProxy`); os nomes dos perfis entram no mesmo `objeto_inexistente`, com o campo `perfis.<chave>`.
+ *
+ * - NAT (023): VIP e grupo de VIP só no destino, IP pool em `natPool`, a interface do VIP (`conferirInterfaceDosVips`) e o
+ *   Central NAT (`exigirNatDaRegra`, `exigirNatParaObjeto`). O formato do `info` é de server/fortios/nat.js.
  *
  * Comparação de existência EXATA (o FortiOS diferencia maiúsculas em nomes de objeto). Nomes NOVOS (regra e objeto),
  * sem diferenciar maiúsculas (o FortiOS recusa a duplicata assim). Nunca loga nomes.
  */
 import { decifrarLinha, decifrarLinhas } from './campos-cifrados.js';
 import { CATEGORIA_PADRAO, espacoDe } from './fortios/inventario.js';
+import { ehVipDeDestino, interfaceDoVipServe, interfacesParaVip, lerJsonDeNat } from './fortios/nat.js';
 import { cleanAlias, separarLista } from './fortios/script.js';
 import { HttpError } from './http.js';
 import { falhaNoBanco, supabase } from './supabase.js';
@@ -28,13 +33,19 @@ const STATUS_EM_ABERTO = ['aberto', 'em_andamento', 'aguardando_cliente'];
 const categoriaDe = (o) => o.categoria ?? CATEGORIA_PADRAO;
 const temMac = (o) => (o.info || '').toLowerCase().includes('set macaddr');
 const ehEndereco = (o) => ['endereco', 'grupo_endereco'].includes(categoriaDe(o));
+const ehVip = (o) => ['vip', 'grupo_vip'].includes(categoriaDe(o));
+const ehPool = (o) => categoriaDe(o) === 'ippool';
 const ehServico = (o) => ['servico', 'grupo_servico'].includes(categoriaDe(o));
 
 /** Campo do payload → o que ele aceita (o mesmo mapa do formulário). */
 const CAMPOS_DE_OBJETO = [
   { campo: 'objetoorigem', aceita: ehEndereco },
   // Destino sem MAC (contrato: objetos com `set macaddr` não aparecem como destino).
-  { campo: 'objetodestino', aceita: (o) => ehEndereco(o) && !temMac(o) },
+  // 023: também VIP e grupo de VIP, SÓ aqui (VIP não vale na origem nem como membro de grupo de endereços).
+  {
+    campo: 'objetodestino',
+    aceita: (o) => (ehEndereco(o) && !temMac(o)) || (ehVip(o) && ehVipDeDestino(categoriaDe(o), o.info)),
+  },
   { campo: 'porta', aceita: ehServico },
   { campo: 'objetouser', aceita: (o) => categoriaDe(o) === 'usuario' },
   { campo: 'objetogrupo', aceita: (o) => categoriaDe(o) === 'grupo_usuario' },
@@ -75,14 +86,22 @@ export async function carregarObjetos(empresa, localidade) {
   return decifrarLinhas('objetos', data ?? []);
 }
 
-/** Interfaces (nomes, com o alias como foi gravado) e objetos decifrados (`{ nome, info, categoria }`). */
+/**
+ * Interfaces (`{ nome, tipo, membros }`, nomes sem o alias; `membros` decifrados, [] nas comuns) e objetos decifrados
+ * (`{ nome, info, categoria }`).
+ */
 export async function carregarInventario(empresa, localidade) {
   const [ifs, objetos] = await Promise.all([
-    supabase.from('interfaces').select('id, nome').eq('empresa', empresa).eq('localidade', localidade),
+    supabase.from('interfaces').select('id, nome, tipo, membros').eq('empresa', empresa).eq('localidade', localidade),
     carregarObjetos(empresa, localidade),
   ]);
   if (ifs.error) throw falhaNoBanco('Erro ao ler as interfaces da localidade', ifs.error);
-  return { interfaces: (ifs.data ?? []).map((i) => i.nome), objetos };
+  const interfaces = decifrarLinhas('interfaces', ifs.data ?? []).map((i) => ({
+    nome: cleanAlias(i.nome),
+    tipo: i.tipo ?? 'interface',
+    membros: lerLista(i.membros).map(cleanAlias),
+  }));
+  return { interfaces, objetos };
 }
 
 /** Localidade sem nenhum serviço = importada antes da 016: nada de regra nova até reimportar. */
@@ -99,7 +118,7 @@ export function exigirInventarioAtual(inventario) {
 export function nomesForaDoInventario(input, inventario) {
   const faltando = [];
 
-  const interfaces = new Set([INTERFACE_SEMPRE, ...inventario.interfaces.map(cleanAlias)]);
+  const interfaces = new Set([INTERFACE_SEMPRE, ...inventario.interfaces.map((i) => i.nome)]);
   for (const campo of CAMPOS_DE_INTERFACE) {
     const nome = cleanAlias(input[campo] ?? '');
     if (nome && !interfaces.has(nome)) faltando.push({ campo, nomes: [nome] });
@@ -109,6 +128,11 @@ export function nomesForaDoInventario(input, inventario) {
     const validos = new Set(inventario.objetos.filter(aceita).map((o) => o.nome));
     const nomes = separarLista(input[campo]).filter((nome) => !validos.has(nome));
     if (nomes.length) faltando.push({ campo, nomes: [...new Set(nomes)] });
+  }
+
+  // 023: o IP pool é um nome só (não é uma lista: vírgula no nome é do nome).
+  if (input.natPool && !inventario.objetos.some((o) => ehPool(o) && o.nome === input.natPool)) {
+    faltando.push({ campo: 'natPool', nomes: [input.natPool] });
   }
 
   // T1: cada perfil escolhido tem que existir na categoria dele (comparação exata, como os objetos).
@@ -122,16 +146,80 @@ export function nomesForaDoInventario(input, inventario) {
   return faltando;
 }
 
-/** `localidades.ngfw_modo` (T1; null = ainda não importada com o TXT da T1). */
-export async function lerNgfwModo(empresa, localidade) {
+/**
+ * Modos da localidade numa leitura só: `ngfwModo` (T1; null = ainda não importada com o TXT da T1) e `centralNat` (023:
+ * true | false | null; null = importada com os comandos antigos).
+ */
+export async function lerModosDaLocalidade(empresa, localidade) {
   const { data, error } = await supabase
     .from('localidades')
-    .select('ngfw_modo')
+    .select('ngfw_modo, central_nat')
     .eq('empresa', empresa)
     .eq('nome', localidade)
     .maybeSingle();
-  if (error) throw falhaNoBanco('Erro ao ler o modo NGFW da localidade', error);
-  return data?.ngfw_modo ?? null;
+  if (error) throw falhaNoBanco('Erro ao ler os modos da localidade', error);
+  return { ngfwModo: data?.ngfw_modo ?? null, centralNat: data?.central_nat ?? null };
+}
+
+/** 400 `nat_indisponivel` com `motivo`: `central_nat` (ligado) ou `reimportar` (não se sabe: comandos antigos). */
+function natIndisponivel(centralNat) {
+  const [chave, motivo] =
+    centralNat === true ? ['tarefas.natCentral', 'central_nat'] : ['tarefas.natReimportar', 'reimportar'];
+  return new HttpError(400, chave, 'nat_indisponivel', undefined, { motivo });
+}
+
+/** VIPs e grupos de VIP do inventário usados no destino da regra. */
+function vipsDoDestino(input, inventario) {
+  const nomes = new Set(separarLista(input.objetodestino));
+  return inventario.objetos.filter((o) => ehVip(o) && nomes.has(o.nome));
+}
+
+/**
+ * NAT da regra x Central NAT da localidade (023). Desligado (false): tudo vale. Ligado: nem NAT, nem IP pool, nem VIP no
+ * destino (a política usa o IP interno, não o VIP). Null (ainda não reimportada): NAT comum funciona como sempre; IP pool
+ * e VIP, só depois de reimportar.
+ */
+export function exigirNatDaRegra(input, inventario, centralNat) {
+  if (centralNat === false) return;
+  const usaNovos = Boolean(input.natPool) || vipsDoDestino(input, inventario).length > 0;
+  if (usaNovos || (centralNat === true && input.nat === 'enable')) throw natIndisponivel(centralNat);
+}
+
+/** Pedir VIP ou IP pool só com o Central NAT desligado: sem reimportar não dá para saber se o nome já existe. */
+export function exigirNatParaObjeto(centralNat) {
+  if (centralNat !== false) throw natIndisponivel(centralNat);
+}
+
+/**
+ * Cada VIP (ou grupo de VIP) do destino funciona com a interface de origem? Senão 400 `vip_interface` com
+ * `campos: [{ campo: 'objetodestino', nomes }]` e a interface do VIP na mensagem. Bloqueia o envio.
+ */
+export function conferirInterfaceDosVips(input, inventario) {
+  const origem = cleanAlias(input.interfaceOrigem);
+  const errados = vipsDoDestino(input, inventario)
+    .map((o) => ({ nome: o.nome, extintf: lerJsonDeNat(o.info)?.extintf }))
+    .filter((v) => !interfaceDoVipServe(v.extintf, origem, inventario.interfaces));
+  if (!errados.length) return;
+  const itens = [...new Set(errados.map((v) => v.extintf))].join(', ');
+  throw new HttpError(
+    400,
+    'tarefas.vipInterface',
+    'vip_interface',
+    { interface: itens },
+    { campos: [{ campo: 'objetodestino', nomes: errados.map((v) => v.nome) }] }
+  );
+}
+
+/** `extintf` de um VIP pedido: `any`, interface comum ou membro de zona / SD-WAN. Senão 400 `objeto_inexistente`. */
+export function conferirInterfaceDoVipPedido(extintf, inventario) {
+  if (extintf === INTERFACE_SEMPRE || interfacesParaVip(inventario.interfaces).has(extintf)) return;
+  throw new HttpError(
+    400,
+    'tarefas.objetoInexistente',
+    'objeto_inexistente',
+    { itens: extintf },
+    { campos: [{ campo: 'vip.extintf', nomes: [extintf] }] }
+  );
 }
 
 /**
@@ -233,15 +321,17 @@ function lerLista(json) {
 
 /**
  * Tipos de chamado (`tasks.type`) de cada espaço de nomes de objeto (7b): endereço = IP/sub-rede, FQDN, MAC e grupo de
- * endereços (address + addrgrp); serviço = serviço e grupo de serviços (service custom + service group).
+ * endereços (address + addrgrp) e, desde o NAT (023), VIP; IP pool tem o próprio; serviço = serviço e grupo de serviços (service custom + service group).
  */
 export const TIPOS_DO_ESPACO = Object.freeze({
-  endereco: Object.freeze(['ip', 'fqdn', 'mac', 'addressGroup']),
+  endereco: Object.freeze(['ip', 'fqdn', 'mac', 'addressGroup', 'vip']),
   servico: Object.freeze(['servico', 'grupoServico']),
+  ippool: Object.freeze(['ippool']),
 });
 
 /** Espaço de nomes do tipo de objeto pedido (`formType`). */
-export const espacoDoTipo = (formType) => (TIPOS_DO_ESPACO.servico.includes(formType) ? 'servico' : 'endereco');
+export const espacoDoTipo = (formType) =>
+  Object.keys(TIPOS_DO_ESPACO).find((espaco) => TIPOS_DO_ESPACO[espaco].includes(formType)) ?? 'endereco';
 
 /**
  * O nome de objeto está livre no espaço da localidade? `{ livre, motivo? }`, sem diferenciar maiúsculas (7b):
@@ -282,6 +372,7 @@ export const VERIFICADORES_DE_NOME = {
   regra: situacaoDoNomeRegra,
   endereco: (args) => situacaoDoNomeObjeto({ ...args, espaco: 'endereco' }),
   servico: (args) => situacaoDoNomeObjeto({ ...args, espaco: 'servico' }),
+  ippool: (args) => situacaoDoNomeObjeto({ ...args, espaco: 'ippool' }),
 };
 
 export const ESPACOS_DE_NOME = Object.keys(VERIFICADORES_DE_NOME);
@@ -337,7 +428,9 @@ export function conferirMembros({ formType, membros }, objetos) {
 const CAMPOS_COM_DEPENDENCIA = {
   regrafw: [
     { campo: 'objetoorigem', aceita: ehEndereco },
-    { campo: 'objetodestino', aceita: ehEndereco },
+    { campo: 'objetodestino', aceita: (o) => ehEndereco(o) || ehVip(o) },
+    // `unico`: um nome só (não é lista).
+    { campo: 'natPool', aceita: ehPool, unico: true },
     { campo: 'porta', aceita: ehServico },
   ],
   addressGroup: [{ campo: 'membros', aceita: ehEndereco }],
@@ -356,8 +449,8 @@ export function dependenciasCandidatas(type, input, objetos) {
   const campos = CAMPOS_COM_DEPENDENCIA[type];
   if (!campos) return [];
   const ids = new Set();
-  for (const { campo, aceita } of campos) {
-    const nomes = new Set(separarLista(input[campo]));
+  for (const { campo, aceita, unico } of campos) {
+    const nomes = new Set(unico ? [input[campo]].filter(Boolean) : separarLista(input[campo]));
     for (const o of objetos) {
       if (o.origem === 'tarefa' && o.tarefa_id != null && aceita(o) && nomes.has(o.nome)) ids.add(Number(o.tarefa_id));
     }
