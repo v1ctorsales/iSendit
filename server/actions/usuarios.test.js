@@ -170,6 +170,7 @@ describe('perfis por ação', () => {
       'updateStatus',
       'createRegra',
       'createObjeto',
+      'createVpn',
       'verificarNome',
     ],
     localidades: ['list', 'inventarioStatus'],

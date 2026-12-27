@@ -77,6 +77,8 @@ export async function api(
     error.code = data?.code;
     // 429 aguarde_reenvio: quantos segundos faltam para poder reenviar o convite.
     if (typeof data?.segundos === 'number') error.segundos = data.segundos;
+    // Campos recusados pelo servidor (`[{ campo, nomes }]`): o formulário de VPN leva a mensagem ao campo certo (T2).
+    if (Array.isArray(data?.campos)) error.campos = data.campos;
     throw error;
   }
   return data;

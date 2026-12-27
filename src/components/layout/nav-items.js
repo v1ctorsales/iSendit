@@ -1,9 +1,10 @@
-import { Flame, Box, ListChecks, Settings, LifeBuoy } from 'lucide-react';
+import { Flame, Box, ListChecks, LockKeyhole, Settings, LifeBuoy } from 'lucide-react';
 
 /** Itens da navegação (rótulo em `app.nav.itens.<chave>`). `roles` diz quem vê; sem `roles` = todos. */
 export const NAV_ITEMS = [
   { to: '/firewall', chave: 'firewall', icon: Flame, roles: ['filha'] },
   { to: '/objetos', chave: 'objetos', icon: Box, roles: ['filha'] },
+  { to: '/vpn', chave: 'vpn', icon: LockKeyhole, roles: ['filha'] },
   { to: '/tarefas', chave: 'tarefas', icon: ListChecks },
   { to: '/configuracoes', chave: 'configuracoes', icon: Settings },
   { to: '/ajuda', chave: 'ajuda', icon: LifeBuoy },

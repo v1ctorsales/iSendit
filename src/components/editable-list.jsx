@@ -204,25 +204,29 @@ function EditRow({ item, items, onStopEdit, onRename }) {
   );
 }
 
-/** Linha normal: nome + Editar/Excluir. */
-function ItemRow({ item, busy, renderItem, onStartEdit, onAskDelete }) {
+/** Linha normal: nome + Editar/Excluir (sem os dois se `locked`). */
+function ItemRow({ item, busy, locked, renderItem, onStartEdit, onAskDelete }) {
   const { t } = useI18n();
   return (
     <li className="flex min-h-14 items-center gap-1 px-2 py-1 sm:px-3">
       <div className="min-w-0 flex-1 px-1 text-sm">
         {renderItem ? renderItem(item) : <span className="break-all">{item}</span>}
       </div>
-      <IconButton label={t('configuracoes.lista.editar', { item })} onClick={onStartEdit} disabled={busy}>
-        <Pencil aria-hidden="true" />
-      </IconButton>
-      <IconButton
-        label={t('configuracoes.lista.excluir', { item })}
-        onClick={onAskDelete}
-        disabled={busy}
-        className="text-destructive hover:bg-destructive/10 hover:text-destructive"
-      >
-        <Trash2 aria-hidden="true" />
-      </IconButton>
+      {!locked && (
+        <>
+          <IconButton label={t('configuracoes.lista.editar', { item })} onClick={onStartEdit} disabled={busy}>
+            <Pencil aria-hidden="true" />
+          </IconButton>
+          <IconButton
+            label={t('configuracoes.lista.excluir', { item })}
+            onClick={onAskDelete}
+            disabled={busy}
+            className="text-destructive hover:bg-destructive/10 hover:text-destructive"
+          >
+            <Trash2 aria-hidden="true" />
+          </IconButton>
+        </>
+      )}
     </li>
   );
 }
@@ -236,6 +240,7 @@ function ItemRow({ item, busy, renderItem, onStartEdit, onAskDelete }) {
  * - `deleteTitle(nome)`, `deleteDescription(nome)`: título e texto do AlertDialog (o que será apagado).
  * - `deletedMessage(nome)`, `deleteError`: toasts de sucesso e de erro da exclusão.
  * Todos os textos vêm prontos (traduzidos) de quem usa a lista.
+ * - `isLocked(nome)`: item sem Editar nem Excluir (quem usa a lista diz o motivo no `renderItem`).
  * - `loading`, `error`, `onRetry`: estados de carregamento dentro do bloco.
  */
 export function EditableList({
@@ -254,6 +259,7 @@ export function EditableList({
   deleteError,
   emptyText,
   renderItem,
+  isLocked,
   disabled = false,
 }) {
   const { t } = useI18n();
@@ -316,6 +322,7 @@ export function EditableList({
                 key={item}
                 item={item}
                 busy={disabled || editing !== null}
+                locked={Boolean(isLocked?.(item))}
                 renderItem={renderItem}
                 onStartEdit={() => setEditing(item)}
                 onAskDelete={() => setToDelete(item)}

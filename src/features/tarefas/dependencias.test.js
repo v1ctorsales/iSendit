@@ -89,6 +89,35 @@ describe('partesDoEvento', () => {
   });
 });
 
+describe('chamado de VPN (T2)', () => {
+  const VPN = { id: 50, numero: 9, nome: 'VPN-SP', type: 'vpn', status: 'aberto' };
+
+  it('a frase diz "VPN" quando o chamado referido é de VPN, e "esta VPN" quando o bloqueado é uma VPN', () => {
+    expect(textoDasPartes(partesDaDependencia(VPN, 'regrafw', tPt))).toBe(
+      'Este chamado depende do chamado #9 (criação da VPN VPN-SP), ainda não concluído. ' +
+        'Conclua-o antes de aplicar esta regra.'
+    );
+    expect(textoDasPartes(partesDaDependencia(ABERTA, 'vpn', tPt))).toMatch(/objeto SRV1.*aplicar esta VPN\.$/);
+    expect(textoDasPartes(partesDaDependencia({ ...VPN, status: 'cancelado' }, 'regrafw', tPt))).toMatch(
+      /^A VPN VPN-SP foi cancelada \(chamado #9\)/
+    );
+    expect(textoDasPartes(partesDaDependencia(VPN, 'vpn', tEn))).toMatch(
+      /creation of VPN VPN-SP.*applying this VPN\.$/
+    );
+  });
+
+  it('eventos da conversa e aviso da cascata', () => {
+    for (const tipo of ['cancelada', 'cancelada_cascata', 'religada', 'desbloqueada']) {
+      const evento = { tipo: 'dependencia', evento: tipo, dependencia: VPN };
+      expect(textoDasPartes(partesDoEvento(evento, tPt))).toMatch(/VPN VPN-SP/);
+      expect(textoDasPartes(partesDoEvento(evento, tEn))).toMatch(/VPN VPN-SP/);
+    }
+    expect(textoDasPartes(partesDaCascata(cascataDe(11, 12), tPt, 'pt-BR', 'vpn'))).toBe(
+      'Os chamados #11 e #12 dependem desta VPN e também serão cancelados.'
+    );
+  });
+});
+
 describe('bloqueio', () => {
   it('pendentes = não concluídas (cancelada conta); bloqueado pelo campo ou pelas dependências', () => {
     const deps = [ABERTA, { ...ABERTA, id: 2, status: 'concluido' }, CANCELADA];

@@ -1,0 +1,232 @@
+ iSendIt – Entrega T2
+ Especificação para desenvolvimento · Versão base: FortiOS 7.4.11 · Pré-requisitos: T0 e
+ T1 concluídos · 6 de dezembro de 2026
+
+ 1. Objetivo
+ Nova aba VPN IPsec site-to-site, com um formulário padrão suficiente para gerar o
+ script completo de uma VPN route-based no FortiOS 7.4: phase1, phase2, rotas e regras
+ de firewall. O pedido vira um chamado do tipo VPN IPsec, com o mesmo fluxo de status,
+ conversa e responsável dos chamados atuais.
+
+
+ 2. TXT de importação atualizado
+ Inclui tudo do T1 e acrescenta duas linhas no final, antes de voltar o console ao normal:
+
+ show vpn ipsec phase1-interface | grep edit
+ show vpn ipsec phase2-interface | grep edit
+
+  • Servem só para conhecer os nomes de VPNs já existentes e evitar nomes repetidos.
+  • O grep edit é obrigatório na phase1: o bloco completo traz set psksecret ENC ... (a
+    chave da VPN cifrada), que não deve chegar ao iSendIt.
+  • Guardar apenas os nomes entre aspas. edit numéricos são internos e devem ser
+    ignorados.
+  • Os túneis existentes também aparecem em show system interface com set type
+    tunnel. Na lista de interfaces da regra, mostrar esses túneis com selo VPN.
+
+
+ 3. Formulário
+ a) Identificação
+  • Nome da VPN: máximo de 15 caracteres (o nome vira uma interface no FortiOS).
+    Só letras, números, hífen e sublinhado.
+  • O nome não pode repetir nenhuma interface, zona, zona SD-WAN, phase1 ou phase2
+    existente ou pedida em chamado aberto (mesma comparação sem diferenciar
+    maiúsculas e minúsculas do T0).
+  • Comentário.
+
+ b) Lado local
+  • Interface WAN: lista apenas as interfaces que são membros de zonas SD-WAN
+    (as mesmas que ficam escondidas na aba de regras). O FortiOS exige a interface física
+    na phase1, não a zona.
+  • Mostrar na descrição de cada interface a zona SD-WAN e o IP, quando estiver
+    configurado como estático no show.
+  • Se a localidade não tiver interfaces em SD-WAN, mostrar: “Nenhuma interface WAN
+    identificada neste firewall. Fale com a Administradora.”
+  • Redes locais: autocompletar restrito com objetos de endereço e grupos do tipo
+    sub-rede (não aceitar FQDN, MAC nem faixa de IP).
+  • Interface/zona das redes locais: autocompletar restrito com as interfaces e zonas
+    da aba de regras. É usada nas regras de firewall da VPN.
+
+
+
+iSendIt – Entrega T2                                                                 Página 1
+ c) Lado remoto
+  • IP público do peer: IPv4 obrigatório. Avisar se for IP privado.
+  • Redes remotas: mesmas regras das redes locais.
+  • Validar que as redes remotas não se sobrepõem às redes locais.
+
+ d) Parâmetros de criptografia
+ Pré-preenchidos com o padrão recomendado. O usuário só altera se o outro lado exigir.
+ Parâmetro              Padrão             Opções
+ Versão IKE             2                  1 (main mode) ou 2
+ Phase1 – proposta      aes256-sha256      aes128-sha256, aes256-sha256,
+                                           aes256gcm-prfsha384 (só IKEv2)
+ Phase1 – grupo DH      14                 14, 19, 20, 21
+ Phase1 – keylife       86400 s            valor numérico
+ Phase2 – proposta      aes256-sha256      mesmas da phase1
+ Phase2 – PFS / DH      habilitado / 14    14, 19, 20, 21
+ Phase2 – keylife       43200 s            valor numérico
+ Seletores              0.0.0.0/0          0.0.0.0/0 ou específicos (redes escolhidas)
+ DPD                    on-idle            on-idle, on-demand
+
+  • Seletores específicos são para quando o outro lado não é FortiGate ou exige as redes
+    exatas.
+
+ e) Regras de firewall
+  • Opção Gerar regras de tráfego (padrão: sim). Gera duas regras: redes locais → VPN
+    e VPN → redes locais.
+  • Serviços: autocompletar restrito, padrão ALL.
+  • Nomes das regras: <VPN>_OUT e <VPN>_IN, validados com as regras de nome
+    único do T0 (máximo de 35 caracteres).
+
+
+ 4. Chave pré-compartilhada (PSK)
+ A chave da VPN é a informação mais sensível do pedido. Proposta (decisão a confirmar):
+  • O iSendIt nunca recebe nem guarda a PSK. O cliente não digita chave no
+    formulário.
+  • No momento de copiar o script, aparece um campo PSK que funciona só no
+    navegador de quem copia. O valor é inserido no texto copiado e não é enviado ao
+    servidor.
+  • O botão de copiar fica desabilitado até a PSK ser preenchida (mínimo de 16
+    caracteres), para não aplicar um script com chave em branco.
+  • Oferecer um botão Gerar chave forte (no navegador), para facilitar.
+  • O e-mail de novo chamado leva o script com a linha da PSK marcada como pendente,
+    nunca com chave.
+
+ 5. Script gerado
+ Ordem obrigatória: phase1, phase2, rotas e regras. Exemplo com seletores 0.0.0.0/0:
+
+
+
+iSendIt – Entrega T2                                                                     Página 2
+ config vpn ipsec phase1-interface
+     edit "<VPN>"
+          set interface "<wan>"
+          set ike-version 2
+          set peertype any
+          set net-device disable
+          set proposal aes256-sha256
+          set dhgrp 14
+          set remote-gw <ip_peer>
+          set psksecret <PSK>
+          set dpd on-idle
+          set keylife 86400
+          set comments "<comentário>"
+     next
+ end
+ config vpn ipsec phase2-interface
+     edit "<VPN>_P2"
+          set phase1name "<VPN>"
+          set proposal aes256-sha256
+          set pfs enable
+          set dhgrp 14
+          set auto-negotiate enable
+          set keylifeseconds 43200
+     next
+ end
+ config router static
+     edit 0
+          set dst <rede_remota> <máscara>
+          set device "<VPN>"
+     next
+     edit 0
+          set dst <rede_remota> <máscara>
+          set blackhole enable
+          set distance 254
+     next
+ end
+ config firewall policy
+     edit 0
+          set name "<VPN>_OUT"
+          set srcintf "<interface_local>"
+          set dstintf "<VPN>"
+          set srcaddr "<redes_locais>"
+          set dstaddr "<redes_remotas>"
+          set action accept
+          set schedule "always"
+          set service "ALL"
+     next
+     edit 0
+          set name "<VPN>_IN"
+          set srcintf "<VPN>"
+          set dstintf "<interface_local>"
+          set srcaddr "<redes_remotas>"
+          set dstaddr "<redes_locais>"
+          set action accept
+          set schedule "always"
+          set service "ALL"
+     next
+ end
+
+
+
+
+iSendIt – Entrega T2                        Página 3
+ Detalhes do script
+  • edit 0 faz o FortiOS escolher o próximo ID livre (rotas e regras). Assim o script não
+    depende dos IDs existentes.
+  • Uma rota e uma rota blackhole para cada rede remota. Se um grupo for escolhido, o
+    servidor expande os membros e usa os IPs/máscaras do inventário. A rota blackhole
+    evita que o tráfego para a rede remota saia pela internet quando o túnel cair.
+  • Seletores específicos acrescentam na phase2: set src-addr-type name, set
+    dst-addr-type name, set src-name "<redes_locais>" e set dst-name
+    "<redes_remotas>".
+  • IKEv1: trocar para set ike-version 1 e set mode main.
+  • As regras da VPN não usam NAT.
+  • Se Gerar regras de tráfego estiver desmarcado, o bloco config firewall policy
+    não é gerado.
+
+
+ 6. Resumo para o outro lado
+ No detalhe do chamado, um quadro Parâmetros para o peer, com botão de copiar,
+ para a Administradora enviar a quem configura o outro lado:
+  • IP público local (da interface WAN, quando disponível) e IP do peer;
+  • versão IKE, propostas, grupos DH, keylifes e PFS das duas fases;
+  • redes locais e remotas (invertidas para o outro lado);
+  • aviso: “A chave pré-compartilhada deve ser combinada por outro canal.”
+
+
+ 7. Integração com T0 e T1
+  • Objetos de rede pendentes usados na VPN seguem o bloqueio por dependência do
+    T1. O painel lateral de criação de objeto também fica disponível nesta aba.
+  • Ao abrir o chamado, a interface do túnel (nome da VPN) entra no inventário como
+    pendente, com selo VPN. Regras novas que usarem esse túnel ficam bloqueadas até
+    o chamado da VPN ser concluído.
+  • Se o chamado da VPN for cancelado, a interface do túnel sai do inventário, da mesma
+    forma que os objetos cancelados.
+ Critério de aceite
+ Com uma localidade importada, é possível abrir um chamado de VPN só com objetos e
+ interfaces existentes. O script gerado aplica no FortiOS 7.4.11 sem erro depois de
+ preenchida a PSK, e a PSK não aparece em nenhum registro do servidor, banco ou
+ e-mail.
+
+
+ Fora do escopo do T2
+  • VPN de acesso remoto (dialup, FortiClient) e peers com IP dinâmico.
+  • Autenticação por certificado e IKEv1 aggressive mode.
+  • Adicionar o túnel a uma zona SD-WAN, ADVPN e roteamento dinâmico (BGP/OSPF)
+    sobre o túnel.
+  • Mais de uma phase2 por VPN e IPv6.
+
+
+
+
+iSendIt – Entrega T2                                                                  Página 4
+ Testes
+ Criar testes unitários para:
+  • importação dos nomes de phase1/phase2 com grep edit, garantindo que nenhuma
+    linha de psksecret é gravada;
+  • lista de interfaces WAN só com membros de SD-WAN e mensagem quando não
+    houver nenhum;
+  • nome da VPN com mais de 15 caracteres, caracteres inválidos e nome repetido;
+  • redes remotas sobrepostas às locais e objetos de tipo inválido (FQDN, MAC, faixa);
+  • script com seletores 0.0.0.0/0 e específicos, IKEv1 e IKEv2, com e sem regras;
+  • expansão de grupo em várias rotas e rotas blackhole;
+  • PSK: ausência no servidor, no banco e no e-mail; botão de copiar bloqueado sem PSK;
+  • interface do túnel pendente no inventário, bloqueio de regras dependentes e remoção
+    ao cancelar.
+
+
+
+
+iSendIt – Entrega T2                                                                 Página 5
+

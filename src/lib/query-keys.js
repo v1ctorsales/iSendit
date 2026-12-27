@@ -51,7 +51,8 @@ export const chaves = {
     localidade === undefined ? [...raiz(uuid), 'objetos'] : [...raiz(uuid), 'objetos', localidade],
   // Nome livre na localidade? (tasks/verificarNome, T0 fase 2). Prefixo `nomes(uuid)` invalida todas as verificações.
   // O nome vai normalizado (trim + minúsculas): o servidor também não diferencia maiúsculas.
-  nomes: (uuid, localidade, espaco, nome) =>
+  // `variante`: o que mais muda a resposta (VPN sem regras geradas, T2).
+  nomes: (uuid, localidade, espaco, nome, variante) =>
     localidade === undefined
       ? [...raiz(uuid), 'nomes']
       : [
@@ -62,6 +63,7 @@ export const chaves = {
           String(nome ?? '')
             .trim()
             .toLowerCase(),
+          ...(variante ? [variante] : []),
         ],
   // Situação do inventário da localidade (localidades/inventarioStatus, T0): última importação, serviços, nomes de regras.
   inventario: (uuid, localidade) =>

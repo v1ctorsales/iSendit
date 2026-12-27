@@ -3,6 +3,7 @@ import { toast } from 'sonner';
 import { useAuth } from '@/contexts/AuthContext';
 import { traduzirAgora } from '@/i18n/nucleo';
 import { api } from '@/lib/api';
+import { removerPsk } from '@/lib/psk';
 import { chaves } from '@/lib/query-keys';
 
 /**
@@ -28,6 +29,9 @@ export const CONTAGEM_IMPORT = [
   'zonas',
   'sdwan',
   'interfaces',
+  // VPN (024).
+  'tuneis',
+  'nomesVpn',
   'enderecos',
   'gruposEndereco',
   // NAT (023).
@@ -213,7 +217,8 @@ export function useImportarConfig() {
         error.status = 413;
         throw error;
       }
-      const conteudo = await file.text();
+      // A chave da VPN (psksecret) sai do texto aqui, antes do envio: nunca chega ao servidor.
+      const conteudo = removerPsk(await file.text());
       const data = await api(
         'localidades',
         'import',

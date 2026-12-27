@@ -19,10 +19,13 @@ const VAZIO = {
   interfaces: [],
   objetos: [],
   regras: [],
+  vpnNomes: [],
   zonas: [],
   sdwan: { habilitado: false, zonas: [] },
   contagem: {
     interfaces: 0,
+    tuneis: 0,
+    nomesVpn: 0,
     zonas: 0,
     sdwan: 0,
     enderecos: 0,
@@ -390,8 +393,19 @@ describe('parseFortigateConfig: T0 (serviços, usuários, MAC, SD-WAN e nomes de
     expect(r.sdwan).toEqual({ habilitado: true, zonas: ['virtual-wan-link', 'SDWAN-INET'] });
     expect(r.interfaces.filter((i) => i.tipo !== 'interface')).toEqual([
       { nome: 'ZONA_LAN', tipo: 'zona', membros: ['port3', 'port4'] },
-      { nome: 'virtual-wan-link', tipo: 'sdwan', membros: ['port1'] },
-      { nome: 'SDWAN-INET', tipo: 'sdwan', membros: ['port2'] },
+      {
+        nome: 'virtual-wan-link',
+        tipo: 'sdwan',
+        membros: ['port1'],
+        detalhes: { port1: { alias: 'INTERNET_A', ip: '203.0.113.10', tunel: false } },
+      },
+      {
+        nome: 'SDWAN-INET',
+        tipo: 'sdwan',
+        membros: ['port2'],
+        detalhes: { port2: { alias: null, ip: null, tunel: false } },
+      },
+      { nome: 'ssl.root (alias: SSL VPN interface)', tipo: 'vpn', membros: [] },
     ]);
     expect(nomes(r)).toEqual([
       'ZONA_LAN',
@@ -400,7 +414,7 @@ describe('parseFortigateConfig: T0 (serviços, usuários, MAC, SD-WAN e nomes de
       'port5 (alias: DMZ)',
       'ssl.root (alias: SSL VPN interface)',
     ]);
-    expect(r.contagem).toMatchObject({ interfaces: 2, zonas: 1, sdwan: 2 });
+    expect(r.contagem).toMatchObject({ interfaces: 1, tuneis: 1, zonas: 1, sdwan: 2 });
   });
 
   it('SD-WAN desabilitado ou ausente: nenhuma zona SD-WAN e nenhum membro removido', () => {
@@ -752,5 +766,92 @@ describe('parseFortigateConfig: NAT (023: VIP, grupo de VIP, IP pool e central-n
       ['address', 'vip', 'ippool'].map((s) => `config firewall ${s}\nedit "X"\nnext\nend`).join('\n')
     );
     expect(saida.objetos.map((o) => o.categoria)).toEqual(['endereco', 'ippool']);
+  });
+});
+
+describe('parseFortigateConfig: VPN (024: nomes, túneis e detalhes das WANs)', () => {
+  const ler = (nome) => fs.readFileSync(path.join(__dirname, '__fixtures__', nome), 'utf8');
+  const comGrep = ler('config-t2.txt');
+  const r = parseFortigateConfig(comGrep);
+  /** Todo segredo do arquivo e o nome do campo. */
+  const segredos = (texto) => ['psksecret', 'ENC ', ...[...texto.matchAll(/ENC (\S+)/g)].map((m) => m[1])];
+
+  it('com grep: só as linhas que são exatamente edit "<nome>"; phase1 e phase2 numa lista, sem repetir', () => {
+    expect(r.vpnNomes).toEqual(['VPN-FILIAL', 'VPN-SDWAN', 'VPN-FILIAL_P2 "edit"']);
+    expect(r.contagem).toMatchObject({ nomesVpn: 3, regras: 1 });
+  });
+
+  it('sem grep (bloco inteiro): só os edit de primeiro nível', () => {
+    const bloco = parseFortigateConfig(ler('config-t2-bloco.txt'));
+    expect(bloco.vpnNomes).toEqual(['VPN-MATRIZ', 'VPN-BACKUP', 'VPN-MATRIZ_P2']);
+    expect(bloco.interfaces.map((i) => [i.nome, i.tipo])).toEqual([
+      ['wan1', 'interface'],
+      ['VPN-MATRIZ', 'vpn'],
+    ]);
+    expect(bloco.contagem.servicos).toBe(1);
+  });
+
+  it.each(['config-t2.txt', 'config-t2-bloco.txt'])('%s: nenhum psksecret nem o valor dele no retorno', (nome) => {
+    const texto = ler(nome);
+    const lista = segredos(texto);
+    expect(lista.length).toBeGreaterThan(2);
+    const saida = JSON.stringify(parseFortigateConfig(texto));
+    for (const s of lista) expect(saida).not.toContain(s);
+  });
+
+  it('uma aspa sem par fora das seções não engole as linhas seguintes', () => {
+    const texto = [
+      '    set comments "linha 1 edit',
+      '    edit "A"',
+      'config system zone',
+      'edit "Z"',
+      'next',
+      'end',
+    ].join('\n');
+    expect(parseFortigateConfig(texto)).toMatchObject({ vpnNomes: ['A'], zonas: ['Z'] });
+  });
+
+  it('túneis: tipo vpn, com alias; membro de SD-WAN não vira interface', () => {
+    expect(r.interfaces.map((i) => [i.nome, i.tipo])).toEqual([
+      ['ZONA_LAN', 'zona'],
+      ['virtual-wan-link', 'sdwan'],
+      ['SDWAN-VPN', 'sdwan'],
+      ['port5 (alias: DMZ)', 'interface'],
+      ['VPN-FILIAL (alias: Filial SP)', 'vpn'],
+      ['ssl.root', 'vpn'],
+    ]);
+    expect(r.contagem).toMatchObject({ interfaces: 1, tuneis: 2, zonas: 1, sdwan: 2 });
+  });
+
+  it('detalhes só nas zonas SD-WAN: IP estático com alias, DHCP sem IP e túnel', () => {
+    const detalhes = (nome) => r.interfaces.find((i) => i.nome === nome).detalhes;
+    expect(detalhes('virtual-wan-link')).toEqual({
+      wan1: { alias: 'LINK_FIBRA', ip: '203.0.113.2', tunel: false },
+      wan2: { alias: null, ip: null, tunel: false },
+    });
+    expect(detalhes('SDWAN-VPN')).toEqual({ 'VPN-SDWAN': { alias: null, ip: '10.255.0.1', tunel: true } });
+    expect(r.interfaces.filter((i) => i.tipo !== 'sdwan').every((i) => !('detalhes' in i))).toBe(true);
+  });
+
+  it.each([
+    ['set mode static', '203.0.113.9 255.255.255.0', '203.0.113.9'],
+    ['set mode pppoe', '203.0.113.9 255.255.255.0', null],
+    ['', '0.0.0.0 0.0.0.0', null],
+  ])('IP da WAN: "%s" com %s = %s', (modo, ip, esperado) => {
+    const texto = [
+      `config system interface\nedit "wan1"\n${modo}\nset ip ${ip}\nnext\nend`,
+      'config system sdwan\nset status enable\nconfig members\nedit 1\nset interface "wan1"\nnext',
+      'edit 2\nset interface "sumiu"\nnext\nend\nend',
+    ].join('\n');
+    expect(parseFortigateConfig(texto).interfaces[0].detalhes).toEqual({
+      wan1: { alias: null, ip: esperado, tunel: false },
+      sumiu: { alias: null, ip: null, tunel: false },
+    });
+  });
+
+  it('fixtures antigas: nenhum nome de VPN', () => {
+    for (const antigo of ['config-exemplo.txt', 'config-t0.txt', 'config-t1.txt', 'config-nat.txt']) {
+      expect(parseFortigateConfig(ler(antigo)).vpnNomes).toEqual([]);
+    }
   });
 });

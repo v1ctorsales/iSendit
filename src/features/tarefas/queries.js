@@ -144,18 +144,18 @@ export function usePrefetchTarefa() {
  * tecla. `espaco`: 'regra' (a fase 3 usa 'endereco' e 'servico'). Devolve `{ verificando, livre, motivo }`
  * (`livre` undefined enquanto não há resposta para o nome atual; erro = não bloqueia, o servidor confere no envio).
  */
-export function useVerificarNome({ localidade, espaco, nome }) {
+export function useVerificarNome({ localidade, espaco, nome, gerarRegras }) {
   const { uuid } = useAuth();
   const atual = String(nome ?? '').trim();
   const debounced = useDebouncedValue(atual, 300);
   const pronto = Boolean(uuid && localidade && debounced) && debounced === atual;
   const q = useQuery({
-    queryKey: chaves.nomes(uuid, localidade, espaco, debounced),
+    queryKey: chaves.nomes(uuid, localidade, espaco, debounced, gerarRegras === false ? 'sem-regras' : undefined),
     queryFn: ({ signal }) =>
       api(
         'tasks',
         'verificarNome',
-        { localidade, espaco, nome: debounced },
+        { localidade, espaco, nome: debounced, ...(gerarRegras === undefined ? {} : { gerarRegras }) },
         { fallback: 'app.erros.verificarNome', signal }
       ),
     enabled: pronto,

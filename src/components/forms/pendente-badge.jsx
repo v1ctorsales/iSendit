@@ -13,15 +13,16 @@ const ESTILO = 'border-amber-500/40 bg-amber-500/10 font-normal text-amber-800 d
  *
  * - estatico: dentro de outro elemento interativo (item da lista de sugestões): só o selo, com a dica no `title` e para
  *   leitor de tela. Sem ele (chip selecionado): botão com tooltip (mouse, foco e toque).
+ * - dica: outra explicação, fora dos formulários (seção Interfaces da localidade).
  */
-export function PendenteBadge({ pendente, estatico = false, className }) {
+export function PendenteBadge({ pendente, dica: dicaPropria, estatico = false, className }) {
   const { t } = useI18n();
   const [aberto, setAberto] = useState(false);
   if (!pendente) return null;
   const rotulo = pendente.numero
     ? t('formularios.pendente.selo', { numero: pendente.numero })
     : t('formularios.pendente.seloSemNumero');
-  const dica = t('formularios.pendente.dica');
+  const dica = dicaPropria ?? t('formularios.pendente.dica');
 
   if (estatico) {
     return (

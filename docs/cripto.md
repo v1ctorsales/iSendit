@@ -40,12 +40,14 @@ Gerar uma chave (PowerShell ou bash): `node -e "console.log(require('crypto').ra
 
 | Tabela | Colunas | Observação |
 |---|---|---|
-| `tasks` | `ip`, `mascara` (em `mascara_cifrada`), `membros`, `fqdn`, `porta`, `interface_origem`, `interface_destino`, `objeto_origem`, `objeto_destino`, `descricao`, `observacao`, `user`, `grupo`, `script`, `autor`, `protocolo` (016), `perfis` (017), `nat_info` (023) | `mascara` é smallint: o valor vai para `mascara_cifrada` (texto) e `mascara` fica null. `protocolo` (pedido de serviço, fase 3 da T0) nasce cifrada: CHECK `tasks_protocolo_cifrado_check` na 016. `perfis` (T1: JSON com os perfis de segurança da regra, AAD `isendit:tasks.perfis`) nasce cifrada: CHECK `tasks_perfis_cifrado_check` na 017. `nat_info` (JSON com o IP pool da regra ou os dados do VIP/IP pool pedido, AAD `isendit:tasks.nat_info`) nasce cifrada: CHECK `tasks_nat_info_cifrado_check` na 023 |
+| `tasks` | `ip`, `mascara` (em `mascara_cifrada`), `membros`, `fqdn`, `porta`, `interface_origem`, `interface_destino`, `objeto_origem`, `objeto_destino`, `descricao`, `observacao`, `user`, `grupo`, `script`, `autor`, `protocolo` (016), `perfis` (017), `nat_info` (023), `vpn_info` (024) | `mascara` é smallint: o valor vai para `mascara_cifrada` (texto) e `mascara` fica null. `protocolo` (pedido de serviço, fase 3 da T0) nasce cifrada: CHECK `tasks_protocolo_cifrado_check` na 016. `perfis` (T1: JSON com os perfis de segurança da regra, AAD `isendit:tasks.perfis`) nasce cifrada: CHECK `tasks_perfis_cifrado_check` na 017. `nat_info` (JSON com o IP pool da regra ou os dados do VIP/IP pool pedido, AAD `isendit:tasks.nat_info`) nasce cifrada: CHECK `tasks_nat_info_cifrado_check` na 023. `vpn_info` (JSON com o pedido de VPN, **nunca a chave pré-compartilhada**, AAD `isendit:tasks.vpn_info`): CHECK `tasks_vpn_info_cifrado_check` na 024 |
 | `objetos` | `nome`, `info` | índice cego `nome_hash` (por espaço de nomes desde a 016, abaixo). Desde a 016 guarda também serviços e usuários do FortiGate (só nome, tipo e membros; **nunca senha**) e, desde a 017, os nomes dos perfis de segurança (`info` = `flow`/`proxy` em AV e Web Filter). Desde a 023, VIPs, grupos de VIP e IP pools (`info` = JSON com IPs, interface e portas, só lido por `server/fortios/nat.js`) |
 | `empresas` | `email` | índice cego `email_hash` |
 | `tarefa_mensagens` (011) | `texto` | mensagens e comentários de status da conversa. Nasce cifrada: CHECK `tarefa_mensagens_texto_cifrado_check` (`texto like 'enc:v%'`) já na 011 |
 | `interfaces` (016) | `membros` | JSON de array com as interfaces membro de uma zona ou zona SD-WAN (o arquivo importado não é guardado). AAD `isendit:interfaces.membros`. Nasce cifrada: CHECK `interfaces_membros_cifrado_check`. O `nome` da interface continua legível |
 | `localidades` (016) | `regras_nomes` | JSON de array com os nomes das regras do firewall (`show firewall policy \| grep "set name"`). AAD `isendit:localidades.regras_nomes`. Nasce cifrada: CHECK `localidades_regras_nomes_cifrado_check`. `null` = o arquivo não trouxe nomes |
+| `interfaces` (024) | `detalhes` | só nas zonas SD-WAN: JSON com alias, IP e se é túnel, por membro. AAD `isendit:interfaces.detalhes`. CHECK `interfaces_detalhes_cifrado_check` |
+| `localidades` (024) | `vpn_nomes` | JSON de array com os nomes de phase1 e phase2. AAD `isendit:localidades.vpn_nomes`. CHECK `localidades_vpn_nomes_cifrado_check`. `[]` cifrado = importada, sem VPN; `null` = ainda não importada desde a T2 |
 | `usuarios` (012) | `email` | o login de cada pessoa. Nasce cifrada (CHECK `email like 'enc:v%'`), AAD `isendit:usuarios.email`; índice cego `email_hash` (o mesmo HMAC do e-mail de `empresas`: não depende da tabela), **único** no sistema todo |
 | `usuarios` (022) | `mfa_segredo` | o segredo do app autenticador (duas etapas). Nasce cifrado (CHECK `like 'enc:v%'`), AAD `isendit:usuarios.mfa_segredo`, sem índice; `verificar` e `rotacionar` cobrem. Só entra num `select` de quem confere o código. **Chave perdida = ninguém com a verificação ligada passa pelo código do app** (sobram os de recuperação, que são só hash, e o `desativar-mfa`) |
 
@@ -53,7 +55,7 @@ Gerar uma chave (PowerShell ou bash): `node -e "console.log(require('crypto').ra
 
 Nomes de localidade e toda coluna `localidade`, `interfaces.nome`, `tasks.nome` (a busca da lista usa), `empresa_origem`/`empresa_destino`,
 `empresas.nome`, `usuarios.nome` e `autor_nome` (012: aparecem na conversa e nos e-mails), `usuarios.perfil`, `status`, `type`, `nat`, `acao`, `script_formato`, `objetos.tipo`/`origem`/`tarefa_id`/`categoria`/`espaco`,
-`interfaces.tipo`, `localidades.importado_em`, `localidades.ngfw_modo` (017), `localidades.central_nat` (023), `tarefa_mensagens.evento`/`dependencia_tarefa_id` (017), `tarefa_dependencias`, datas, ids e uuids (a 016 revela quantos serviços e usuários cada localidade tem, não quais; a 017, quantos perfis de cada categoria; a 023, quantos VIPs e IP pools).
+`interfaces.tipo`/`origem`/`tarefa_id` (024), `localidades.importado_em`, `localidades.ngfw_modo` (017), `localidades.central_nat` (023), `tarefa_mensagens.evento`/`dependencia_tarefa_id` (017), `tarefa_dependencias`, datas, ids e uuids (a 016 revela quantos serviços e usuários cada localidade tem, não quais; a 017, quantos perfis de cada categoria; a 023, quantos VIPs e IP pools).
 A busca de tarefas (`nome`, `localidade`, `empresa_origem`) continua no banco porque não toca campo cifrado.
 
 O mapa é **um só**: `CAMPOS` em `server/campos-cifrados.js`. Servidor, script e testes usam esse mapa. **Nenhuma escrita numa coluna de
@@ -157,5 +159,7 @@ ids e contagens.
 - Busca por e-mail: `empresasPorEmail` (`server/empresas-por-email.js`: hash e, nas linhas legadas sem hash, o texto puro).
 - Duplicidade de objeto: `nome_hash = indiceObjeto(pai, nome)` (espaço `endereco`; nos outros, `indiceObjetoNoEspaco`) ou (legado)
   `nome = x and nome_hash is null`.
+- A chave pré-compartilhada das VPNs (T2) não é cifrada porque não é guardada: não chega ao servidor. `tasks.script` tem a linha
+  pendente, e a chave entra só no texto copiado, no navegador (`src/lib/psk.js`).
 - Nunca logar valor decifrado, chave, IV nem hash. `mascararEmail` recebe o e-mail decifrado.
 - Coluna nova sensível: entra em `CAMPOS`, no CHECK do `pos-backfill-cripto.sql` (ou numa migration nova) e o `backfill` cuida do legado.

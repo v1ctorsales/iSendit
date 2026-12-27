@@ -1,10 +1,13 @@
+import { useMemo } from 'react';
 import { Combobox } from '@/components/forms/combobox';
 import { FormField } from '@/components/forms/form-layout';
+import { SelosDaInterface } from '@/components/forms/interface-select';
 import { Input } from '@/components/ui/input';
 import { Label } from '@/components/ui/label';
 import { Switch } from '@/components/ui/switch';
 import { ToggleGroup, ToggleGroupItem } from '@/components/ui/toggle-group';
 import { useI18n } from '@/i18n';
+import { tuneisPorNome } from '@/lib/interfaces';
 import { idDoCampoNat, mudarVip, PROTOCOLOS_VIP, TIPOS_IPPOOL } from '@/lib/nat';
 
 /** Campo de texto curto (IP ou porta) com ajuda e erro. */
@@ -60,14 +63,19 @@ function Escolha({ id, label, value, onChange, valores }) {
 
 /**
  * Campos de um VIP (023): IP externo e interno, interface externa (`interfaces`: nomes de `interfacesParaVip`, `any`
- * primeiro) e, com port forward, protocolo e portas (a interna acompanha a externa até ser editada).
+ * primeiro; `cadastradas`: as da localidade, para o selo dos túneis de VPN) e, com port forward, protocolo e portas (a interna acompanha a externa até ser editada).
  */
-export function VipCampos({ vip, onChange, interfaces, loading, disabled, errorFor, touch, described }) {
+export function VipCampos({ vip, onChange, interfaces, cadastradas, loading, disabled, errorFor, touch, described }) {
   const { t } = useI18n();
   const n = (chave) => t(`formularios.objeto.nat.${chave}`);
   const set = (campo) => (valor) => onChange(mudarVip(vip, campo, valor));
   const comum = { errorFor, touch, described };
   const idInterface = idDoCampoNat('extintf');
+  const opcoes = useMemo(() => {
+    const tuneis = tuneisPorNome(cadastradas);
+    const selo = (nome) => (tuneis.has(nome) ? <SelosDaInterface tipo="vpn" pendente={tuneis.get(nome)} /> : undefined);
+    return interfaces.map((nome) => ({ value: nome, label: nome, badge: selo(nome) }));
+  }, [interfaces, cadastradas]);
   return (
     <>
       <div className="grid gap-4 sm:grid-cols-2">
@@ -104,7 +112,7 @@ export function VipCampos({ vip, onChange, interfaces, loading, disabled, errorF
           id={idInterface}
           value={vip.extintf}
           onChange={set('extintf')}
-          options={interfaces.map((nome) => ({ value: nome, label: nome }))}
+          options={opcoes}
           placeholder={t('formularios.seletores.interface')}
           emptyText={t('formularios.regra.naoEncontradoInventario')}
           loading={loading}

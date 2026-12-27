@@ -189,7 +189,8 @@ function ipEMascara(form) {
  * - localidadeFixa: a localidade aparece só para leitura (o painel: o objeto é da localidade da regra).
  * - variante: 'pagina' (cabeçalho da página e a barra de envio presa ao rodapé) | 'painel' (só o conteúdo, com a barra
  *   no fim do painel).
- * - onEnviado({ resposta, formType, nome, macs, vip, ippool }): depois do envio com sucesso (o toast é de quem usa). Na página, o
+ * - localidadeFixaTexto: a explicação dela.
+ * - onEnviado({ resposta, formType, nome, ip, masc, membros, macs, vip, ippool }): depois do envio com sucesso (o toast é de quem usa). Na página, o
  *   formulário é limpo em seguida (mantém tipo e localidade).
  * - onSujoChange(sujo): avisa quando algo difere do estado inicial (o painel pede confirmação para descartar).
  */
@@ -197,6 +198,7 @@ export function ObjetoForm({
   formId = 'form-objeto',
   inicial,
   localidadeFixa = false,
+  localidadeFixaTexto,
   variante = 'pagina',
   onEnviado,
   onSujoChange,
@@ -442,6 +444,9 @@ export function ObjetoForm({
         resposta,
         formType,
         nome: form.nomeObj.trim(),
+        ip: payload.ip,
+        masc: payload.masc,
+        membros: payload.membros,
         macs: payload.macs,
         vip: payload.vip,
         ippool: payload.ippool,
@@ -516,7 +521,7 @@ export function ObjetoForm({
               {form.localidade}
             </p>
             <p id="obj-localidade-ajuda" className="text-xs text-muted-foreground">
-              {t('formularios.objeto.localidadeFixa')}
+              {localidadeFixaTexto}
             </p>
           </div>
         ) : localidades.error ? (
@@ -793,6 +798,7 @@ export function ObjetoForm({
               vip={form.vip}
               onChange={set('vip')}
               interfaces={interfacesDoVip}
+              cadastradas={interfaces.data}
               loading={interfaces.loading}
               disabled={!form.localidade}
               errorFor={errorFor}

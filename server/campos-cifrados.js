@@ -37,6 +37,8 @@ export const CAMPOS = Object.freeze({
     'perfis',
     // NAT (023): IP pool da regra e dados do VIP / IP pool pedido (JSON). Nasce cifrada (CHECK no banco).
     'nat_info',
+    // VPN (024): parâmetros do pedido de VPN (JSON; nunca a chave pré-compartilhada). Nasce cifrada (CHECK no banco).
+    'vpn_info',
   ]),
   objetos: Object.freeze(['nome', 'info']),
   empresas: Object.freeze(['email']),
@@ -47,8 +49,10 @@ export const CAMPOS = Object.freeze({
   usuarios: Object.freeze(['email', 'mfa_segredo']),
   // T0 (016): membros de zona / zona SD-WAN (JSON de array de nomes) e os nomes das regras do firewall da localidade
   // (JSON de array). Nascem cifradas, sem legado (CHECK no banco). Os nomes de interface continuam legíveis.
-  interfaces: Object.freeze(['membros']),
-  localidades: Object.freeze(['regras_nomes']),
+  // VPN (024): `detalhes` das zonas SD-WAN (JSON: alias, IP e se é túnel, por membro) e `vpn_nomes` (JSON de array com os
+  // nomes de phase1 e phase2; null = ainda não importada desde a T2).
+  interfaces: Object.freeze(['membros', 'detalhes']),
+  localidades: Object.freeze(['regras_nomes', 'vpn_nomes']),
 });
 
 /** Índices cegos: coluna do hash e a coluna de origem. */

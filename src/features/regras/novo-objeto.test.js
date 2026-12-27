@@ -4,7 +4,13 @@
  */
 import { describe, expect, it } from 'vitest';
 import { sugestoesDoCampo } from '@/lib/inventario';
-import { contextoDoCampo, nomeDaPesquisa, resultadoDoPainel, selecionarNoCampo } from './novo-objeto';
+import {
+  contextoDoCampo,
+  motivoNaoCabeNaVpn,
+  nomeDaPesquisa,
+  resultadoDoPainel,
+  selecionarNoCampo,
+} from './novo-objeto';
 
 const CAMPO = {
   origem: { chave: 'origem', id: 'regra-obj-origem', campo: 'enderecoOrigem', pedir: 'ip' },
@@ -115,6 +121,39 @@ describe('depois de enviar: seleção no campo', () => {
     // O pool entra no lugar do anterior e o resto da regra fica.
     const novo = selecionarNoCampo({ ...estado, natOpcao: 'pool', natPool: 'ANTIGO' }, 'natPool', 'N');
     expect(novo).toEqual({ ...estado, natOpcao: 'pool', natPool: 'N' });
+  });
+
+  it('VPN (T2): nas redes só cabem sub-redes e grupos só de sub-redes; senão, o motivo', () => {
+    const REDES = { chave: 'redesLocais', id: 'vpn-redesLocais', campo: 'redeVpn', pedir: 'ip' };
+    const SERVICOS = { chave: 'servicos', id: 'vpn-servicos', campo: 'servico', pedir: 'servico' };
+    const inventario = [
+      { nome: 'LAN', info: 'set subnet 10.0.0.0 255.255.255.0', categoria: 'endereco' },
+      { nome: 'SITE', info: 'set fqdn "a.com"', categoria: 'endereco' },
+    ];
+    const criar = (cfg, formType, campos) => {
+      const contexto = contextoDoCampo(cfg);
+      const { cabe, objeto } = resultadoDoPainel(contexto, { formType, nome: 'N', resposta, ...campos }, inventario);
+      return { info: objeto.info, cabe, ...(cabe ? {} : { motivo: motivoNaoCabeNaVpn(contexto, formType) }) };
+    };
+
+    expect(criar(REDES, 'ip', { ip: '10.5.0.0', masc: '/16' })).toEqual({
+      info: 'set subnet 10.5.0.0 255.255.0.0',
+      cabe: true,
+    });
+    expect(criar(REDES, 'ip', { ip: '0.0.0.0', masc: '/0' })).toMatchObject({ cabe: false, motivo: 'internet' });
+    expect(criar(REDES, 'addressGroup', { membros: 'LAN' })).toEqual({ info: 'set member LAN', cabe: true });
+    expect(criar(REDES, 'addressGroup', { membros: 'LAN, SITE' })).toMatchObject({ cabe: false, motivo: 'grupo' });
+    for (const tipo of ['fqdn', 'mac', 'vip', 'ippool']) {
+      const campos = {
+        macs: 'aa:bb:cc:dd:ee:ff',
+        vip: { extip: '200.1.1.10', mappedip: '10.0.0.5' },
+        ippool: { tipo: 'overload', inicio: '200.1.1.20', fim: '200.1.1.30' },
+      };
+      expect(criar(REDES, tipo, campos)).toMatchObject({ cabe: false, motivo: tipo });
+    }
+    expect(criar(REDES, 'servico')).toMatchObject({ cabe: false, motivo: 'servico' });
+    expect(criar(SERVICOS, 'servico')).toMatchObject({ cabe: true });
+    expect(criar(SERVICOS, 'ip', { ip: '10.5.0.0', masc: '/16' })).toMatchObject({ motivo: 'soServicos' });
   });
 
   it('objetos importados não têm pendente', () => {

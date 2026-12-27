@@ -1,11 +1,12 @@
 /**
  * "/24" → "255.255.255.0". Fora de 0-32 devolve null.
- * Movido de api/sendFormData.js sem mudar o comportamento.
+ * `/0` → "0.0.0.0" (T2): `<< 32` em JavaScript não desloca nada e dava 255.255.255.255.
  */
 export function cidrToMask(cidr) {
   const prefix = parseInt(String(cidr).replace('/', ''), 10);
   if (prefix < 0 || prefix > 32) return null;
 
+  if (prefix === 0) return '0.0.0.0';
   const mask = (0xffffffff << (32 - prefix)) >>> 0;
   return [(mask >>> 24) & 0xff, (mask >>> 16) & 0xff, (mask >>> 8) & 0xff, mask & 0xff].join('.');
 }

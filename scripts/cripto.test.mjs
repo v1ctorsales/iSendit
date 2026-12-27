@@ -305,6 +305,31 @@ describe('inventário T0 (migration 016)', () => {
   });
 });
 
+describe('VPN (migration 024)', () => {
+  it('verificar, rotacionar e decifrar-tudo cobrem detalhes, vpn_nomes e vpn_info', async () => {
+    const cif = (tabela, coluna, valor) => cripto.cifrar(valor, { tabela, coluna });
+    db.tabelas.interfaces = [
+      { id: 50, nome: 'WAN', tipo: 'sdwan', detalhes: cif('interfaces', 'detalhes', '{"w":1}') },
+    ];
+    db.tabelas.localidades = [{ id: 60, nome: 'M', empresa: PAI, vpn_nomes: cif('localidades', 'vpn_nomes', '[]') }];
+    db.tabelas.tasks = [{ id: 70, type: 'vpn', vpn_info: cif('tasks', 'vpn_info', '{"nome":"V"}') }];
+    const alvos = [
+      ['interfaces', 'detalhes'],
+      ['localidades', 'vpn_nomes'],
+      ['tasks', 'vpn_info'],
+    ];
+    const v = await verificar({ supabase: db, cripto });
+    for (const [tabela, coluna] of alvos) {
+      expect(v.tabelas[tabela].colunas[coluna]).toMatchObject({ textoPuro: 0, falhas: 0, cifrados: { v1: 1 } });
+    }
+    const comV2 = criarCripto({ ...cripto.config, ativa: 'v2' });
+    const r = await rotacionar({ supabase: db, cripto: comV2, aplicar: true });
+    for (const [tabela] of alvos) expect(r[tabela].linhasAlteradas).toBe(1);
+    const d = await decifrarTudo({ supabase: db, cripto: comV2 });
+    for (const [tabela, coluna] of alvos) expect(d[tabela].colunas).toEqual({ [coluna]: 1 });
+  });
+});
+
 describe('rotação, reindexação e reversão', () => {
   it('rotacionar leva tudo de v1 para v2 e continua decifrando', async () => {
     await backfill({ supabase: db, cripto, aplicar: true });

@@ -67,7 +67,8 @@ export function useLocalidades() {
 
 /**
  * Interfaces cadastradas na localidade, sem as extras (tela de Configurações): [{ nome, tipo, membros }]
- * (`tipo`: 'interface' | 'zona' | 'sdwan'; `membros`: as interfaces da zona, [] nas comuns; T0).
+ * (`tipo`: 'interface' | 'zona' | 'sdwan' | 'vpn'; `membros`: as interfaces da zona, [] nas comuns; T0). 024: `detalhes`
+ * nas zonas SD-WAN (`{ "<membro>": { alias, ip, tunel } }`) e `pendente` no túnel de chamado não concluído.
  */
 export function useInterfacesCadastradas(localidade) {
   const { uuid } = useAuth();

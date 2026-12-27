@@ -72,6 +72,7 @@ export default {
     itensImportados: [
       'Zonas e zonas SD-WAN (as interfaces que fazem parte de uma zona não viram interfaces separadas)',
       'Interfaces, com o alias',
+      'Túneis e nomes das VPNs IPsec (phase1 e phase2)',
       'Objetos firewall address: subnet, intervalo de IP, FQDN e MAC',
       'Grupos de objetos (firewall addrgrp) e seus membros',
       'VIPs (firewall vip), grupos de VIP e IP pools',
@@ -83,6 +84,7 @@ export default {
     ],
     itensNaoImportados: [
       'Senhas e outras credenciais dos usuários (nunca são lidas nem guardadas)',
+      'A chave pré-compartilhada das VPNs (se estiver no arquivo, é removida antes do envio)',
       'As regras completas (só os nomes)',
       'O conteúdo dos perfis de segurança (só os nomes)',
       'Objetos IPv6 (address6 e addrgrp6)',

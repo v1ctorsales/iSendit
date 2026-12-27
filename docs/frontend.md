@@ -327,6 +327,29 @@ de rede sejam da Pai (o servidor decide pelo token).
   `problemasDoVip`, `problemasDoPool`); sem suporte na localidade, aviso e envio desabilitado. Detalhe do chamado: NAT da regra
   (interface, `IP pool X` ou "Não gerado (Central NAT)") e os campos do VIP ou do pool, de `natInfo`. Importação e painel da
   localidade: contagens novas e a linha do Central NAT.
+- **Pedido de VPN (T2 fase 3)** (`/vpn`, só o cliente; `vpn/enviar-vpn-page.jsx`, `vpn/cripto-secao.jsx`): regras puras em
+  `src/lib/vpn.js` (opções comparadas com `server/fortios/vpn.js` no teste, `problemasDaVpn`, `payloadDaVpn`, `wansDaLocalidade`) e
+  `src/lib/redes.js` (espelho de `server/fortios/redes.js`; os dois rodam os casos de `server/fortios/__fixtures__/casos-redes.js`).
+  `servicos: null` no estado = não mexido (vale `ALL`). Problemas `imediato` aparecem ao digitar, os outros depois de tentar enviar
+  (o peer inválido, ao sair do campo); erro do servidor com `campos` vai para o campo (`camposDoErro`). `useCriarVpn` põe o túnel em
+  cache com `pendente`. **Nenhum campo de PSK** no pedido.
+- **Detalhe da VPN, chave e parâmetros (T2 fase 4):** `tarefas/vpn-detalhe.js` (`gruposDaVpn`, puro) monta os grupos de campos.
+  `components/script-vpn.jsx` (`ScriptDaVpn`): o campo da PSK acima do `ScriptBlock`, que recebe `transformar` (o texto copiado),
+  `impedimento` (motivo ao lado do Copiar desabilitado), `copiado` e `destacar`; sem essas props, ele é o de sempre. Regras em
+  `src/lib/psk.js` (`problemaDaPsk`, `gerarPsk`, `inserirPsk`, `LINHA_PSK_PENDENTE`, comparada com a do servidor no teste).
+  **A chave só existe no `useState` de `ScriptDaVpn`**: nunca em URL, armazenamento, cache do Query, contexto, `console`, toast ou
+  requisição. O campo fica fora de `<form>` e é `type="text"` escondido com `-webkit-text-security`, porque os navegadores oferecem
+  salvar o que está em `type="password"` mesmo com `autocomplete="off"`. A aba Detalhes da VPN usa `forceMount` (a chave não some
+  ao abrir a Conversa); `key={taskId}` e o desmonte do painel a apagam. `components/parametros-peer.jsx`: quadro de
+  `parametrosParaPeer(info, t)` e `textoDosParametros` (`src/lib/vpn.js`). As frases de dependência dizem "VPN" quando o chamado
+  referido é de VPN (`tarefas.dependencias.vpn.*`, `mudarStatus.cascataVpn`). Ajuda: "Como pedir uma VPN IPsec".
+- **`useCamposDoInventario`** (`regras/campos-do-inventario.jsx`): chips restritos ao inventário + botão e painel Novo objeto,
+  usados pela regra e pela VPN. `NovoObjetoPainel` recebe `tela` (`regra | vpn`) para os textos.
+- **VPN (024, T2 fase 1):** `removerPsk` (`src/lib/psk.js`, testada) tira as linhas `set psksecret…` do arquivo dentro do
+  `useImportarConfig`, antes do envio. Selo **VPN** (`InterfaceBadge`, `LockKeyhole`, verde-azulado) no seletor de interface
+  (`SelosDaInterface`), na interface externa do VIP (`tuneisPorNome`) e na seção Interfaces; túnel de chamado aberto mostra também o
+  `PendenteBadge` e, na seção Interfaces, fica sem Editar e Excluir (`EditableList`, prop `isLocked`). Resumo da importação:
+  Túneis de VPN e Nomes de VPN. Painel da localidade: linha "VPNs" (`vpnImportada`).
 
 ---
 

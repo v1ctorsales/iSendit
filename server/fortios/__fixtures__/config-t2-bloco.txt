@@ -1,0 +1,57 @@
+FW04 # show system interface
+config system interface
+    edit "wan1"
+        set vdom "root"
+        set type physical
+    next
+    edit "VPN-MATRIZ"
+        set vdom "root"
+        set type tunnel
+        set interface "wan1"
+    next
+end
+
+FW04 # show vpn ipsec phase1-interface
+config vpn ipsec phase1-interface
+    edit "VPN-MATRIZ"
+        set interface "wan1"
+        set ike-version 2
+        set peertype any
+        set comments "linha 1
+edit \"DO_COMENTARIO\"
+end
+linha 4"
+        set remote-gw 198.51.100.9
+        set psksecret ENC UFNLLXN1cGVyLXNlY3JldGEtZG8tYmxvY28taW50ZWlybw==
+        set psksecret-remote ENC UFNLLXJlbW90YS1kby1ibG9jby1pbnRlaXJv
+        config ipv4-exclude-range
+            edit 1
+                set start-ip 10.0.0.1
+            next
+            edit "ANINHADO"
+            next
+        end
+    next
+    edit "VPN-BACKUP"
+        set interface "wan1"
+        set psksecret ENC UFNLLWRvLWJhY2t1cA==
+    next
+end
+
+FW04 # show vpn ipsec phase2-interface
+config vpn ipsec phase2-interface
+    edit "VPN-MATRIZ"
+        set phase1name "VPN-MATRIZ"
+    next
+    edit "VPN-MATRIZ_P2"
+        set phase1name "VPN-MATRIZ"
+        set src-subnet 10.0.0.0 255.255.255.0
+    next
+end
+
+FW04 # show firewall service custom
+config firewall service custom
+    edit "HTTPS"
+        set tcp-portrange 443
+    next
+end

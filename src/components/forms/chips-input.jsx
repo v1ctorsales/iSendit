@@ -47,6 +47,7 @@ export function ChipsInput({
   placeholder,
   emptyText: emptyTextProp,
   notFound,
+  dicaPendente,
   invalid = false,
   disabled = false,
   'aria-describedby': describedBy,
@@ -181,7 +182,11 @@ export function ChipsInput({
                     {chip}
                   </span>
                   {comSelo.get(chip)?.vip && <VipBadge className="h-5 px-1.5 text-[11px]" />}
-                  <PendenteBadge pendente={comSelo.get(chip)?.pendente} className="h-5 px-1.5 text-[11px]" />
+                  <PendenteBadge
+                    pendente={comSelo.get(chip)?.pendente}
+                    dica={dicaPendente}
+                    className="h-5 px-1.5 text-[11px]"
+                  />
                   <button
                     type="button"
                     onClick={(e) => {
@@ -263,7 +268,7 @@ export function ChipsInput({
                             <span className="truncate">{o.nome}</span>
                             {o.info && <span className="truncate text-xs text-muted-foreground">{o.info}</span>}
                           </div>
-                          <PendenteBadge pendente={o.pendente} estatico className="shrink-0" />
+                          <PendenteBadge pendente={o.pendente} dica={dicaPendente} estatico className="shrink-0" />
                           {o.vip && <VipBadge className="shrink-0" />}
                           {o.grupo && (
                             <Badge variant="outline" className="shrink-0 font-normal text-muted-foreground">

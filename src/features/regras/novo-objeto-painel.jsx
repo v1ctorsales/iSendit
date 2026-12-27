@@ -27,11 +27,13 @@ import { cn } from '@/lib/utils';
  * alterações pede confirmação. Ao fechar sem enviar, o foco volta a quem abriu (o botão, ou o campo se quem abriu era a
  * mensagem "Objeto não encontrado"); depois de enviar, ao campo que abriu o painel.
  *
+ * - tela: 'regra' | 'vpn' (T2), só para os textos.
  * - onCriado({ formType, nome, macs, vip, ippool, resposta }): o chamado do objeto foi criado (a página seleciona e mostra o toast).
  * - onFechar(): o painel fechou (enviado ou não).
  */
-export function NovoObjetoPainel({ aberto, contexto, localidade, onCriado, onFechar }) {
+export function NovoObjetoPainel({ aberto, contexto, localidade, tela = 'regra', onCriado, onFechar }) {
   const { t } = useI18n();
+  const daTela = (chave, vars) => t(`formularios.novoObjeto.${tela}.${chave}`, vars);
   const isDesktop = useMediaQuery('(min-width: 768px)');
   const tituloRef = useRef(null);
   const enviadoRef = useRef(false);
@@ -82,7 +84,7 @@ export function NovoObjetoPainel({ aberto, contexto, localidade, onCriado, onFec
                 onClick={pedirFechar}
               >
                 <ArrowLeft aria-hidden="true" />
-                {t('formularios.novoObjeto.voltar')}
+                {daTela('voltar')}
               </Button>
             )}
             <div className="grid min-w-0 flex-1 gap-1">
@@ -92,7 +94,7 @@ export function NovoObjetoPainel({ aberto, contexto, localidade, onCriado, onFec
                 </h2>
               </SheetTitle>
               <SheetDescription id="novo-objeto-descricao" className="[overflow-wrap:anywhere]">
-                {t('formularios.novoObjeto.descricao', { localidade })}
+                {daTela('descricao', { localidade })}
               </SheetDescription>
             </div>
           </SheetHeader>
@@ -102,6 +104,7 @@ export function NovoObjetoPainel({ aberto, contexto, localidade, onCriado, onFec
               formId="form-novo-objeto"
               variante="painel"
               localidadeFixa
+              localidadeFixaTexto={daTela('localidadeFixa')}
               inicial={{ tipo: contexto.tipo, localidade, nome: contexto.nome }}
               onEnviado={onEnviado}
               onSujoChange={setSujo}
@@ -114,7 +117,7 @@ export function NovoObjetoPainel({ aberto, contexto, localidade, onCriado, onFec
         <AlertDialogContent>
           <AlertDialogHeader>
             <AlertDialogTitle>{t('formularios.novoObjeto.descartarTitulo')}</AlertDialogTitle>
-            <AlertDialogDescription>{t('formularios.novoObjeto.descartarTexto')}</AlertDialogDescription>
+            <AlertDialogDescription>{daTela('descartarTexto')}</AlertDialogDescription>
           </AlertDialogHeader>
           <AlertDialogFooter>
             <AlertDialogCancel className="h-11 sm:h-10">{t('formularios.novoObjeto.continuar')}</AlertDialogCancel>

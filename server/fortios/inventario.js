@@ -59,3 +59,14 @@ export function espacoDe(categoria) {
   if (c === 'servico' || c === 'grupo_servico') return 'servico';
   return c;
 }
+
+/** `interfaces.detalhes` (024, já decifrado) → `{ "<membro>": { alias, ip, tunel } }`, ou null (só zonas SD-WAN têm). */
+export function lerDetalhes(json) {
+  if (!json) return null;
+  try {
+    const detalhes = JSON.parse(json);
+    return detalhes && typeof detalhes === 'object' && !Array.isArray(detalhes) ? detalhes : null;
+  } catch {
+    return null;
+  }
+}

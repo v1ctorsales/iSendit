@@ -446,3 +446,41 @@ Pedir VIP ou IP pool: Enviar objeto (grupo NAT) ou "Novo objeto" no Destino e no
   → createObjeto { formType: 'vip' | 'ippool' } → config firewall vip | ippool → inventário com o selo Pendente
   A regra que usa o objeto fica bloqueada até ele ser concluído; cancelar o objeto cancela a regra (fluxos 26 e 30)
 ```
+
+## 34. VPN na importação (T2 fase 1, migration 024)
+```
+Comandos novos no TXT: show vpn ipsec phase1-interface | grep edit (e phase2-interface)
+Importar config → o navegador apaga as linhas set psksecret… do texto (removerPsk) → POST import
+  → parser: nomes de phase1/phase2, túneis (tipo vpn), alias e IP de cada WAN das zonas SD-WAN
+  → importar_config_vpn (vpn_nomes sempre; detalhes nas zonas SD-WAN; túnel de chamado aberto fica se não veio no arquivo)
+  ← contagem com tuneis e nomesVpn · painel da localidade: "VPNs: importadas" (antes: "reimporte com os comandos novos")
+Selo VPN nas interfaces (regra, VIP, seção Interfaces). Túnel de chamado aberto: + "Pendente – chamado #N", sem renomear nem
+  excluir (409 interface_de_chamado na API)
+```
+
+## 35. Pedido de VPN IPsec (T2 fases 2 e 3)
+```
+Cliente: menu VPN IPsec (/vpn) → localidade → nome (verificarNome espaco 'vpn', com gerarRegras) → WAN (membros das zonas
+  SD-WAN, sem túneis; nenhuma = envio bloqueado) → redes locais e remotas (só sub-redes; sobreposição avisada na hora) → peer
+  → criptografia (recolhida, com padrões) → regras _OUT/_IN e serviços (ALL) → enviar
+  sem vpnImportada: aviso, não bloqueia · não há campo de chave pré-compartilhada
+  Novo objeto (redes, serviços): o mesmo painel da regra (fluxo 27); a VPN fica bloqueada até o chamado dele ser concluído
+POST /api/tasks {type:'createVpn', …} → schema (chaves desconhecidas, como uma PSK, são descartadas) → acesso
+  → inventário atual → nome livre → WAN, redes, sobreposição, peer, seletores
+  → reservar_numero_chamado → buildVpnScript (PSK pendente) → criar_chamado (chamado + dependências + túnel no inventário)
+  → e-mail à Administradora com o script sem a chave (bloqueado: sem o script)
+Regra ou VIP que usa o túnel: bloqueado até a VPN ser concluída; cancelar a VPN cancela os dois e tira o túnel
+```
+
+## 36. Chave da VPN e parâmetros para o peer (T2 fase 4)
+```
+Detalhe do chamado de VPN → vpnInfo em grupos (Identificação, Lado local, Lado remoto, Criptografia, Regras de firewall)
+Script (Administradora e Admin do cliente; bloqueado: sem script e sem campo de chave)
+  Copiar desabilitado, com o motivo ao lado, até a chave valer (16 a 128, ASCII visível sem espaço ? " \)
+  digitar, ou Gerar chave forte (crypto.getRandomValues) → Copiar chave (para mandar ao outro lado)
+  Copiar → inserirPsk troca a linha pendente só no texto copiado → "Script copiado com a chave"; a tela não muda
+  a chave vive no useState: resiste à aba Conversa e à troca de status; some ao fechar o painel ou trocar de chamado
+Parâmetros para o peer (todos que veem o chamado, mesmo bloqueado) → Copiar parâmetros
+  do ponto de vista do outro lado (redes e seletores invertidos), sem nomes internos e sem a chave
+Nenhuma requisição leva a chave: não há ação da API para ela.
+```

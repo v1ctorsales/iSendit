@@ -19,7 +19,7 @@ api/
                    listUsuarios | createUsuario | updateUsuario | resendConviteUsuario | deleteUsuario | updateMeusDados | changePassword
                    encerrarOutrasSessoes | atividadeSeguranca (022)
                    loginMfa | mfaIniciar | mfaConfirmar | mfaDesativar | mfaNovosCodigos | mfaResetUsuario (022, duas etapas)
-  tasks.js         list | get | createRegra | createObjeto | updateStatus | delete | mensagens | enviarMensagem | marcarLida
+  tasks.js         list | get | createRegra | createObjeto | createVpn (T2) | updateStatus | delete | mensagens | enviarMensagem | marcarLida
                    responsaveis | setResponsavel (015) | verificarNome (T0 fase 2)
   localidades.js   list | create | update | rename | delete | import | inventarioStatus (T0)
   interfaces.js    list | create | rename | delete
@@ -45,6 +45,8 @@ server/
   validar.js       helpers zod (texto, textoOpcional com { linha }, chave, taskId, STATUS, CONTROLE)
   net.js           cidrToMask
   fortios/script.js   buildPolicyScript, buildObjetoScript (texto puro), escapeFortiValue, separarLista, cleanAlias
+  fortios/redes.js    redes IPv4 dos pedidos de VPN (T2): sub-rede do `info`, expansão de grupos, sobreposição (puro)
+  fortios/vpn.js      buildVpnScript, LINHA_PSK_PENDENTE, opções e leitura de `tasks.vpn_info` (T2)
   fortios/parser.js   parseFortigateConfig(texto) → { zonas, interfaces, objetos }
   fortios/__fixtures__/script-html-legado.js   gerador HTML antigo, congelado, só para o teste de equivalência
   actions/account.js, actions/tasks.js, actions/rede.js   as ações de cada endpoint
@@ -114,7 +116,7 @@ Um token de um tipo nunca é aceito no lugar do outro (assinaturas e `purpose` d
 
 ### Códigos (`code`) usados
 
-`nat_indisponivel` 400 (com `motivo`: `central_nat` | `reimportar`) · `vip_interface` 400 (com `campos`) · `mfa_codigo_invalido` 400 · `mfa_codigo_usado` 400 · `mfa_desafio_invalido` 400 · `mfa_a_si` 400 · `mfa_ja_ativa` 409 · `mfa_reinicie` 409 · `mfa_inativa` 409 · `muitas_tentativas` 429 (com `segundos`) · `sessoes_conflito` 409 · `dependencia_pendente` 409 · `tem_dependentes` 409 · `perfis_deny` 400 · `perfis_indisponiveis` 400 (com `motivo`: `policy_based` | `reimportar`) · `perfil_proxy` 400 (com `campos`) · `inventario_desatualizado` 409 · `nome_duplicado` 409 (com `motivo`; regra e, desde a T0 fase 3, objeto) · `objeto_inexistente` 400 (com `campos`; regra e membros de grupo) · `sem_responsavel` 422 · `responsavel_invalido` 400 · `status_nao_permitido` 422 · `conta_inativa` 403 (com `motivo`) · `limite_cadastros` 429 · `perfil` 403 · `limite_usuarios` 422 · `dono_imutavel` 400 · `proprio_perfil` 400 · `remover_a_si` 400 · `senha_atual_incorreta` 400 ·
+`wan_invalida`, `rede_invalida`, `redes_demais`, `redes_sobrepostas`, `peer_na_rede_remota`, `peer_igual_wan`, `seletor_unico`, `seletor_ikev1` 400 (T2, com `campos`) · `interface_de_chamado` 409 (024) · `nat_indisponivel` 400 (com `motivo`: `central_nat` | `reimportar`) · `vip_interface` 400 (com `campos`) · `mfa_codigo_invalido` 400 · `mfa_codigo_usado` 400 · `mfa_desafio_invalido` 400 · `mfa_a_si` 400 · `mfa_ja_ativa` 409 · `mfa_reinicie` 409 · `mfa_inativa` 409 · `muitas_tentativas` 429 (com `segundos`) · `sessoes_conflito` 409 · `dependencia_pendente` 409 · `tem_dependentes` 409 · `perfis_deny` 400 · `perfis_indisponiveis` 400 (com `motivo`: `policy_based` | `reimportar`) · `perfil_proxy` 400 (com `campos`) · `inventario_desatualizado` 409 · `nome_duplicado` 409 (com `motivo`; regra e, desde a T0 fase 3, objeto) · `objeto_inexistente` 400 (com `campos`; regra e membros de grupo) · `sem_responsavel` 422 · `responsavel_invalido` 400 · `status_nao_permitido` 422 · `conta_inativa` 403 (com `motivo`) · `limite_cadastros` 429 · `perfil` 403 · `limite_usuarios` 422 · `dono_imutavel` 400 · `proprio_perfil` 400 · `remover_a_si` 400 · `senha_atual_incorreta` 400 ·
 `limite_mensagens` 429 · `email_em_uso` 409 · `email_bloqueado` 400 · `ja_ativo` 400 · `aguarde_reenvio` 429 (com `segundos`) · `limite_convites` 429 · `convite_invalido` 400 ·
 `metodo` 405 · `content_type` 415 · `json_invalido` 400 · `acao_desconhecida` 400 · `validacao` 400 · `filha_invalida` 400 · `sem_token` 401 · `sessao_invalida` 401 · `papel` 403 · `sem_pai` 403 · `login_invalido` 401 · `reset_invalido` 400 · `nao_encontrada` 404 · `duplicado` 409 · `arquivo_grande` 413 · `vazio` 400 · `configuracao` 500 · `interno` 500.
 
@@ -188,7 +190,7 @@ sendo o tenant (`sessao.sub`). Cada empresa tem um **proprietário** (`dono`, se
 | Perfil | Pode (ações com `perfis: ['admin', 'analista']`) |
 |---|---|
 | **Admin** | tudo (o padrão de toda ação) |
-| **Analista** | `tasks`: list, get, mensagens, enviarMensagem, marcarLida, updateStatus (**só na Administradora**, 014), createRegra, createObjeto, verificarNome (T0); `localidades`: list, inventarioStatus; `interfaces`/`objetos`: list; `account`: me, updatePreferencias, updateMeusDados, changePassword, encerrarOutrasSessoes, atividadeSeguranca, mfaIniciar, mfaConfirmar, mfaDesativar, mfaNovosCodigos |
+| **Analista** | `tasks`: list, get, mensagens, enviarMensagem, marcarLida, updateStatus (**só na Administradora**, 014), createRegra, createObjeto, createVpn, verificarNome (T0); `localidades`: list, inventarioStatus; `interfaces`/`objetos`: list; `account`: me, updatePreferencias, updateMeusDados, changePassword, encerrarOutrasSessoes, atividadeSeguranca, mfaIniciar, mfaConfirmar, mfaDesativar, mfaNovosCodigos |
 
 `perfis` pode ser por papel (014): `{ pai: ['admin', 'analista'], filha: ['admin'] }` (`perfisDaAcao` em `server/http.js`;
 papel ausente = só admin). Hoje só o `tasks.updateStatus` usa. No cliente, o script do chamado e a mudança de status são do
@@ -377,7 +379,7 @@ set comment "ISendIt#124"
   ISendIt#." (en: "The comment cannot contain ISendIt#."). Limites: regra 1000, objeto **235** (antes 255), contados
   escapados (mesma mensagem de tamanho de antes). Espelho no front: `src/lib/comentario.js` (testado contra o servidor).
 - `tasks.descricao` guarda só o texto do usuário; o e-mail de chamado novo leva o script com o marcador. Chamados antigos não
-  mudam (o script deles não é gerado de novo). Os únicos geradores são `createRegra` e `createObjeto`.
+  mudam (o script deles não é gerado de novo). Os únicos geradores são `createRegra`, `createObjeto` e `createVpn`.
 
 ### Perfis de segurança na regra (T1 fase 1)
 
@@ -446,6 +448,65 @@ sem pool e sem Central NAT sai idêntica à de antes. O VIP entra no `set dstadd
 arquivo não veio com os comandos novos) e as contagens `vips`, `gruposVip`, `ippools`. `inventarioStatus` devolve `centralNat`.
 `objetos.list` devolve o `info` já em texto (`203.0.113.11 → 10.0.0.6 · TCP 443 → 8443`) e `nat` (`{ tipo, extintf }`, com
 `membros` no grupo de VIP; `{ tipo }` no pool).
+
+### VPN na importação (T2 fase 1, migration 024)
+
+- **`import`** grava com `importar_config_vpn`. `contagem` ganha `tuneis` (interfaces `tipo: 'vpn'`: `set type tunnel`, inclusive
+  as que o FortiOS cria, como `ssl.root`; antes contavam em `interfaces`) e `nomesVpn` (phase1 + phase2, sem repetição). Grava
+  `localidades.vpn_nomes` (JSON cifrado, **sempre**, `[]` sem nenhum) e, nas zonas SD-WAN, `interfaces.detalhes`
+  (`{ "<membro>": { alias, ip, tunel } }`, cifrado; `ip` só no modo estático e diferente de `0.0.0.0`). O túnel de chamado ainda
+  aberto fica, menos quando o arquivo já o traz (sem o alias e sem diferenciar maiúsculas): aí vale o do firewall.
+- **PSK:** nunca chega ao servidor. O parser não lê nenhum `set` de `vpn ipsec phase1-interface`/`phase2-interface`, só os `edit`.
+- **`inventarioStatus`** devolve `vpnImportada` (`vpn_nomes` não é null).
+- **`interfaces.list`** devolve `tipo: 'vpn'`, `detalhes` (só zonas SD-WAN) e `pendente: { tarefaId, numero, status }` (só o
+  túnel de chamado não concluído; a mesma consulta única de `objetos.list`).
+- **`interfaces.rename`/`delete`** desse túnel: 409 `interface_de_chamado` ("Este túnel é do chamado #N. Conclua ou cancele o
+  chamado."). `create` e `rename` para o nome de um túnel de chamado: 409 `duplicado`, sem diferenciar maiúsculas nem o alias.
+- A interface externa do VIP continua aceitando túneis.
+
+### Pedido de VPN IPsec (T2 fase 2, `createVpn`)
+
+Só `filha` (Admin e Analista). Listas = nomes separados por vírgula. **Não existe campo de PSK**: chaves desconhecidas do body são
+descartadas pelo schema (teste com varredura de banco, e-mail, resposta e console).
+
+| Campo | Aceita (padrão) |
+|---|---|
+| `localidade`, `obs`, `desc` | como nos objetos (`desc` até 235, contado escapado, sem o marcador) |
+| `nome` | `^[A-Za-z0-9_-]{1,15}$` |
+| `wan` | interface física de uma zona SD-WAN, nunca um túnel (400 `wan_invalida`) |
+| `redesLocais`, `redesRemotas` | sub-redes e grupos só de sub-redes, até 100 redes por lado depois de expandir |
+| `peer` | IPv4 fora de `0.0.0.0/8`, `127.0.0.0/8` e de `224.0.0.0` em diante |
+| `ike` | `2` (padrão), `1` |
+| `fase1Proposta`, `fase2Proposta` | `aes256-sha256` (padrão), `aes128-sha256`, `aes256gcm` (só IKEv2) |
+| `fase1Dh`, `fase2Dh` | `14` (padrão), `19`, `20`, `21` |
+| `fase1Keylife`, `fase2Keylife` | 120 a 172800 (86400 / 43200) |
+| `pfs` | `true` (padrão); `false` descarta `fase2Dh` |
+| `seletores` | `todos` (padrão), `especificos` |
+| `dpd` | `on-idle` (padrão), `on-demand` |
+| `gerarRegras` | `true` (padrão); `false` descarta `interfaceLocal` e `servicos` |
+| `interfaceLocal` | obrigatória com `gerarRegras`: interface, zona ou túnel; `any` recusada |
+| `servicos` | serviços do inventário (`ALL`) |
+
+**Ordem dos erros** (nada gravado e nenhum número gasto): 400 `validacao` → 404 → 409 `inventario_desatualizado` → 409
+`nome_duplicado` → 400 `wan_invalida` → `objeto_inexistente` → `rede_invalida` (FQDN, MAC, faixa, VIP, `/0`, grupo com algum desses)
+→ `redes_demais` → `redes_sobrepostas` → `peer_igual_wan` → `peer_na_rede_remota` → `seletor_unico` (um objeto ou grupo por lado) →
+`seletor_ikev1` (uma rede por lado). Localidade sem `vpn_nomes` (importada antes da T2) não é bloqueada.
+
+**Nome** (`situacaoDoNomeVpn`, também em `verificarNome` com `espaco: 'vpn'` e `gerarRegras?`), sem diferenciar maiúsculas:
+`motivo` = `firewall` (interface, zona, túnel, membro de zona, `vpn_nomes`, inclusive `<nome>_P2`, ou VPN concluída depois da
+importação), `chamado` (VPN em aberto) ou `regra` (`<nome>_OUT`/`<nome>_IN` já existe). Ao contrário, `createRegra` recusa
+`X_OUT`/`X_IN` se o chamado da VPN `X` gera as regras.
+
+**Script** (`buildVpnScript`, snapshots em `vpn.test.js.snap`): phase1, phase2 (`<nome>_P2`), uma rota e uma blackhole por rede remota
+expandida e, com `gerarRegras`, as regras `_OUT` e `_IN` sem linha de NAT. Todo `edit` leva o marcador (`set comments`; nas rotas,
+`set comment`). A PSK sai como `LINHA_PSK_PENDENTE`, sem aspas de propósito: colada como está, o FortiGate recusa a linha.
+
+**Gravação:** `criar_chamado` (024) grava `tasks.vpn_info` (cifrado) e o túnel no inventário. `get` devolve `vpnInfo` para todos que
+veem o chamado; `vpn_info` não sai. O e-mail leva o script com a linha pendente e o aviso de que a chave não está nele.
+A fase 4 (chave na hora de copiar e parâmetros para o peer) é só do front, a partir de `script` e `vpnInfo`: nenhuma ação nova.
+
+**Dependências:** a VPN depende das redes, dos serviços e do túnel pendente usado como interface local. Dependem dela a regra
+(origem ou destino) e o VIP (`extintf`) que usam o túnel dela. Bloqueio, desbloqueio e cascata são os mesmos dos objetos.
 
 ### Objetos (T0 fase 3): MAC, serviço e grupo de serviços
 
@@ -663,6 +724,10 @@ regras, zonas, sdwan: { habilitado, zonas }, contagem }`.
 - **Usuários:** lista de **permissão**: só `type` (usuário) e `member` (grupo; grupo sem membros entra). `passwd`, tokens, e-mail,
   telefone e qualquer outro campo nunca chegam ao retorno. O `type` é gravado como veio (`password`, `ldap`…) e o `objetos.list`
   o devolve como `type: password` (deixa claro que é o tipo de autenticação, não a senha).
+- **VPN (024):** as linhas que são **exatamente** `edit "<nome>"` fora de toda seção (saída de
+  `show vpn ipsec phase1-interface | grep edit`; `edit 1`, `edit NOME` e comentários ou segredos com "edit" são ignorados) ou, com
+  a seção inteira, os `edit` de primeiro nível. phase1 e phase2 numa lista (`vpnNomes`). Fora das seções, cada linha é lida
+  sozinha: uma aspa sem par (comentário cortado pelo grep) não engole as seguintes.
 - **Nomes de regras:** só `set name` de profundidade zero (fora de toda seção); linha do prompt, `--More--` e backspaces ignorados;
   sem repetição exata.
 - Unicidade por **espaço de nomes**: address + addrgrp, service + service group, user, user group (um address e um service `DNS`

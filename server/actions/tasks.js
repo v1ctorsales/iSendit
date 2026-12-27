@@ -36,6 +36,22 @@ import {
   MAX_COMENTARIO_REGRA,
   separarLista,
 } from '../fortios/script.js';
+import { ehIpv4 } from '../fortios/redes.js';
+import {
+  buildVpnScript,
+  DPDS,
+  GRUPOS_DH,
+  KEYLIFE,
+  lerVpnInfo,
+  NOME_VPN,
+  PROPOSTA_GCM,
+  propostaDaFase1,
+  PROPOSTAS_VPN,
+  regrasDaVpn,
+  SELETORES,
+  SERVICO_PADRAO,
+  VERSOES_IKE,
+} from '../fortios/vpn.js';
 import { emSegundoPlano } from '../segundo-plano.js';
 import { env } from '../env.js';
 import { bloco, idiomaValido, m } from '../i18n.js';
@@ -48,6 +64,7 @@ import {
   conferirMembros,
   conferirPerfisProxy,
   conferirRegra,
+  conferirVpn,
   dependenciasCandidatas,
   dependenciasDos,
   dependentesDo,
@@ -62,6 +79,7 @@ import {
   exigirNomeLivre,
   situacaoDoNomeObjeto,
   situacaoDoNomeRegra,
+  situacaoDoNomeVpn,
   VERIFICADORES_DE_NOME,
 } from '../regra-inventario.js';
 import { chave, CONTROLE, STATUS, taskId, texto, textoLivre, textoOpcional } from '../validar.js';
@@ -102,13 +120,13 @@ function linhaDaLista(papel, linha) {
  * Campos do detalhe. O script vai para a Administradora (Admin e Analista) e, desde a 014, para o Admin do cliente; o
  * Analista do cliente não recebe (como antes). As colunas de CAMPOS.tasks vêm cifradas e passam por
  * `decifrarLinha` (a `mascara` volta como número; `mascara_cifrada` não aparece na resposta). `perfis` (T1) volta como
- * objeto (o JSON gravado) para todos que veem o chamado, e `nat_info` (023) como `natInfo`.
+ * objeto (o JSON gravado) para todos que veem o chamado, `nat_info` (023) como `natInfo` e `vpn_info` (024) como `vpnInfo`.
  */
 const COLUNAS_DETALHE_COMUNS =
   'id, numero, created_at, status, type, nome, descricao, observacao, localidade, empresa_origem, empresa_destino, ' +
   'autor_nome, responsavel_usuario, ' +
   'porta, nat, acao, interface_origem, interface_destino, objeto_origem, objeto_destino, user, grupo, ' +
-  'ip, mascara, mascara_cifrada, fqdn, membros, protocolo, perfis, nat_info, log_trafego, habilitada';
+  'ip, mascara, mascara_cifrada, fqdn, membros, protocolo, perfis, nat_info, vpn_info, log_trafego, habilitada';
 const COLUNAS_DETALHE_SCRIPT = `${COLUNAS_DETALHE_COMUNS}, script, script_formato`;
 
 /** O usuário da sessão vê o script do chamado? Administradora: sempre; cliente: só o Admin. */
@@ -137,6 +155,12 @@ const MAX_NOME_OBJETO = 79;
 /** Tipos de objeto (`formType` = `tasks.type`). T0 fase 3: `mac`, `servico`, `grupoServico`; 023: `vip`, `ippool`. */
 const TIPOS_OBJETO = ['ip', 'fqdn', 'mac', 'addressGroup', 'servico', 'grupoServico', 'vip', 'ippool'];
 const TIPOS_NAT = ['vip', 'ippool'];
+
+/**
+ * Tipos de chamado de que outros podem depender: os de objeto e a VPN (o túnel entra no inventário na abertura). `vpn` não
+ * está em TIPOS_OBJETO, que é a lista do createObjeto.
+ */
+const TIPOS_COM_DEPENDENTES = new Set([...TIPOS_OBJETO, 'vpn']);
 
 /** Categoria do objeto no inventário da localidade (016), por tipo de chamado. */
 const CATEGORIA_DO_TIPO = {
@@ -463,7 +487,8 @@ const comNumero = (assunto, numero) => (numero ? `#${numero} ${assunto}` : assun
 const linkDoChamado = (id) => `${env.BASE_URL}/tarefas?chamado=${encodeURIComponent(id)}`;
 
 /**
- * Frase de dependência pendente no e-mail (T1 fase 2), com o número do chamado como link e o nome do objeto em negrito.
+ * Frase de dependência pendente no e-mail (T1 fase 2), com o número do chamado como link e o nome do objeto (ou da VPN) em
+ * negrito.
  * Cada pedaço do modelo é escapado; só o link e o negrito são HTML nosso.
  */
 function fraseDeDependenciaHtml(e, dep, alvo) {
@@ -472,7 +497,7 @@ function fraseDeDependenciaHtml(e, dep, alvo) {
     objeto: `<strong>${escapeHtml(dep.nome ?? '')}</strong>`,
     alvo: escapeHtml(alvo),
   };
-  return e.dependeDe
+  return (dep.type === 'vpn' ? e.dependeDeVpn : e.dependeDe)
     .split(/(\{\w+\})/)
     .map((p) => {
       const chave = p.match(/^\{(\w+)\}$/)?.[1];
@@ -482,12 +507,18 @@ function fraseDeDependenciaHtml(e, dep, alvo) {
 }
 
 /**
- * Bloco do script no e-mail de chamado novo. Bloqueado (depende de chamado de objeto ainda não concluído): SEM o script,
- * com uma frase por dependência e o link de cada chamado (3.2). O script fica no iSendIt até o desbloqueio.
+ * Bloco do script no e-mail de chamado novo. Bloqueado (depende de chamado ainda não concluído): SEM o script, com uma
+ * frase por dependência e o link de cada chamado (3.2). O script fica no iSendIt até o desbloqueio. `alvo`: o que este
+ * chamado cria ("esta regra", "este grupo"…). `nota`: frase depois do script.
  */
-function scriptOuDependenciasNoEmail({ e, titulo, script, dependencias, grupo = false }) {
-  if (!dependencias?.length) return `<h2>${escapeHtml(titulo)}</h2>\n${preScript(script)}`;
-  const alvo = grupo ? e.alvoGrupo : e.alvoRegra;
+function scriptOuDependenciasNoEmail({ e, titulo, script, dependencias, alvo, nota }) {
+  if (!dependencias?.length) {
+    return [
+      `<h2>${escapeHtml(titulo)}</h2>`,
+      preScript(script),
+      ...(nota ? [`<p><strong>${escapeHtml(nota)}</strong></p>`] : []),
+    ].join('\n');
+  }
   return [
     `<h2>${escapeHtml(e.bloqueadoTitulo)}</h2>`,
     ...dependencias.map((d) => `<p>${fraseDeDependenciaHtml(e, d, alvo)}</p>`),
@@ -497,8 +528,8 @@ function scriptOuDependenciasNoEmail({ e, titulo, script, dependencias, grupo = 
 
 /**
  * Grava o chamado pela criar_chamado (018): a linha (já cifrada), as dependências que o banco confirma, o objeto no
- * inventário (chamado de objeto) e a religação, numa transação. 23505 = o objeto colidiu no inventário (outro pedido com o
- * mesmo nome entrou junto): 409 nome_duplicado.
+ * inventário (chamado de objeto; o túnel de um chamado de VPN entra sozinho) e a religação, numa transação. 23505 = o
+ * objeto ou o túnel colidiu no inventário (outro pedido com o mesmo nome entrou junto): 409 nome_duplicado.
  */
 async function gravarChamado({ pai, linha, dependeDe = [], objeto = null, contexto }) {
   const { data, error } = await supabase.rpc('criar_chamado', {
@@ -509,7 +540,8 @@ async function gravarChamado({ pai, linha, dependeDe = [], objeto = null, contex
   });
   // 23505 no índice do número (tasks_destino_numero_key) não é nome duplicado: é erro interno (500), como os outros.
   if (error?.code === '23505' && !String(error.message ?? '').includes('numero')) {
-    throw new HttpError(409, 'tarefas.nomeObjetoDuplicado', 'nome_duplicado', undefined, { motivo: 'chamado' });
+    const mensagem = linha.type === 'vpn' ? 'tarefas.nomeVpnChamado' : 'tarefas.nomeObjetoDuplicado';
+    throw new HttpError(409, mensagem, 'nome_duplicado', undefined, { motivo: 'chamado' });
   }
   if (error) throw erroDaTarefa(contexto, error);
   // Auditoria (020): o número do marcador no script é o reservado; o banco tem que gravar exatamente ele.
@@ -888,6 +920,146 @@ function infoDoObjeto(input) {
 }
 
 /* ------------------------------------------------------------------ */
+/* Pedido de VPN IPsec (T2)                                            */
+/* ------------------------------------------------------------------ */
+
+/** Lista "a, b" → nomes sem repetição. */
+const nomesUnicos = (valor) => [...new Set(separarLista(valor))];
+
+/** Lista obrigatória de nomes (redes): ao menos um. */
+const listaDeNomes = (rotulo) =>
+  linha(rotulo, { max: 4000 })
+    .refine((v) => separarLista(v).length > 0, m('validacao.informe', { rotulo }))
+    .transform(nomesUnicos);
+
+/** Ausente ou null = o padrão. */
+const comPadrao = (schema, padrao) => schema.nullish().transform((v) => v ?? padrao);
+const opcao = (valores, chave, padrao = valores[0]) => comPadrao(z.enum(valores, { error: m(chave) }), padrao);
+
+/** Número no JSON ou texto só com dígitos (como vem de um campo de formulário). */
+const numeroInteiro = (schema) =>
+  z.preprocess((v) => (typeof v === 'string' && /^\d{1,9}$/.test(v.trim()) ? Number(v) : v), schema);
+const opcaoNumerica = (valores, chave) =>
+  numeroInteiro(comPadrao(z.literal([...valores], { error: m(chave) }), valores[0]));
+
+const mensagemKeylife = m('validacao.keylife', { min: KEYLIFE.min, max: KEYLIFE.max });
+const keylife = (padrao) =>
+  numeroInteiro(
+    comPadrao(
+      z
+        .number({ error: mensagemKeylife })
+        .int(mensagemKeylife)
+        .min(KEYLIFE.min, mensagemKeylife)
+        .max(KEYLIFE.max, mensagemKeylife),
+      padrao
+    )
+  );
+
+/** IPv4 unicast: fora de 0.0.0.0/8, 127.0.0.0/8 e de 224.0.0.0 em diante (multicast, reservados e broadcast). */
+function ehPeerValido(ip) {
+  const primeiro = Number(ip.split('.')[0]);
+  return ehIpv4(ip) && primeiro !== 0 && primeiro !== 127 && primeiro < 224;
+}
+
+/**
+ * Pedido de VPN. Não existe campo de chave pré-compartilhada: qualquer chave desconhecida do body (inclusive uma PSK mandada
+ * à mão) é descartada aqui e não chega a banco, e-mail, resposta nem log.
+ */
+const vpnSchema = z
+  .object({
+    localidade: chave('localidade'),
+    nome: linha('nomeVpn', { max: MAX_NOME_OBJETO }).refine((v) => NOME_VPN.test(v), m('validacao.nomeVpn')),
+    desc: comentarioDoScript(MAX_COMENTARIO_OBJETO),
+    obs: textoOpcional('observacao', { max: 4000 }),
+    wan: linha('wan', { max: 200 }),
+    redesLocais: listaDeNomes('redesLocais'),
+    redesRemotas: listaDeNomes('redesRemotas'),
+    peer: linha('peer', { max: 45 }).refine(ehPeerValido, m('validacao.peer')),
+    ike: opcaoNumerica(VERSOES_IKE, 'validacao.ike'),
+    fase1Proposta: opcao(PROPOSTAS_VPN, 'validacao.propostaVpn'),
+    fase1Dh: opcaoNumerica(GRUPOS_DH, 'validacao.grupoDh'),
+    fase1Keylife: keylife(KEYLIFE.fase1),
+    fase2Proposta: opcao(PROPOSTAS_VPN, 'validacao.propostaVpn'),
+    fase2Dh: opcaoNumerica(GRUPOS_DH, 'validacao.grupoDh'),
+    fase2Keylife: keylife(KEYLIFE.fase2),
+    pfs: comPadrao(z.boolean({ error: m('validacao.pfs') }), true),
+    seletores: opcao(SELETORES, 'validacao.seletores'),
+    dpd: opcao(DPDS, 'validacao.dpd'),
+    gerarRegras: comPadrao(z.boolean({ error: m('validacao.gerarRegras') }), true),
+    interfaceLocal: linhaOpcional('interfaceLocal', { max: 200 }).transform(cleanAlias),
+    servicos: linhaOpcional('servicos', { max: 4000 }),
+  })
+  .superRefine((v, ctx) => {
+    const erro = (campoVpn, message) => ctx.addIssue({ code: 'custom', path: [campoVpn], message });
+    if (v.ike === 1) {
+      for (const proposta of ['fase1Proposta', 'fase2Proposta']) {
+        if (v[proposta] === PROPOSTA_GCM) erro(proposta, m('validacao.propostaGcm'));
+      }
+    }
+    if (!v.gerarRegras) return;
+    if (!v.interfaceLocal) erro('interfaceLocal', m('validacao.informe', { rotulo: 'interfaceLocal' }));
+    if (v.interfaceLocal.toLowerCase() === INTERFACE_QUALQUER) {
+      erro('interfaceLocal', m('validacao.interfaceLocalAny'));
+    }
+  })
+  // Sem regras, interface local e serviços não são usados: descartados.
+  .transform((v) => {
+    const servicos = nomesUnicos(v.servicos);
+    return {
+      ...v,
+      interfaceLocal: v.gerarRegras ? v.interfaceLocal : null,
+      servicos: !v.gerarRegras ? [] : servicos.length ? servicos : [SERVICO_PADRAO],
+    };
+  });
+
+/** Pedido conferido → o objeto de `tasks.vpn_info` (o script, o detalhe e o resumo do peer saem dele). */
+const vpnInfoDoPedido = (input, { wan, cidrLocais, cidrRemotas }) => ({
+  v: 1,
+  wan,
+  peer: input.peer,
+  interfaceLocal: input.interfaceLocal,
+  servicos: input.servicos,
+  gerarRegras: input.gerarRegras,
+  redesLocais: input.redesLocais,
+  redesRemotas: input.redesRemotas,
+  cidrLocais,
+  cidrRemotas,
+  ike: input.ike,
+  dpd: input.dpd,
+  seletores: input.seletores,
+  fase1: { proposta: propostaDaFase1(input.fase1Proposta), dh: input.fase1Dh, keylife: input.fase1Keylife },
+  fase2: {
+    proposta: input.fase2Proposta,
+    pfs: input.pfs,
+    dh: input.pfs ? input.fase2Dh : null,
+    keylife: input.fase2Keylife,
+  },
+});
+
+/** Campos do pedido de VPN no e-mail de chamado novo. */
+function camposDaVpnNoEmail(nome, info, e) {
+  const c = e.campos;
+  const { fase1, fase2, wan } = info;
+  const daWan = [wan.interface, wan.zona, wan.ip].filter(Boolean).join(' · ');
+  return [
+    campo(c.nomeVpn, nome),
+    campo(c.wan, daWan),
+    campo(c.redesLocais, info.redesLocais.join(', ')),
+    campo(c.peer, info.peer),
+    campo(c.redesRemotas, info.redesRemotas.join(', ')),
+    campo(c.ike, info.ike),
+    campo(c.fase1, `${fase1.proposta} · DH ${fase1.dh} · ${fase1.keylife} s`),
+    campo(c.fase2, `${fase2.proposta} · ${fase2.pfs ? `PFS DH ${fase2.dh}` : e.semPfs} · ${fase2.keylife} s`),
+    campo(c.seletores, info.seletores === 'especificos' ? e.seletoresEspecificos : e.seletoresTodos),
+    campo(c.dpd, info.dpd),
+    campo(c.regrasVpn, info.gerarRegras ? regrasDaVpn(nome).join(', ') : e.semRegras),
+    ...(info.gerarRegras
+      ? [campo(c.interfaceLocal, info.interfaceLocal), campo(c.servicos, info.servicos.join(', '))]
+      : []),
+  ].join('');
+}
+
+/* ------------------------------------------------------------------ */
 /* Conversa do chamado (migration 011)                                 */
 /* ------------------------------------------------------------------ */
 
@@ -1254,7 +1426,7 @@ export function emailDeCancelamentoEmCascata(idioma, { tarefa, via }) {
   const f = (modelo) => modelo.replace(/\{(\w+)\}/g, (inteiro, k) => (k in vars ? vars[k] : inteiro));
   const assunto = f(b.assunto).replace(/\s{2,}/g, ' ');
   const link = linkDoChamado(tarefa.id);
-  const linhas = [f(b.intro), f(b.detalhe)];
+  const linhas = [f(via?.type === 'vpn' ? b.introVpn : b.intro), f(b.detalhe)];
   return {
     subject: assunto,
     html: `
@@ -1306,12 +1478,22 @@ async function destinatariosDoCancelamento(tarefa) {
   });
 }
 
+/** `Map(id → type)` dos chamados: a frase do e-mail diz "objeto X" ou "VPN X" (a função SQL não devolve o tipo do `via`). */
+async function tiposDosChamados(ids) {
+  const unicos = [...new Set(ids.filter((id) => id != null).map(Number))];
+  if (!unicos.length) return new Map();
+  const { data, error } = await supabase.from('tasks').select('id, type').in('id', unicos);
+  if (error) throw falhaNoBanco('Erro ao ler os chamados do cancelamento', error);
+  return new Map((data ?? []).map((t) => [Number(t.id), t.type]));
+}
+
 /**
  * Avisa cada chamado cancelado em cascata (021), depois da resposta e sem nunca falhar a requisição. Cancelamento é
  * forçado: não passa pelo limite de 10 min da conversa. Logs sem e-mail nem nome.
  */
 function avisarCancelamentoEmCascata(cancelados) {
   const enviar = async () => {
+    const tipos = await tiposDosChamados(cancelados.map((c) => c.via));
     const mensagens = [];
     for (const c of cancelados) {
       const lista = await destinatariosDoCancelamento(c);
@@ -1321,7 +1503,7 @@ function avisarCancelamentoEmCascata(cancelados) {
         continue;
       }
       const tarefa = { id: c.id, numero: c.numero, nome: c.nome };
-      const via = { numero: c.via_numero, nome: c.via_nome };
+      const via = { numero: c.via_numero, nome: c.via_nome, type: tipos.get(Number(c.via)) };
       for (const u of lista) {
         mensagens.push({
           to: u.email,
@@ -1344,7 +1526,7 @@ function avisarCancelamentoEmCascata(cancelados) {
 
 /**
  * Quem seria cancelado junto com o chamado `id` (021, `dependentes_em_cascata`): `[{ id, numero, nome, type }]`, a
- * mesma lista que o cancelamento usa. Só chamados de objeto têm dependentes (as dependências apontam para objetos).
+ * mesma lista que o cancelamento usa. Só chamados de objeto e de VPN têm dependentes (TIPOS_COM_DEPENDENTES).
  */
 async function cascataDo(id) {
   const { data, error } = await supabase.rpc('dependentes_em_cascata', { p_tarefa: id });
@@ -1437,17 +1619,19 @@ export const tasksActions = {
         autor_nome: autorNome,
         perfis,
         nat_info: natInfo,
+        vpn_info: vpnInfo,
         script,
         script_formato: scriptFormato,
         ...task
       } = decifrarLinha('tasks', data);
-      // T1 fase 2: dependências (e, num chamado de objeto, quem espera por ele) para todos que veem o chamado.
+      // T1 fase 2: dependências (e, num chamado de objeto ou de VPN, quem espera por ele) para todos que veem o chamado.
       // 021: `cascata` = quem seria cancelado junto (o diálogo de cancelar mostra), só em chamado ainda em aberto.
-      const temCascata = TIPOS_OBJETO.includes(task.type) && !['concluido', 'cancelado'].includes(task.status);
+      const temDependentes = TIPOS_COM_DEPENDENTES.has(task.type);
+      const temCascata = temDependentes && !['concluido', 'cancelado'].includes(task.status);
       const [[comResponsavel], dependencias, dependentes, cascata] = await Promise.all([
         comResponsaveis(sessao, [task]),
         dependenciasDos([task.id]).then((mapa) => mapa.get(Number(task.id)) ?? []),
-        TIPOS_OBJETO.includes(task.type) ? dependentesDo(task.id) : [],
+        temDependentes ? dependentesDo(task.id) : [],
         temCascata ? cascataDo(task.id) : [],
       ]);
       const bloqueado = estaBloqueado(dependencias);
@@ -1456,12 +1640,13 @@ export const tasksActions = {
           ...comResponsavel,
           perfis: lerPerfis(perfis),
           natInfo: lerJsonDeNat(natInfo),
+          vpnInfo: lerVpnInfo(vpnInfo),
           autorNome: autorNome ?? null,
           // Bloqueado: o script NUNCA sai (nem o formato), para nenhum papel ou perfil (3.5 / 3.7).
           ...(veScript(sessao) && !bloqueado ? { script, script_formato: scriptFormato } : {}),
           bloqueado,
           dependencias,
-          ...(TIPOS_OBJETO.includes(task.type) ? { dependentes } : {}),
+          ...(temDependentes ? { dependentes } : {}),
           cascata,
         },
       };
@@ -1470,7 +1655,8 @@ export const tasksActions = {
 
   /**
    * O nome está livre na localidade (T0)? Tempo real nos formulários. `{ livre, motivo? }`, nunca nomes.
-   * `espaco`: 'regra' (fase 2), 'endereco', 'servico' (fase 3, Enviar objeto) ou 'ippool' (023).
+   * `espaco`: 'regra' (fase 2), 'endereco', 'servico' (fase 3, Enviar objeto), 'ippool' (023) ou 'vpn' (T2). `gerarRegras`
+   * só vale em 'vpn': com false, os nomes `<vpn>_OUT` e `<vpn>_IN` não são conferidos.
    */
   verificarNome: {
     papeis: ['filha'],
@@ -1479,6 +1665,7 @@ export const tasksActions = {
       localidade: chave('localidade'),
       espaco: z.enum(ESPACOS_DE_NOME, { error: m('validacao.espacoNome') }),
       nome: texto('nome', { max: MAX_NOME_OBJETO }),
+      gerarRegras: comPadrao(z.boolean({ error: m('validacao.gerarRegras') }), true),
     }),
     run: async ({ input, sessao }) => {
       await exigirLocalidade(sessao, input.localidade);
@@ -1486,6 +1673,7 @@ export const tasksActions = {
         empresa: sessao.pai,
         localidade: input.localidade,
         nome: input.nome,
+        ...(input.espaco === 'vpn' ? { gerarRegras: input.gerarRegras } : {}),
       });
       return situacao.livre ? { livre: true } : { livre: false, motivo: situacao.motivo };
     },
@@ -1567,11 +1755,11 @@ export const tasksActions = {
         script,
         script_formato: 'texto',
       });
-      // T1 fase 2: depende dos chamados de objeto ainda não concluídos cujos objetos a regra usa (o banco confere).
+      // T1 fase 2: depende dos chamados ainda não concluídos cujos objetos ou túneis (T2) a regra usa (o banco confere).
       const tarefa = await gravarChamado({
         pai,
         linha: linhaRegra,
-        dependeDe: dependenciasCandidatas('regrafw', input, inventario.objetos),
+        dependeDe: dependenciasCandidatas('regrafw', input, inventario),
         contexto: 'Erro ao salvar a tarefa de regra',
       });
 
@@ -1584,7 +1772,7 @@ export const tasksActions = {
           return {
             subject: comNumero(e.assuntoRegra, tarefa.numero),
             html: `
-        ${scriptOuDependenciasNoEmail({ e, titulo: e.scriptRegra, script, dependencias: tarefa.dependencias })}
+        ${scriptOuDependenciasNoEmail({ e, titulo: e.scriptRegra, script, dependencias: tarefa.dependencias, alvo: e.alvoRegra })}
         ${escapeHtml(e.maisInfo)} <a href="https://www.isendit.com.br" target="_blank" rel="noopener">https://www.isendit.com.br</a><hr />
         <h2>${escapeHtml(e.detalhes)}</h2>
         ${campo(c.localidade, input.localidade)}
@@ -1703,7 +1891,7 @@ export const tasksActions = {
       const tarefa = await gravarChamado({
         pai,
         linha: linhaObjeto,
-        dependeDe: dependenciasCandidatas(formType, input, inventario),
+        dependeDe: dependenciasCandidatas(formType, input, rede),
         objeto: objetoNoInventario,
         contexto: 'Erro ao salvar a tarefa de objeto',
       });
@@ -1723,7 +1911,7 @@ export const tasksActions = {
                       titulo: comTipo(e.scriptObjeto, label),
                       script,
                       dependencias: tarefa.dependencias,
-                      grupo: true,
+                      alvo: formType === 'vip' ? e.alvoVip : e.alvoGrupo,
                     })}
                     <hr />
                     <h2>${escapeHtml(e.detalhes)}</h2>
@@ -1744,6 +1932,95 @@ export const tasksActions = {
         numero: tarefa.numero,
         bloqueado: tarefa.dependencias.length > 0,
         // T1 fase 3: os chamados de que este depende (só id e número), para o toast "fica bloqueada até o #N".
+        dependencias: tarefa.dependencias.map(({ id, numero }) => ({ id, numero: numero ?? null })),
+      };
+    },
+  },
+
+  /**
+   * Pedido de VPN IPsec site-to-site (T2). O túnel entra no inventário na mesma transação (024). O script gravado e o do
+   * e-mail levam a linha da PSK pendente: a chave nunca passa pelo servidor.
+   */
+  createVpn: {
+    papeis: ['filha'],
+    perfis: ['admin', 'analista'],
+    schema: vpnSchema,
+    run: async ({ input, sessao, t }) => {
+      const { nome, localidade } = input;
+      const contexto = 'Erro ao salvar a tarefa de VPN';
+      const [{ filha, pai }, , autorEmail, inventario, situacaoNome] = await filhaEPaiComAcesso(
+        sessao,
+        localidade,
+        carregarInventario(sessao.pai, localidade),
+        situacaoDoNomeVpn({ empresa: sessao.pai, localidade, nome, gerarRegras: input.gerarRegras })
+      );
+      exigirInventarioAtual(inventario); // 409 inventario_desatualizado
+      exigirNomeLivre(situacaoNome, 'vpn'); // 409 nome_duplicado
+      const info = vpnInfoDoPedido(input, conferirVpn(input, inventario)); // 400 com `campos`
+
+      // Auditoria (020): toda validação já passou; reserva o número e gera o script com o marcador.
+      const numero = await reservarNumeroChamado(pai, contexto);
+      const script = buildVpnScript({ nome, info, desc: input.desc, numeroChamado: numero });
+      const linhaVpn = await paraGravar(supabase, 'tasks', {
+        status: 'aberto',
+        numero,
+        autor: autorEmail,
+        autor_usuario: sessao.usuario,
+        autor_nome: sessao.nomeUsuario ?? null,
+        nome,
+        descricao: input.desc,
+        observacao: input.obs,
+        type: 'vpn',
+        vpn_info: JSON.stringify(info),
+        localidade,
+        empresa_origem: filha.nome,
+        empresa_destino: pai.nome,
+        empresa_origem_uuid: sessao.sub,
+        empresa_destino_uuid: pai.uuid,
+        script,
+        script_formato: 'texto',
+      });
+      const tarefa = await gravarChamado({
+        pai,
+        linha: linhaVpn,
+        dependeDe: dependenciasCandidatas('vpn', input, inventario),
+        contexto,
+      });
+
+      await avisarPai({
+        type: 'createVpn',
+        paiUuid: pai.uuid,
+        montar: (idioma) => {
+          const e = textosDoEmail(idioma);
+          const c = e.campos;
+          return {
+            subject: comNumero(e.assuntoVpn, tarefa.numero),
+            html: `
+        ${scriptOuDependenciasNoEmail({
+          e,
+          titulo: e.scriptVpn,
+          script,
+          dependencias: tarefa.dependencias,
+          alvo: e.alvoVpn,
+          nota: e.vpnSemChave,
+        })}
+        <hr />
+        <h2>${escapeHtml(e.detalhes)}</h2>
+        ${campo(c.localidade, localidade)}
+        ${camposDaVpnNoEmail(nome, info, e)}
+        ${campo(c.descricao, input.desc)}
+        ${observacaoHtml(input.obs, e.observacao)}
+        <hr />
+        <p>${escapeHtml(e.rodape)}</p>`,
+          };
+        },
+      });
+
+      return {
+        message: t('tarefas.vpnEnviada'),
+        taskId: tarefa.id,
+        numero: tarefa.numero,
+        bloqueado: tarefa.dependencias.length > 0,
         dependencias: tarefa.dependencias.map(({ id, numero }) => ({ id, numero: numero ?? null })),
       };
     },

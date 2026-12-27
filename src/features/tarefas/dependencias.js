@@ -6,8 +6,11 @@
  * `/tarefas?chamado=<id>`) e `{ negrito }` (o nome do objeto). `textoDasPartes` junta tudo em texto puro (aria e testes).
  */
 
-/** Tipos de chamado de grupo (o aviso diz "este grupo" em vez de "esta regra"). */
-const GRUPOS = new Set(['addressGroup', 'grupoServico']);
+/** Como o aviso chama o chamado bloqueado (`tarefas.dependencias.*`); os outros tipos = "esta regra". */
+const ALVOS = { addressGroup: 'alvoGrupo', grupoServico: 'alvoGrupo', vpn: 'alvoVpn' };
+
+/** T2: quando o chamado referido é de VPN, a frase diz "VPN" em vez de "objeto" (`tarefas.dependencias.vpn.*`). */
+const frase = (dep, chave) => `tarefas.dependencias.${dep?.type === 'vpn' ? 'vpn.' : ''}${chave}`;
 
 /** Link do chamado na lista de tarefas (o painel abre pela URL). */
 export const linkDoChamado = (id) => `/tarefas?chamado=${encodeURIComponent(id)}`;
@@ -44,9 +47,9 @@ const parteDoChamado = (dep, t) => ({
 export function partesDaDependencia(dep, tipo, t) {
   const chamado = parteDoChamado(dep, t);
   const objeto = dep.nome ?? '';
-  if (dep.status === 'cancelado') return montar(t('tarefas.dependencias.cancelada'), { chamado, objeto });
-  const alvo = t(GRUPOS.has(tipo) ? 'tarefas.dependencias.alvoGrupo' : 'tarefas.dependencias.alvoRegra');
-  return montar(t('tarefas.dependencias.pendente'), { chamado, objeto, alvo });
+  if (dep.status === 'cancelado') return montar(t(frase(dep, 'cancelada')), { chamado, objeto });
+  const alvo = t(`tarefas.dependencias.${ALVOS[tipo] ?? 'alvoRegra'}`);
+  return montar(t(frase(dep, 'pendente')), { chamado, objeto, alvo });
 }
 
 /** Eventos `dependencia` que o front sabe desenhar (021: `cancelada_cascata`). */
@@ -61,15 +64,15 @@ export function partesDoEvento(evento, t) {
   const dep = evento.dependencia ?? { id: null, numero: null, nome: '' };
   const tipo = EVENTOS_DE_DEPENDENCIA.includes(evento.evento) ? evento.evento : 'desbloqueada';
   const chamado = dep.id == null ? { texto: '' } : parteDoChamado(dep, t);
-  return montar(t(`tarefas.dependencias.evento.${tipo}`), { chamado, objeto: dep.nome ?? '' });
+  return montar(t(frase(dep, `evento.${tipo}`)), { chamado, objeto: dep.nome ?? '' });
 }
 
 /**
  * 021: aviso do diálogo de cancelar um chamado com dependentes: "O chamado #11 depende deste objeto e também será
  * cancelado." / "Os chamados #11 e #12 dependem…". A lista usa `Intl.ListFormat` no idioma da interface e cada `#N` é
- * link. Vazia = nenhuma parte (o diálogo não mostra o aviso).
+ * link. Vazia = nenhuma parte (o diálogo não mostra o aviso). `tipo` = o do chamado cancelado (T2: "desta VPN").
  */
-export function partesDaCascata(cascata, t, locale) {
+export function partesDaCascata(cascata, t, locale, tipo) {
   const itens = (cascata ?? []).map((c) => parteDoChamado(c, t));
   if (!itens.length) return [];
   let lista;
@@ -85,7 +88,8 @@ export function partesDaCascata(cascata, t, locale) {
   let i = 0;
   const chamados = lista.map((p) => (p.type === 'element' ? itens[i++] : { texto: p.value }));
   const partes = [];
-  for (const pedaco of String(t('tarefas.mudarStatus.cascata', { n: itens.length })).split(/(\{chamados\})/)) {
+  const modelo = tipo === 'vpn' ? 'tarefas.mudarStatus.cascataVpn' : 'tarefas.mudarStatus.cascata';
+  for (const pedaco of String(t(modelo, { n: itens.length })).split(/(\{chamados\})/)) {
     if (!pedaco) continue;
     if (pedaco === '{chamados}') partes.push(...chamados);
     else partes.push({ texto: pedaco });

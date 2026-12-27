@@ -1,4 +1,4 @@
-import { useMemo, useReducer, useState } from 'react';
+import { useCallback, useMemo, useReducer, useState } from 'react';
 import {
   ArrowDownToLine,
   ArrowUpFromLine,
@@ -8,13 +8,11 @@ import {
   Loader2,
   MapPin,
   Network,
-  Plus,
   ShieldCheck,
 } from 'lucide-react';
 import { toast } from 'sonner';
 import { PageContainer, PageHeader } from '@/components/layout/page-header';
 import { ChipsInput } from '@/components/forms/chips-input';
-import { mergeTokens, resolvedorDeNomes } from '@/components/forms/chips';
 import { FormField, FormSection, InlineError } from '@/components/forms/form-layout';
 import { fieldIds, focusField } from '@/components/forms/field-utils';
 import { AjudaDoComentario } from '@/components/forms/ajuda-do-comentario';
@@ -22,7 +20,6 @@ import { InterfaceSelect } from '@/components/forms/interface-select';
 import { splitAlias } from '@/lib/interfaces';
 import { LocalidadeSelect } from '@/components/forms/localidade-select';
 import { SubmitBar } from '@/components/forms/submit-bar';
-import { Button } from '@/components/ui/button';
 import { Input } from '@/components/ui/input';
 import { Label } from '@/components/ui/label';
 import { Switch } from '@/components/ui/switch';
@@ -46,8 +43,8 @@ import { natDoPayload, situacaoDoNat, vipsComInterfaceErrada } from '@/lib/nat';
 import { cn } from '@/lib/utils';
 import { faltasDosPerfis, idDoPerfil, PERFIS_INICIAL, perfisDoPayload, situacaoDosPerfis } from '@/lib/perfis';
 import { ID_NAT_POOL, NatSecao } from './nat-secao';
-import { NovoObjetoPainel } from './novo-objeto-painel';
-import { contextoDoCampo, resultadoDoPainel, selecionarNoCampo } from './novo-objeto';
+import { useCamposDoInventario } from './campos-do-inventario';
+import { resultadoDoPainel, selecionarNoCampo } from './novo-objeto';
 import { PerfisSecao } from './perfis-secao';
 
 const FORM_ID = 'form-regra';
@@ -196,48 +193,31 @@ export function EnviarRegraPage() {
   const situacaoNat = form.localidade ? situacaoDoNat(inventario.data) : null;
   const vipsValem = situacaoNat === 'ok';
 
-  // Sugestões e resolvedor de cada campo restrito (o que entra é o nome exato do inventário).
-  const sugestoes = useMemo(
-    () =>
-      Object.fromEntries(
-        CAMPOS.map(({ chave, campo }) => [
-          chave,
-          sugestoesDoCampo(objetos.data, campo).filter((o) => vipsValem || !o.vip),
-        ])
-      ),
-    [objetos.data, vipsValem]
-  );
+  // Campos restritos ao inventário e o painel Novo objeto (T1 fase 3).
+  const aceitar = useCallback((o) => vipsValem || !o.vip, [vipsValem]);
   const pools = useMemo(() => sugestoesDoCampo(objetos.data, CAMPO_POOL.campo), [objetos.data]);
-  const resolvers = useMemo(
-    () =>
-      Object.fromEntries(
-        Object.entries(sugestoes).map(([chave, lista]) => [chave, resolvedorDeNomes(lista.map((o) => o.nome))])
-      ),
-    [sugestoes]
-  );
-
-  // Chips + texto ainda pendente no campo, dividido por vírgula (corrige B15); só o que existe no inventário.
-  const merged = useMemo(
-    () =>
-      Object.fromEntries(
-        CAMPOS.map(({ chave }) => [
-          chave,
-          mergeTokens(form[chave], form[`${chave}Text`], { resolve: resolvers[chave] }),
-        ])
-      ),
-    [form, resolvers]
-  );
-  const lists = useMemo(
-    () => Object.fromEntries(Object.entries(merged).map(([chave, m]) => [chave, m.value])),
-    [merged]
-  );
-  // Texto que não existe no inventário (só depois de carregar os objetos), por id do campo.
-  const rejeitados = Object.fromEntries(
-    CAMPOS.filter(({ chave }) => !objetos.loading && merged[chave].rejected.length).map(({ chave, id }) => [
-      id,
-      merged[chave].rejected,
-    ])
-  );
+  const onObjetoCriado = (contexto, enviado) => {
+    const { cabe, outroCampo } = resultadoDoPainel(contexto, enviado);
+    if (cabe) dispatch({ type: 'adicionarObjeto', chave: contexto.chave, nome: enviado.nome });
+    const numero = enviado.resposta?.numero;
+    toast.success(
+      numero ? t('formularios.novoObjeto.enviadoNumero', { numero }) : t('formularios.novoObjeto.enviado'),
+      {
+        description: cabe
+          ? `${t(`formularios.objeto.titulos.${enviado.formType}`)} ${enviado.nome}`
+          : t(`formularios.novoObjeto.naoCabe.${outroCampo}`),
+      }
+    );
+  };
+  const { lists, rejeitados, restrito, comNovoObjeto, pedirAbaixo, painel } = useCamposDoInventario({
+    campos: CAMPOS,
+    form,
+    set,
+    objetos,
+    aceitar,
+    tela: 'regra',
+    onCriado: onObjetoCriado,
+  });
 
   // VIPs escolhidos no destino (023): a interface de cada um tem que servir para a origem, conferida na hora (também
   // quando a origem muda depois).
@@ -293,95 +273,6 @@ export function EnviarRegraPage() {
     ? t(`formularios.regra.nomeRepetido.${nome.motivo === 'chamado' ? 'chamado' : 'firewall'}`)
     : errorFor('regra-nome', t('formularios.regra.informeNome'));
 
-  /**
-   * Painel Novo objeto (T1 fase 3): `contexto` do campo que abriu (tipo sugerido, nome da pesquisa, quem abriu) e uma
-   * `chave` nova a cada abertura (o formulário do painel recomeça; o da regra não muda).
-   */
-  const [painel, setPainel] = useState(null);
-  const abrirPainel = (cfgCampo, texto, opener) =>
-    setPainel((p) => ({
-      aberto: true,
-      chave: (p?.chave ?? 0) + 1,
-      contexto: { ...contextoDoCampo(cfgCampo, texto), opener },
-    }));
-  const fecharPainel = () => setPainel((p) => (p ? { ...p, aberto: false } : p));
-  const onObjetoCriado = (enviado) => {
-    const { contexto } = painel;
-    const { cabe, outroCampo } = resultadoDoPainel(contexto, enviado);
-    if (cabe) dispatch({ type: 'adicionarObjeto', chave: contexto.chave, nome: enviado.nome });
-    const numero = enviado.resposta?.numero;
-    toast.success(
-      numero ? t('formularios.novoObjeto.enviadoNumero', { numero }) : t('formularios.novoObjeto.enviado'),
-      {
-        description: cabe
-          ? `${t(`formularios.objeto.titulos.${enviado.formType}`)} ${enviado.nome}`
-          : t(`formularios.novoObjeto.naoCabe.${outroCampo}`),
-      }
-    );
-  };
-
-  /** Botão que abre o painel (a mensagem "Objeto não encontrado" e o aviso abaixo do campo). */
-  const botaoAbrirPainel = (cfgCampo, texto) => (
-    <button
-      type="button"
-      onClick={(e) => abrirPainel(cfgCampo, texto, e.currentTarget)}
-      className="inline-flex items-center gap-1 rounded-sm font-medium text-primary underline-offset-4 outline-none hover:underline focus-visible:ring-[3px] focus-visible:ring-ring/50"
-    >
-      <Plus className="size-3.5" aria-hidden="true" />
-      {t('formularios.regra.abrirNovoObjeto')}
-    </button>
-  );
-  /** Conteúdo da lista quando a pesquisa não acha nada. */
-  function conteudoNaoEncontrado(cfgCampo, texto) {
-    if (!cfgCampo.pedir) return t('formularios.regra.naoEncontradoInventario');
-    return (
-      <div className="grid gap-2">
-        <p>{t('formularios.regra.objetoNaoEncontrado')}</p>
-        {botaoAbrirPainel(cfgCampo, texto)}
-      </div>
-    );
-  }
-  const naoEncontrado = (cfgCampo) => (texto) => conteudoNaoEncontrado(cfgCampo, texto);
-  /** Abaixo do campo (alcançável pelo teclado): o pedido do objeto quando sobrou texto que não existe. */
-  const pedirAbaixo = (cfgCampo) =>
-    cfgCampo.pedir && rejeitados[cfgCampo.id] ? (
-      <p className="text-xs text-muted-foreground">
-        {t('formularios.regra.solicitarCriacao')} {botaoAbrirPainel(cfgCampo, form[`${cfgCampo.chave}Text`])}
-      </p>
-    ) : null;
-  /** ChipsInput com o botão Novo objeto ao lado (endereços de origem e destino, serviço). */
-  const comNovoObjeto = (cfgCampo, chips) => (
-    <div className="flex min-w-0 items-start gap-2">
-      <div className="min-w-0 flex-1">{chips}</div>
-      <Button
-        type="button"
-        variant="outline"
-        className="h-10 shrink-0 gap-1.5 px-3"
-        disabled={semLocalidade}
-        onClick={(e) => abrirPainel(cfgCampo, form[`${cfgCampo.chave}Text`], e.currentTarget)}
-        aria-label={t('formularios.regra.novoObjetoAria', {
-          campo: t(`formularios.regra.campoNovoObjeto.${cfgCampo.chave}`),
-        })}
-      >
-        <Plus aria-hidden="true" />
-        <span className="hidden sm:inline">{t('formularios.regra.novoObjeto')}</span>
-      </Button>
-    </div>
-  );
-  /** Props comuns dos ChipsInput restritos. */
-  const restrito = (cfg) => ({
-    id: cfg.id,
-    value: form[cfg.chave],
-    onChange: set(cfg.chave),
-    inputValue: form[`${cfg.chave}Text`],
-    onInputValueChange: set(`${cfg.chave}Text`),
-    suggestions: sugestoes[cfg.chave],
-    allowFreeText: false,
-    loading: objetosLoading,
-    disabled: semLocalidade,
-    emptyText: t('formularios.regra.inventarioVazio'),
-    notFound: naoEncontrado(cfg),
-  });
   const cfg = Object.fromEntries(CAMPOS.map((c) => [c.chave, c]));
 
   const summary = [
@@ -470,6 +361,10 @@ export function EnviarRegraPage() {
     }
   };
 
+  /** T2: interface escolhida que é o túnel de um chamado aberto: a regra nasce bloqueada (o selo já aparece nela). */
+  const ajudaDaInterface = (nome) =>
+    interfaces.data.find((i) => i.nome === nome)?.pendente ? t('formularios.pendente.dica') : undefined;
+
   const ifPlaceholder = t(
     semLocalidade ? 'formularios.regra.escolhaLocalidadePrimeiro' : 'formularios.seletores.interface'
   );
@@ -533,6 +428,7 @@ export function EnviarRegraPage() {
                   id="regra-if-origem"
                   label={t('formularios.regra.interface')}
                   required
+                  help={ajudaDaInterface(form.interfaceOrigem)}
                   error={errorFor('regra-if-origem', t('formularios.regra.escolhaIfOrigem'))}
                 >
                   <InterfaceSelect
@@ -545,7 +441,10 @@ export function EnviarRegraPage() {
                     value={form.interfaceOrigem}
                     onChange={set('interfaceOrigem')}
                     invalid={missingIds.has('regra-if-origem') && showErrors}
-                    aria-describedby={fieldIds('regra-if-origem', { error: errorFor('regra-if-origem', true) })}
+                    aria-describedby={fieldIds('regra-if-origem', {
+                      help: ajudaDaInterface(form.interfaceOrigem),
+                      error: errorFor('regra-if-origem', true),
+                    })}
                   />
                 </FormField>
                 <FormField
@@ -612,6 +511,7 @@ export function EnviarRegraPage() {
                   id="regra-if-destino"
                   label={t('formularios.regra.interface')}
                   required
+                  help={ajudaDaInterface(form.interfaceDestino)}
                   error={errorFor('regra-if-destino', t('formularios.regra.escolhaIfDestino'))}
                 >
                   <InterfaceSelect
@@ -624,7 +524,10 @@ export function EnviarRegraPage() {
                     value={form.interfaceDestino}
                     onChange={set('interfaceDestino')}
                     invalid={missingIds.has('regra-if-destino') && showErrors}
-                    aria-describedby={fieldIds('regra-if-destino', { error: errorFor('regra-if-destino', true) })}
+                    aria-describedby={fieldIds('regra-if-destino', {
+                      help: ajudaDaInterface(form.interfaceDestino),
+                      error: errorFor('regra-if-destino', true),
+                    })}
                   />
                 </FormField>
                 <FormField
@@ -865,16 +768,7 @@ export function EnviarRegraPage() {
         />
       </form>
       {/* T1 fase 3: Novo objeto sem sair da regra. Fora do <form> da regra: o submit do painel subiria pelo portal até o onSubmit da regra. */}
-      {painel && (
-        <NovoObjetoPainel
-          key={painel.chave}
-          aberto={painel.aberto}
-          contexto={painel.contexto}
-          localidade={form.localidade}
-          onCriado={onObjetoCriado}
-          onFechar={fecharPainel}
-        />
-      )}
+      {painel}
     </>
   );
 }

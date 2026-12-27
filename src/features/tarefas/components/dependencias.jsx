@@ -43,9 +43,9 @@ export function PartesDaFrase({ partes }) {
  * 021: no diálogo de cancelar (Administradora e Admin do cliente), quem será cancelado junto: "Os chamados #11 e #12
  * dependem deste objeto e também serão cancelados.". Nada se a cascata está vazia (chamados de regra, por exemplo).
  */
-export function AvisoDeCascata({ cascata, id }) {
+export function AvisoDeCascata({ cascata, id, tipo }) {
   const { t, locale } = useI18n();
-  const partes = partesDaCascata(cascata, t, locale);
+  const partes = partesDaCascata(cascata, t, locale, tipo);
   if (!partes.length) return null;
   return (
     <p

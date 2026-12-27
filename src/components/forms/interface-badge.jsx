@@ -1,5 +1,5 @@
 import { useState } from 'react';
-import { Layers, Waypoints } from 'lucide-react';
+import { Layers, LockKeyhole, Waypoints } from 'lucide-react';
 import { Badge } from '@/components/ui/badge';
 import { Tooltip, TooltipContent, TooltipTrigger } from '@/components/ui/tooltip';
 import { useI18n } from '@/i18n';
@@ -15,10 +15,15 @@ const ESTILO = {
     Icone: Waypoints,
     className: 'border-primary/30 bg-primary/10 text-primary',
   },
+  vpn: {
+    Icone: LockKeyhole,
+    className: 'border-teal-500/40 bg-teal-500/10 text-teal-800 dark:text-teal-300',
+  },
 };
 
 /**
- * Selo de zona (`config system zone`) ou de zona SD-WAN (T0) ao lado do nome da interface. Interface comum: nada.
+ * Selo de zona (`config system zone`), de zona SD-WAN (T0) ou de túnel de VPN (024) ao lado do nome da interface.
+ * Interface comum: nada.
  * Passar o mouse, focar ou tocar mostra os membros ("Zona SD-WAN: wan1, wan2"). Usado na seção Interfaces da localidade
  * e (fase 2) no seletor de interface do formulário de regra.
  */

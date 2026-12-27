@@ -94,6 +94,8 @@ export function useAtualizarStatus() {
       });
       // Cancelar apaga do inventário o objeto criado pela tarefa (B14).
       if (status === 'cancelado') queryClient.invalidateQueries({ queryKey: chaves.objetos(uuid) });
+      // T2: o túnel de um chamado de VPN sai (cancelado) ou muda o selo Pendente (concluído, reaberto).
+      if (mexeEmDependentes) queryClient.invalidateQueries({ queryKey: chaves.interfaces(uuid) });
     },
   });
 }
@@ -224,6 +226,9 @@ export function useCriarObjeto() {
               objetoDoChamado({
                 formType: payload.formType,
                 nome,
+                ip: payload.ip,
+                masc: payload.masc,
+                membros: payload.membros,
                 macs: payload.macs,
                 vip: payload.vip,
                 ippool: payload.ippool,
@@ -250,6 +255,46 @@ export function useCriarObjeto() {
         queryClient.invalidateQueries({ queryKey: chaves.objetos(uuid, payload.localidade) });
         queryClient.invalidateQueries({ queryKey: chaves.interfaces(uuid, payload.localidade) });
         queryClient.invalidateQueries({ queryKey: chaves.inventario(uuid, payload.localidade) });
+      }
+    },
+  });
+}
+
+/**
+ * Pedido de VPN (T2). O túnel entra no inventário na abertura: aparece já na lista de interfaces em cache (com `pendente`),
+ * que também é invalidada, para a regra poder usá-lo na hora. mutateAsync(payload) → { message, taskId, numero, bloqueado,
+ * dependencias }.
+ */
+export function useCriarVpn() {
+  const { uuid } = useAuth();
+  const queryClient = useQueryClient();
+  const invalidarInventario = (localidade) => {
+    queryClient.invalidateQueries({ queryKey: chaves.interfaces(uuid, localidade) });
+    queryClient.invalidateQueries({ queryKey: chaves.objetos(uuid, localidade) });
+  };
+  return useMutation({
+    mutationFn: (payload) => api('tasks', 'createVpn', payload, { fallback: 'app.erros.enviarVpn' }),
+    onSuccess: (data, { localidade, nome }) => {
+      const pendente = { tarefaId: data?.taskId, numero: data?.numero ?? null, status: 'aberto' };
+      queryClient.setQueryData(chaves.interfaces(uuid, localidade), (lista) =>
+        Array.isArray(lista) && !lista.some((i) => i.nome === nome)
+          ? [...lista, { nome, tipo: 'vpn', membros: [], pendente }]
+          : lista
+      );
+      invalidarInventario(localidade);
+      queryClient.invalidateQueries({ queryKey: chaves.tarefas(uuid) });
+      // Pedir de novo uma VPN cancelada religa os chamados que esperavam por ela, como nos objetos.
+      queryClient.invalidateQueries({ queryKey: chaves.tarefa(uuid) });
+      queryClient.invalidateQueries({ queryKey: chaves.conversa(uuid) });
+      queryClient.invalidateQueries({ queryKey: chaves.nomes(uuid) });
+    },
+    onError: (err, { localidade }) => {
+      invalidarRedeSe404(queryClient, uuid, err);
+      if (err.code === 'nome_duplicado') queryClient.invalidateQueries({ queryKey: chaves.nomes(uuid) });
+      // Recusada pelo inventário (`campos`): o que está em cache pode estar velho.
+      if (err.code === 'inventario_desatualizado' || err.campos) {
+        queryClient.invalidateQueries({ queryKey: chaves.inventario(uuid, localidade) });
+        invalidarInventario(localidade);
       }
     },
   });

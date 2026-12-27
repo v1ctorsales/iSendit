@@ -1,0 +1,589 @@
+// Vitest Snapshot v1, https://vitest.dev/guide/snapshot.html
+
+exports[`buildVpnScript > GCM 1`] = `
+"config vpn ipsec phase1-interface
+    edit "VPN-SP"
+    set interface "wan1"
+    set ike-version 2
+    set peertype any
+    set net-device disable
+    set proposal aes256gcm-prfsha384
+    set dhgrp 20
+    set remote-gw 198.51.100.20
+    set psksecret <PSK PENDENTE: copie o script pelo iSendIt>
+    set dpd on-idle
+    set keylife 28800
+    set comments "ISendIt#123"
+next
+end
+config vpn ipsec phase2-interface
+    edit "VPN-SP_P2"
+    set phase1name "VPN-SP"
+    set proposal aes256gcm
+    set pfs enable
+    set dhgrp 21
+    set auto-negotiate enable
+    set keylifeseconds 3600
+    set comments "ISendIt#123"
+next
+end
+config router static
+    edit 0
+    set dst 10.20.0.0 255.255.255.0
+    set device "VPN-SP"
+    set comment "ISendIt#123"
+next
+    edit 0
+    set dst 10.20.0.0 255.255.255.0
+    set blackhole enable
+    set distance 254
+    set comment "ISendIt#123"
+next
+end
+config firewall policy
+    edit 0
+    set name "VPN-SP_OUT"
+    set srcintf "ZONA_LAN"
+    set dstintf "VPN-SP"
+    set srcaddr "REDE_LAN"
+    set dstaddr "REDE_FILIAL"
+    set action accept
+    set schedule "always"
+    set service "ALL"
+    set comments "ISendIt#123"
+next
+    edit 0
+    set name "VPN-SP_IN"
+    set srcintf "VPN-SP"
+    set dstintf "ZONA_LAN"
+    set srcaddr "REDE_FILIAL"
+    set dstaddr "REDE_LAN"
+    set action accept
+    set schedule "always"
+    set service "ALL"
+    set comments "ISendIt#123"
+next
+end"
+`;
+
+exports[`buildVpnScript > IKEv1, todos 1`] = `
+"config vpn ipsec phase1-interface
+    edit "VPN-SP"
+    set interface "wan1"
+    set ike-version 1
+    set mode main
+    set peertype any
+    set net-device disable
+    set proposal aes256-sha256
+    set dhgrp 14
+    set remote-gw 198.51.100.20
+    set psksecret <PSK PENDENTE: copie o script pelo iSendIt>
+    set dpd on-demand
+    set keylife 86400
+    set comments "ISendIt#123"
+next
+end
+config vpn ipsec phase2-interface
+    edit "VPN-SP_P2"
+    set phase1name "VPN-SP"
+    set proposal aes256-sha256
+    set pfs enable
+    set dhgrp 14
+    set auto-negotiate enable
+    set keylifeseconds 43200
+    set comments "ISendIt#123"
+next
+end
+config router static
+    edit 0
+    set dst 10.20.0.0 255.255.255.0
+    set device "VPN-SP"
+    set comment "ISendIt#123"
+next
+    edit 0
+    set dst 10.20.0.0 255.255.255.0
+    set blackhole enable
+    set distance 254
+    set comment "ISendIt#123"
+next
+end
+config firewall policy
+    edit 0
+    set name "VPN-SP_OUT"
+    set srcintf "ZONA_LAN"
+    set dstintf "VPN-SP"
+    set srcaddr "REDE_LAN"
+    set dstaddr "REDE_FILIAL"
+    set action accept
+    set schedule "always"
+    set service "ALL"
+    set comments "ISendIt#123"
+next
+    edit 0
+    set name "VPN-SP_IN"
+    set srcintf "VPN-SP"
+    set dstintf "ZONA_LAN"
+    set srcaddr "REDE_FILIAL"
+    set dstaddr "REDE_LAN"
+    set action accept
+    set schedule "always"
+    set service "ALL"
+    set comments "ISendIt#123"
+next
+end"
+`;
+
+exports[`buildVpnScript > PFS desligado 1`] = `
+"config vpn ipsec phase1-interface
+    edit "VPN-SP"
+    set interface "wan1"
+    set ike-version 2
+    set peertype any
+    set net-device disable
+    set proposal aes256-sha256
+    set dhgrp 14
+    set remote-gw 198.51.100.20
+    set psksecret <PSK PENDENTE: copie o script pelo iSendIt>
+    set dpd on-idle
+    set keylife 86400
+    set comments "ISendIt#123"
+next
+end
+config vpn ipsec phase2-interface
+    edit "VPN-SP_P2"
+    set phase1name "VPN-SP"
+    set proposal aes128-sha256
+    set pfs disable
+    set auto-negotiate enable
+    set keylifeseconds 43200
+    set comments "ISendIt#123"
+next
+end
+config router static
+    edit 0
+    set dst 10.20.0.0 255.255.255.0
+    set device "VPN-SP"
+    set comment "ISendIt#123"
+next
+    edit 0
+    set dst 10.20.0.0 255.255.255.0
+    set blackhole enable
+    set distance 254
+    set comment "ISendIt#123"
+next
+end
+config firewall policy
+    edit 0
+    set name "VPN-SP_OUT"
+    set srcintf "ZONA_LAN"
+    set dstintf "VPN-SP"
+    set srcaddr "REDE_LAN"
+    set dstaddr "REDE_FILIAL"
+    set action accept
+    set schedule "always"
+    set service "ALL"
+    set comments "ISendIt#123"
+next
+    edit 0
+    set name "VPN-SP_IN"
+    set srcintf "VPN-SP"
+    set dstintf "ZONA_LAN"
+    set srcaddr "REDE_FILIAL"
+    set dstaddr "REDE_LAN"
+    set action accept
+    set schedule "always"
+    set service "ALL"
+    set comments "ISendIt#123"
+next
+end"
+`;
+
+exports[`buildVpnScript > escape no comentário e nos nomes 1`] = `
+"config vpn ipsec phase1-interface
+    edit "VPN-SP"
+    set interface "wan1"
+    set ike-version 2
+    set peertype any
+    set net-device disable
+    set proposal aes256-sha256
+    set dhgrp 14
+    set remote-gw 198.51.100.20
+    set psksecret <PSK PENDENTE: copie o script pelo iSendIt>
+    set dpd on-idle
+    set keylife 86400
+    set comments "com \\"aspas\\" e \\\\barra | ISendIt#123"
+next
+end
+config vpn ipsec phase2-interface
+    edit "VPN-SP_P2"
+    set phase1name "VPN-SP"
+    set proposal aes256-sha256
+    set pfs enable
+    set dhgrp 14
+    set auto-negotiate enable
+    set keylifeseconds 43200
+    set comments "ISendIt#123"
+next
+end
+config router static
+    edit 0
+    set dst 10.20.0.0 255.255.255.0
+    set device "VPN-SP"
+    set comment "ISendIt#123"
+next
+    edit 0
+    set dst 10.20.0.0 255.255.255.0
+    set blackhole enable
+    set distance 254
+    set comment "ISendIt#123"
+next
+end
+config firewall policy
+    edit 0
+    set name "VPN-SP_OUT"
+    set srcintf "ZONA_LAN"
+    set dstintf "VPN-SP"
+    set srcaddr "LAN \\"A\\""
+    set dstaddr "REDE_FILIAL"
+    set action accept
+    set schedule "always"
+    set service "ALL"
+    set comments "ISendIt#123"
+next
+    edit 0
+    set name "VPN-SP_IN"
+    set srcintf "VPN-SP"
+    set dstintf "ZONA_LAN"
+    set srcaddr "REDE_FILIAL"
+    set dstaddr "LAN \\"A\\""
+    set action accept
+    set schedule "always"
+    set service "ALL"
+    set comments "ISendIt#123"
+next
+end"
+`;
+
+exports[`buildVpnScript > padrão 1`] = `
+"config vpn ipsec phase1-interface
+    edit "VPN-SP"
+    set interface "wan1"
+    set ike-version 2
+    set peertype any
+    set net-device disable
+    set proposal aes256-sha256
+    set dhgrp 14
+    set remote-gw 198.51.100.20
+    set psksecret <PSK PENDENTE: copie o script pelo iSendIt>
+    set dpd on-idle
+    set keylife 86400
+    set comments "Matriz e filial SP | ISendIt#123"
+next
+end
+config vpn ipsec phase2-interface
+    edit "VPN-SP_P2"
+    set phase1name "VPN-SP"
+    set proposal aes256-sha256
+    set pfs enable
+    set dhgrp 14
+    set auto-negotiate enable
+    set keylifeseconds 43200
+    set comments "ISendIt#123"
+next
+end
+config router static
+    edit 0
+    set dst 10.20.0.0 255.255.255.0
+    set device "VPN-SP"
+    set comment "ISendIt#123"
+next
+    edit 0
+    set dst 10.20.0.0 255.255.255.0
+    set blackhole enable
+    set distance 254
+    set comment "ISendIt#123"
+next
+end
+config firewall policy
+    edit 0
+    set name "VPN-SP_OUT"
+    set srcintf "ZONA_LAN"
+    set dstintf "VPN-SP"
+    set srcaddr "REDE_LAN"
+    set dstaddr "REDE_FILIAL"
+    set action accept
+    set schedule "always"
+    set service "ALL"
+    set comments "ISendIt#123"
+next
+    edit 0
+    set name "VPN-SP_IN"
+    set srcintf "VPN-SP"
+    set dstintf "ZONA_LAN"
+    set srcaddr "REDE_FILIAL"
+    set dstaddr "REDE_LAN"
+    set action accept
+    set schedule "always"
+    set service "ALL"
+    set comments "ISendIt#123"
+next
+end"
+`;
+
+exports[`buildVpnScript > seletores específicos, IKEv1 1`] = `
+"config vpn ipsec phase1-interface
+    edit "VPN-SP"
+    set interface "wan1"
+    set ike-version 1
+    set mode main
+    set peertype any
+    set net-device disable
+    set proposal aes256-sha256
+    set dhgrp 14
+    set remote-gw 198.51.100.20
+    set psksecret <PSK PENDENTE: copie o script pelo iSendIt>
+    set dpd on-idle
+    set keylife 86400
+    set comments "ISendIt#123"
+next
+end
+config vpn ipsec phase2-interface
+    edit "VPN-SP_P2"
+    set phase1name "VPN-SP"
+    set proposal aes256-sha256
+    set pfs enable
+    set dhgrp 14
+    set auto-negotiate enable
+    set keylifeseconds 43200
+    set src-subnet 10.10.0.0 255.255.255.0
+    set dst-subnet 10.20.0.0 255.255.255.0
+    set comments "ISendIt#123"
+next
+end
+config router static
+    edit 0
+    set dst 10.20.0.0 255.255.255.0
+    set device "VPN-SP"
+    set comment "ISendIt#123"
+next
+    edit 0
+    set dst 10.20.0.0 255.255.255.0
+    set blackhole enable
+    set distance 254
+    set comment "ISendIt#123"
+next
+end
+config firewall policy
+    edit 0
+    set name "VPN-SP_OUT"
+    set srcintf "ZONA_LAN"
+    set dstintf "VPN-SP"
+    set srcaddr "REDE_LAN"
+    set dstaddr "REDE_FILIAL"
+    set action accept
+    set schedule "always"
+    set service "ALL"
+    set comments "ISendIt#123"
+next
+    edit 0
+    set name "VPN-SP_IN"
+    set srcintf "VPN-SP"
+    set dstintf "ZONA_LAN"
+    set srcaddr "REDE_FILIAL"
+    set dstaddr "REDE_LAN"
+    set action accept
+    set schedule "always"
+    set service "ALL"
+    set comments "ISendIt#123"
+next
+end"
+`;
+
+exports[`buildVpnScript > seletores específicos, IKEv2 1`] = `
+"config vpn ipsec phase1-interface
+    edit "VPN-SP"
+    set interface "wan1"
+    set ike-version 2
+    set peertype any
+    set net-device disable
+    set proposal aes256-sha256
+    set dhgrp 14
+    set remote-gw 198.51.100.20
+    set psksecret <PSK PENDENTE: copie o script pelo iSendIt>
+    set dpd on-idle
+    set keylife 86400
+    set comments "ISendIt#123"
+next
+end
+config vpn ipsec phase2-interface
+    edit "VPN-SP_P2"
+    set phase1name "VPN-SP"
+    set proposal aes256-sha256
+    set pfs enable
+    set dhgrp 14
+    set auto-negotiate enable
+    set keylifeseconds 43200
+    set src-addr-type name
+    set dst-addr-type name
+    set src-name "REDE_LAN"
+    set dst-name "REDE_FILIAL"
+    set comments "ISendIt#123"
+next
+end
+config router static
+    edit 0
+    set dst 10.20.0.0 255.255.255.0
+    set device "VPN-SP"
+    set comment "ISendIt#123"
+next
+    edit 0
+    set dst 10.20.0.0 255.255.255.0
+    set blackhole enable
+    set distance 254
+    set comment "ISendIt#123"
+next
+end
+config firewall policy
+    edit 0
+    set name "VPN-SP_OUT"
+    set srcintf "ZONA_LAN"
+    set dstintf "VPN-SP"
+    set srcaddr "REDE_LAN"
+    set dstaddr "REDE_FILIAL"
+    set action accept
+    set schedule "always"
+    set service "ALL"
+    set comments "ISendIt#123"
+next
+    edit 0
+    set name "VPN-SP_IN"
+    set srcintf "VPN-SP"
+    set dstintf "ZONA_LAN"
+    set srcaddr "REDE_FILIAL"
+    set dstaddr "REDE_LAN"
+    set action accept
+    set schedule "always"
+    set service "ALL"
+    set comments "ISendIt#123"
+next
+end"
+`;
+
+exports[`buildVpnScript > sem regras 1`] = `
+"config vpn ipsec phase1-interface
+    edit "VPN-SP"
+    set interface "wan1"
+    set ike-version 2
+    set peertype any
+    set net-device disable
+    set proposal aes256-sha256
+    set dhgrp 14
+    set remote-gw 198.51.100.20
+    set psksecret <PSK PENDENTE: copie o script pelo iSendIt>
+    set dpd on-idle
+    set keylife 86400
+    set comments "ISendIt#123"
+next
+end
+config vpn ipsec phase2-interface
+    edit "VPN-SP_P2"
+    set phase1name "VPN-SP"
+    set proposal aes256-sha256
+    set pfs enable
+    set dhgrp 14
+    set auto-negotiate enable
+    set keylifeseconds 43200
+    set comments "ISendIt#123"
+next
+end
+config router static
+    edit 0
+    set dst 10.20.0.0 255.255.255.0
+    set device "VPN-SP"
+    set comment "ISendIt#123"
+next
+    edit 0
+    set dst 10.20.0.0 255.255.255.0
+    set blackhole enable
+    set distance 254
+    set comment "ISendIt#123"
+next
+end"
+`;
+
+exports[`buildVpnScript > várias redes e serviços, grupo expandido 1`] = `
+"config vpn ipsec phase1-interface
+    edit "VPN-SP"
+    set interface "wan1"
+    set ike-version 2
+    set peertype any
+    set net-device disable
+    set proposal aes256-sha256
+    set dhgrp 14
+    set remote-gw 198.51.100.20
+    set psksecret <PSK PENDENTE: copie o script pelo iSendIt>
+    set dpd on-idle
+    set keylife 86400
+    set comments "ISendIt#123"
+next
+end
+config vpn ipsec phase2-interface
+    edit "VPN-SP_P2"
+    set phase1name "VPN-SP"
+    set proposal aes256-sha256
+    set pfs enable
+    set dhgrp 14
+    set auto-negotiate enable
+    set keylifeseconds 43200
+    set comments "ISendIt#123"
+next
+end
+config router static
+    edit 0
+    set dst 10.20.0.0 255.255.255.0
+    set device "VPN-SP"
+    set comment "ISendIt#123"
+next
+    edit 0
+    set dst 10.20.0.0 255.255.255.0
+    set blackhole enable
+    set distance 254
+    set comment "ISendIt#123"
+next
+    edit 0
+    set dst 172.16.0.0 255.240.0.0
+    set device "VPN-SP"
+    set comment "ISendIt#123"
+next
+    edit 0
+    set dst 172.16.0.0 255.240.0.0
+    set blackhole enable
+    set distance 254
+    set comment "ISendIt#123"
+next
+end
+config firewall policy
+    edit 0
+    set name "VPN-SP_OUT"
+    set srcintf "ZONA_LAN"
+    set dstintf "VPN-SP"
+    set srcaddr "REDE_LAN" "REDE_DMZ"
+    set dstaddr "GRP_FILIAL"
+    set action accept
+    set schedule "always"
+    set service "HTTPS" "SSH"
+    set comments "ISendIt#123"
+next
+    edit 0
+    set name "VPN-SP_IN"
+    set srcintf "VPN-SP"
+    set dstintf "ZONA_LAN"
+    set srcaddr "GRP_FILIAL"
+    set dstaddr "REDE_LAN" "REDE_DMZ"
+    set action accept
+    set schedule "always"
+    set service "HTTPS" "SSH"
+    set comments "ISendIt#123"
+next
+end"
+`;

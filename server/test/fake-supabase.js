@@ -31,6 +31,7 @@ const UNICOS = {
  * proprietário sempre admin. Devolve o código do erro do Postgres ou null.
  */
 function violacao(tabela, nova, todas) {
+  if (tabela === 'interfaces') return violacaoDeInterface(nova, todas);
   if (tabela !== 'usuarios') return null;
   if (!String(nova.email ?? '').startsWith('enc:v')) return '23514';
   if (!['admin', 'analista'].includes(nova.perfil ?? 'analista')) return '23514';
@@ -41,14 +42,40 @@ function violacao(tabela, nova, todas) {
   return null;
 }
 
+const TIPOS_DE_INTERFACE = ['interface', 'zona', 'sdwan', 'vpn'];
+const cifradoOuVazio = (v) => v == null || v === '' || String(v).startsWith('enc:v');
+
+/** 024: CHECKs de tipo, origem e valor cifrado, e o único parcial dos túneis de chamado (sem diferenciar maiúsculas). */
+function violacaoDeInterface(nova, todas) {
+  if (!TIPOS_DE_INTERFACE.includes(nova.tipo) || !['import', 'tarefa'].includes(nova.origem)) return '23514';
+  if (![nova.membros, nova.detalhes].every(cifradoOuVazio)) return '23514';
+  const igual = (i) =>
+    i !== nova &&
+    i.origem === 'tarefa' &&
+    i.empresa === nova.empresa &&
+    i.localidade === nova.localidade &&
+    i.nome.toLowerCase() === nova.nome.toLowerCase();
+  return nova.origem === 'tarefa' && todas.some(igual) ? '23505' : null;
+}
+
+/** 024: cancelar tira do inventário tudo o que o chamado criou, os objetos e o túnel, na empresa dona. */
+function removerDoInventario(banco, tarefa) {
+  const dona = String(tarefa.empresa_destino_uuid);
+  for (const tabela of ['objetos', 'interfaces']) {
+    banco.tabelas[tabela] = (banco.tabelas[tabela] ?? []).filter(
+      (x) => !(x.origem === 'tarefa' && x.tarefa_id === tarefa.id && x.empresa === dona)
+    );
+  }
+}
+
 /** Coluna gerada `objetos.espaco` (016): calculada da categoria, também nas linhas semeadas sem ela. */
 const valorDaColuna = (tabela, linha, coluna) =>
   tabela === 'objetos' && coluna === 'espaco' ? espacoDe(linha.categoria) : linha[coluna];
 
-/** Valores padrão das colunas novas da 016 (objetos.categoria, interfaces.tipo/membros). */
+/** Valores padrão das colunas novas da 016 (objetos.categoria, interfaces.tipo/membros) e da 024 (interfaces). */
 const PADROES = {
   objetos: { categoria: 'endereco' },
-  interfaces: { tipo: 'interface', membros: null },
+  interfaces: { tipo: 'interface', membros: null, detalhes: null, origem: 'import', tarefa_id: null },
 };
 
 /** Valores padrão das colunas de usuarios (012). */
@@ -92,6 +119,9 @@ function cascata(banco) {
     const tarefas = new Set((t.tasks ?? []).map((x) => x.id));
     t.tarefa_dependencias = t.tarefa_dependencias.filter((d) => tarefas.has(d.tarefa_id));
   }
+  // 024: interfaces.tarefa_id → tasks.id on delete set null.
+  const chamados = new Set((t.tasks ?? []).map((x) => x.id));
+  for (const i of t.interfaces ?? []) if (i.tarefa_id != null && !chamados.has(i.tarefa_id)) i.tarefa_id = null;
   // 012: usuarios.empresa_uuid → empresas.uuid on delete cascade; autor_usuario e convidado_por → set null.
   if (t.usuarios) {
     t.usuarios = t.usuarios.filter((u) => empresas.has(u.empresa_uuid));
@@ -817,6 +847,19 @@ const FUNCOES = {
     return r;
   },
 
+  /**
+   * 024: a importar_config_nat + `detalhes` das zonas SD-WAN e `vpn_nomes` (cifrados). O túnel de um chamado ainda não
+   * concluído fica, a não ser que o arquivo já o traga (sem o alias e sem diferenciar maiúsculas).
+   */
+  importar_config_vpn(banco, args) {
+    if (!cifradoOuVazio(args.p_vpn_nomes)) return erroSql('23514');
+    const r = FUNCOES.importar_config_nat(banco, { ...args, vpn: true });
+    if (r.error) return r;
+    const { p_empresa: e, p_localidade: loc } = args;
+    banco.tabelas.localidades.find((l) => l.empresa === e && l.nome === loc).vpn_nomes = args.p_vpn_nomes || null;
+    return r;
+  },
+
   /** 011: status + evento (+ remoção dos objetos ao cancelar) numa transação. */
   mudar_status_tarefa(banco, args) {
     return FUNCOES.mudar_status_chamado(banco, { ...args, p_papel: 'pai' });
@@ -880,12 +923,7 @@ const FUNCOES = {
         status_novo: status,
         ...quem,
       });
-      if (status === 'cancelado' && tarefa.empresa_destino_uuid) {
-        const dona = String(tarefa.empresa_destino_uuid);
-        banco.tabelas.objetos = (banco.tabelas.objetos ?? []).filter(
-          (o) => !(o.origem === 'tarefa' && o.tarefa_id === tarefa.id && o.empresa === dona)
-        );
-      }
+      if (status === 'cancelado' && tarefa.empresa_destino_uuid) removerDoInventario(banco, tarefa);
       const quemEvento = { autor_papel: papel, autor_uuid: e, automatico: true, ...quem };
       // 018: concluído → desbloqueia quem ficou sem dependência pendente.
       if (status === 'concluido') {
@@ -914,12 +952,7 @@ const FUNCOES = {
           if (!STATUS_ABERTOS.includes(dep.status)) continue;
           const statusAnterior = dep.status;
           dep.status = 'cancelado';
-          if (dep.empresa_destino_uuid) {
-            const donaDep = String(dep.empresa_destino_uuid);
-            banco.tabelas.objetos = (banco.tabelas.objetos ?? []).filter(
-              (o) => !(o.origem === 'tarefa' && o.tarefa_id === dep.id && o.empresa === donaDep)
-            );
-          }
+          if (dep.empresa_destino_uuid) removerDoInventario(banco, dep);
           const ev = inserirEvento(banco, {
             tarefa_id: dep.id,
             tipo: 'dependencia',
@@ -997,7 +1030,7 @@ const FUNCOES = {
       return erroSql('IS422');
     }
     // CHECKs de valor cifrado (os da 010/016/017 que valem para as colunas que o servidor grava).
-    for (const c of ['script', 'autor', 'perfis', 'protocolo', 'nat_info']) {
+    for (const c of ['script', 'autor', 'perfis', 'protocolo', 'nat_info', 'vpn_info']) {
       if (linha[c] != null && linha[c] !== '' && !String(linha[c]).startsWith('enc:v')) return erroSql('23514');
     }
     // 020: o número reservado antes do script (reservar_numero_chamado). Tem que ser > 0 e já reservado pela empresa
@@ -1029,6 +1062,15 @@ const FUNCOES = {
       const r = banco
         .from('objetos')
         .insert([{ ...objeto, localidade: linha.localidade, empresa: e, origem: 'tarefa', tarefa_id: tarefa.id }])
+        .executar();
+      if (r.error) return { data: null, error: r.error };
+    }
+    // 024: o túnel do chamado de VPN entra no inventário na mesma transação (23505 se já há outro pedido com o nome).
+    if (linha.type === 'vpn') {
+      const tunel = { nome: linha.nome, localidade: linha.localidade, empresa: e, tipo: 'vpn', origem: 'tarefa' };
+      const r = banco
+        .from('interfaces')
+        .insert([{ ...tunel, tarefa_id: tarefa.id }])
         .executar();
       if (r.error) return { data: null, error: r.error };
     }
@@ -1525,20 +1567,27 @@ const FUNCOES = {
 /** Corpo de importar_config_t0 (016) e importar_config_t1 (017, com `t1`: grava também `ngfw_modo`). */
 function importarT0OuT1(banco, args) {
   const t = banco.tabelas;
-  const { p_empresa: e, p_localidade: loc, p_interfaces, p_objetos, p_regras_nomes, p_ngfw_modo, t1 } = args;
+  const { p_empresa: e, p_localidade: loc, p_interfaces, p_objetos, p_regras_nomes, p_ngfw_modo, t1, vpn } = args;
   if (banco.falharImport) return erroSql('XX000');
   const localidade = (t.localidades ?? []).find((l) => l.empresa === e && l.nome === loc);
   if (!localidade) return erroSql('IS404');
-  const cifradoOuVazio = (v) => v == null || v === '' || String(v).startsWith('enc:v');
-  if (!cifradoOuVazio(p_regras_nomes) || p_interfaces.some((i) => !cifradoOuVazio(i.membros))) {
-    return erroSql('23514');
-  }
+  const interfaceInvalida = (i) =>
+    ![i.membros, i.detalhes].every(cifradoOuVazio) || !TIPOS_DE_INTERFACE.includes(i.tipo || 'interface');
+  if (!cifradoOuVazio(p_regras_nomes) || p_interfaces.some(interfaceInvalida)) return erroSql('23514');
   if (p_objetos.some((o) => o.categoria && !CATEGORIAS.includes(o.categoria))) return erroSql('23514');
   const daLocalidade = (x) => x.empresa === e && x.localidade === loc;
   const tarefaAberta = (o) =>
     o.origem === 'tarefa' && (t.tasks ?? []).some((tk) => tk.id === o.tarefa_id && STATUS_ABERTOS.includes(tk.status));
 
-  t.interfaces = (t.interfaces ?? []).filter((i) => !daLocalidade(i));
+  const comparavel = (nome) =>
+    nome
+      .replace(/\s*\(alias:.*\)$/, '')
+      .trim()
+      .toLowerCase();
+  const noArquivo = new Set(p_interfaces.filter((i) => i.nome).map((i) => comparavel(i.nome)));
+  t.interfaces = (t.interfaces ?? []).filter(
+    (i) => !daLocalidade(i) || (vpn && tarefaAberta(i) && !noArquivo.has(i.nome.trim().toLowerCase()))
+  );
   t.objetos = (t.objetos ?? []).filter((o) => !daLocalidade(o) || tarefaAberta(o));
 
   const vistosIf = new Set();
@@ -1550,6 +1599,9 @@ function importarT0OuT1(banco, args) {
       nome: i.nome,
       tipo: i.tipo || 'interface',
       membros: i.membros || null,
+      detalhes: i.detalhes || null,
+      origem: 'import',
+      tarefa_id: null,
       localidade: loc,
       empresa: e,
     });

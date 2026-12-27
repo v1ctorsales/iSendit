@@ -8,6 +8,7 @@ import {
   CircleX,
   Flame,
   Hourglass,
+  LockKeyhole,
   RefreshCw,
 } from 'lucide-react';
 
@@ -84,8 +85,9 @@ const COR_REGRA = 'text-[#d9480f] dark:text-[#ff8a50]';
 const COR_OBJETO = 'text-[#1c7ed6] dark:text-[#5cb8ff]';
 const COR_SERVICO = 'text-[#0c8599] dark:text-[#3bc9db]';
 const COR_NAT = 'text-[#6741d9] dark:text-[#b197fc]';
+const COR_VPN = 'text-[#087f5b] dark:text-[#38d9a9]';
 
-/** Tipos gravados em tasks.type (T0 fase 3: `mac`, `servico` e `grupoServico`; 023: `vip` e `ippool`). */
+/** Tipos gravados em tasks.type (T0 fase 3: `mac`, `servico` e `grupoServico`; 023: `vip` e `ippool`; 024: `vpn`). */
 export const TIPOS = {
   regrafw: { value: 'regrafw', chave: 'tarefas.tipos.regrafw', icon: Flame, cor: COR_REGRA },
   ip: { value: 'ip', chave: 'tarefas.tipos.ip', icon: Box, cor: COR_OBJETO },
@@ -96,6 +98,7 @@ export const TIPOS = {
   grupoServico: { value: 'grupoServico', chave: 'tarefas.tipos.grupoServico', icon: Cable, cor: COR_SERVICO },
   vip: { value: 'vip', chave: 'tarefas.tipos.vip', icon: ArrowRightLeft, cor: COR_NAT },
   ippool: { value: 'ippool', chave: 'tarefas.tipos.ippool', icon: ArrowRightLeft, cor: COR_NAT },
+  vpn: { value: 'vpn', chave: 'tarefas.tipos.vpn', icon: LockKeyhole, cor: COR_VPN },
 };
 
 /** Tipo desconhecido: mostra o valor gravado como está (ou "Desconhecido"). */

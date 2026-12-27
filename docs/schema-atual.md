@@ -503,3 +503,17 @@ Roteiro em `docs/deploy-nat.md`. Compatível com o código no ar.
 - `tasks_type_check`: + `vip`, `ippool` (NOT VALID, como antes).
 - Funções: `importar_config_nat` (a `importar_config_t1` + `p_central_nat` e o espaço dos VIPs) e `criar_chamado` recriada (grava
   `nat_info`; a religação conhece VIP e IP pool). A `importar_config_t1` continua.
+
+## Migration 024 `vpn` (pendente: rodar antes do teste e do deploy da T2)
+
+Roteiro em `docs/deploy-t2.md`. Compatível com o código no ar. Vale para as 4 fases da T2.
+
+- `interfaces`: `tipo` aceita `vpn`; `origem` (`import` | `tarefa`, padrão `import`); `tarefa_id` (FK `tasks`, `on delete set null`);
+  `detalhes` text null, **cifrado**, só nas zonas SD-WAN. Único parcial `(empresa, localidade, lower(nome))` com `origem = 'tarefa'`.
+- `localidades.vpn_nomes`: text null, **cifrado** (null = ainda não importada desde a T2).
+- `tasks.vpn_info`: text null, **cifrado**; `tasks_type_check`: + `vpn`. Nenhuma coluna guarda a chave pré-compartilhada
+  (`tasks.script` tem a linha pendente). JSON de `vpn_info`: `{ v, wan: { interface, zona, ip }, peer, interfaceLocal, servicos,
+  gerarRegras, redesLocais, redesRemotas, cidrLocais, cidrRemotas, ike, dpd, seletores, fase1, fase2 }`.
+- Funções: `importar_config_vpn` (a `importar_config_nat` + `p_vpn_nomes`, `detalhes` e os túneis de chamados abertos mantidos);
+  `criar_chamado` recriada (grava `vpn_info` e, em `vpn`, o túnel em `interfaces`; 23505 se repetido); `mudar_status_chamado`
+  recriada (cancelar também tira o túnel, inclusive dos cancelados em cascata).

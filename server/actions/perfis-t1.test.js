@@ -176,7 +176,7 @@ describe('importação T1: perfis e modo NGFW', () => {
       settingsPresente: true,
       contagem: { gruposPerfis: 2, perfisSsl: 3, perfisAv: 3, perfisWeb: 2, perfisDns: 2, perfisApp: 2, perfisIps: 2 },
     });
-    expect(db().log.filter((l) => l.rpc === 'importar_config_nat')).not.toHaveLength(0);
+    expect(db().log.filter((l) => l.rpc === 'importar_config_vpn')).not.toHaveLength(0);
     // Nenhum nome de perfil na resposta: só números.
     expect(JSON.stringify(r.body)).not.toMatch(/APP_BLOQUEIO|PG_PADRAO|SSL_CUSTOM/);
   });

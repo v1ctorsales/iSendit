@@ -933,7 +933,7 @@ describe('localidades: renomear, excluir e importar numa transação (B7, B12)',
     expect(r).toMatchObject({ status: 409, body: { code: 'duplicado' } });
   });
 
-  it('import chama importar_config_nat uma vez e mantém só os objetos de tarefas abertas', async () => {
+  it('import chama importar_config_vpn uma vez e mantém só os objetos de tarefas abertas', async () => {
     const aberta = await chamar(tasks, {
       body: {
         type: 'createObjeto',
@@ -975,7 +975,7 @@ describe('localidades: renomear, excluir e importar numa transação (B7, B12)',
       status: 200,
       body: { contagem: { gruposEndereco: 1 }, objetosDeTarefaMantidos: 1 },
     });
-    expect(db().log.filter((l) => l.rpc === 'importar_config_nat')).toHaveLength(1);
+    expect(db().log.filter((l) => l.rpc === 'importar_config_vpn')).toHaveLength(1);
     expect(db().log.filter((l) => ['importar_config', 'importar_config_cifrado'].includes(l.rpc))).toEqual([]);
     // Fora a função: só a leitura dos objetos legados da localidade e a cifragem do único legado (SRV_A, id 30).
     expect(

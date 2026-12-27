@@ -4,9 +4,10 @@ import { cifrarLinha, decifrarLinhas, garantirObjetosCifrados } from '../campos-
 import { conferirImpressoes } from '../cripto.js';
 import { empresaDona } from '../empresa.js';
 import { HttpError } from '../http.js';
-import { CATEGORIAS, CATEGORIAS_DE_PERFIL } from '../fortios/inventario.js';
+import { CATEGORIAS, CATEGORIAS_DE_PERFIL, lerDetalhes } from '../fortios/inventario.js';
 import { CATEGORIAS_DE_NAT, descricaoDeNat, natParaResposta } from '../fortios/nat.js';
 import { parseFortigateConfig } from '../fortios/parser.js';
+import { cleanAlias } from '../fortios/script.js';
 import { m } from '../i18n.js';
 import { falhaNoBanco, supabase } from '../supabase.js';
 import { chave, texto } from '../validar.js';
@@ -195,7 +196,7 @@ export const localidadesActions = {
       const [loc, servicos, perfis] = await Promise.all([
         supabase
           .from('localidades')
-          .select('importado_em, regras_nomes, ngfw_modo, central_nat')
+          .select('importado_em, regras_nomes, ngfw_modo, central_nat, vpn_nomes')
           .eq('empresa', empresa)
           .eq('nome', input.localidade)
           .maybeSingle(),
@@ -215,6 +216,8 @@ export const localidadesActions = {
         temPerfis: (perfis.count ?? 0) > 0,
         // NAT (023): true | false | null (null = ainda não importada com os comandos novos).
         centralNat: loc.data.central_nat ?? null,
+        // VPN (024): a importação sempre grava a lista (cifrada, mesmo vazia); null = importada antes da T2.
+        vpnImportada: loc.data.vpn_nomes != null,
       };
     },
   },
@@ -231,9 +234,8 @@ export const localidadesActions = {
       }
 
       // O conteúdo do arquivo nunca vai para log nem para o banco: só o que o parser devolve (sem credenciais).
-      const { interfaces, objetos, regras, contagem, ngfwModo, settingsPresente, centralNat } = parseFortigateConfig(
-        input.conteudo
-      );
+      const { interfaces, objetos, regras, vpnNomes, contagem, ngfwModo, settingsPresente, centralNat } =
+        parseFortigateConfig(input.conteudo);
       if (interfaces.length === 0 && objetos.length === 0 && regras.length === 0) {
         throw new HttpError(400, 'rede.nadaParaImportar', 'vazio');
       }
@@ -254,21 +256,27 @@ export const localidadesActions = {
         });
         return { nome, nome_hash, tipo, info, categoria };
       });
-      // Zona → membros (o arquivo não é guardado: a relação fica gravada aqui), cifrado como JSON.
+      // Zona → membros (o arquivo não é guardado: a relação fica gravada aqui) e, no SD-WAN, os detalhes de cada WAN
+      // (024), cifrados como JSON. Interface comum e túnel: os dois null.
       const interfacesParaGravar = interfaces.map((i) => ({
         nome: i.nome,
         tipo: i.tipo,
-        membros:
-          i.tipo === 'interface' ? null : cifrarLinha('interfaces', { membros: JSON.stringify(i.membros) }).membros,
+        ...cifrarLinha('interfaces', {
+          membros: ['zona', 'sdwan'].includes(i.tipo) ? JSON.stringify(i.membros) : null,
+          detalhes: i.tipo === 'sdwan' ? JSON.stringify(i.detalhes) : null,
+        }),
       }));
       const regrasNomes = regras.length
         ? cifrarLinha('localidades', { regras_nomes: JSON.stringify(regras) }).regras_nomes
         : null;
+      // Sempre preenchido, `[]` inclusive: é o que diz que a localidade foi importada pela T2 (null = antes dela).
+      const vpnCifrados = cifrarLinha('localidades', { vpn_nomes: JSON.stringify(vpnNomes) }).vpn_nomes;
 
-      // Uma ida ao banco, numa transação (B12; importar_config_nat desde o NAT, 023): se algo falhar, nada muda. A função
-      // confere que a localidade é desta empresa (404 se não: S3) e mantém os objetos de tarefas ainda abertas (B14).
+      // Uma ida ao banco, numa transação (B12; importar_config_vpn desde a T2, 024): se algo falhar, nada muda. A função
+      // confere que a localidade é desta empresa (404 se não: S3) e mantém os objetos e túneis de tarefas ainda abertas
+      // (B14; o túnel que já veio no arquivo é trocado pelo do firewall).
       const total = await rpc(
-        'importar_config_nat',
+        'importar_config_vpn',
         {
           p_empresa: sessao.sub,
           p_localidade: input.localidade,
@@ -278,6 +286,7 @@ export const localidadesActions = {
           // T1: sem `config system settings` no arquivo (ou sem a linha), o padrão do FortiOS (profile-based).
           p_ngfw_modo: ngfwModo,
           p_central_nat: centralNat,
+          p_vpn_nomes: vpnCifrados,
         },
         'Erro ao importar o config'
       );
@@ -301,6 +310,34 @@ export const localidadesActions = {
 /* Interfaces                                                          */
 /* ------------------------------------------------------------------ */
 
+/** Nome para comparar com um túnel de chamado: sem o alias, os espaços das pontas e a caixa (o índice único da 024). */
+const nomeDeTunel = (nome) => cleanAlias(nome).toLowerCase();
+
+/** Túneis pedidos num chamado de VPN (`origem = 'tarefa'`, 024) nesta localidade. */
+async function tuneisDeChamado(empresa, localidade) {
+  const { data, error } = await supabase
+    .from('interfaces')
+    .select('id, nome, origem, tarefa_id')
+    .eq('empresa', empresa)
+    .eq('localidade', localidade)
+    .eq('origem', 'tarefa');
+  if (error) throw falhaNoBanco('Erro ao consultar os túneis de chamado', error);
+  return data ?? [];
+}
+
+/** 409 se a interface `nome` é o túnel de um chamado ainda não concluído: ele muda pelo chamado, não pela lista. */
+async function recusarTunelPendente(sessao, tuneis, nome) {
+  const pendentes = await chamadosPendentes(
+    sessao,
+    tuneis.filter((i) => i.nome === nome)
+  );
+  const [pendente] = pendentes.values();
+  if (!pendente) return;
+  throw new HttpError(409, 'rede.interfaceDeChamado', 'interface_de_chamado', {
+    numero: pendente.numero ?? pendente.tarefaId,
+  });
+}
+
 export const interfacesActions = {
   list: {
     papeis: ['pai', 'filha'],
@@ -311,17 +348,25 @@ export const interfacesActions = {
       await exigirLocalidade(sessao, input.localidade);
       const { data, error } = await supabase
         .from('interfaces')
-        .select('id, nome, tipo, membros')
+        .select('id, nome, tipo, membros, detalhes, origem, tarefa_id')
         .eq('localidade', input.localidade)
         .eq('empresa', empresaDona(sessao))
         .order('id', { ascending: true });
       if (error) throw falhaNoBanco('Erro ao buscar interfaces', error);
-      // membros cifrado (016): zona e zona SD-WAN com a lista; interface comum, [].
-      return decifrarLinhas('interfaces', data).map((i) => ({
-        nome: i.nome,
-        tipo: i.tipo ?? 'interface',
-        membros: lerLista(i.membros),
-      }));
+      const pendentes = await chamadosPendentes(sessao, data);
+      // membros cifrado (016): zona e zona SD-WAN com a lista; interface comum e túnel, []. 024: `detalhes` só nas zonas
+      // SD-WAN e `pendente` só no túnel de chamado ainda não concluído.
+      return decifrarLinhas('interfaces', data).map((i) => {
+        const detalhes = i.tipo === 'sdwan' ? lerDetalhes(i.detalhes) : null;
+        const pendente = i.origem === 'tarefa' ? pendentes.get(Number(i.tarefa_id)) : undefined;
+        return {
+          nome: i.nome,
+          tipo: i.tipo ?? 'interface',
+          membros: lerLista(i.membros),
+          ...(detalhes ? { detalhes } : {}),
+          ...(pendente ? { pendente } : {}),
+        };
+      });
     },
   },
 
@@ -331,7 +376,11 @@ export const interfacesActions = {
     run: async ({ input, sessao, t }) => {
       const empresa = sessao.sub;
       const { nome, localidade } = input;
-      if (await contar('interfaces', { empresa, localidade, nome })) {
+      const [repetida, tuneis] = await Promise.all([
+        contar('interfaces', { empresa, localidade, nome }),
+        tuneisDeChamado(empresa, localidade),
+      ]);
+      if (repetida || tuneis.some((i) => nomeDeTunel(i.nome) === nomeDeTunel(nome))) {
         throw new HttpError(409, 'rede.interfaceDuplicada', 'duplicado');
       }
       const { error } = await supabase.from('interfaces').insert([{ nome, localidade, empresa }]);
@@ -346,7 +395,12 @@ export const interfacesActions = {
     run: async ({ input, sessao, t }) => {
       const empresa = sessao.sub;
       const { localidade, oldName, newName } = input;
-      if (await contar('interfaces', { empresa, localidade, nome: newName })) {
+      const [repetida, tuneis] = await Promise.all([
+        contar('interfaces', { empresa, localidade, nome: newName }),
+        tuneisDeChamado(empresa, localidade),
+      ]);
+      await recusarTunelPendente(sessao, tuneis, oldName);
+      if (repetida || tuneis.some((i) => i.nome !== oldName && nomeDeTunel(i.nome) === nomeDeTunel(newName))) {
         throw new HttpError(409, 'rede.interfaceDuplicada', 'duplicado');
       }
       const { data, error } = await supabase
@@ -366,6 +420,7 @@ export const interfacesActions = {
     papeis: ['pai'],
     schema: z.object({ localidade: nomeLocalidade(), nome: nomeInterface() }),
     run: async ({ input, sessao, t }) => {
+      await recusarTunelPendente(sessao, await tuneisDeChamado(sessao.sub, input.localidade), input.nome);
       const { error } = await supabase
         .from('interfaces')
         .delete()
@@ -381,7 +436,7 @@ export const interfacesActions = {
 /* ------------------------------------------------------------------ */
 
 /**
- * T1 fase 3: chamados ainda não concluídos dos objetos pedidos pelo iSendIt (`origem = 'tarefa'`), para o selo
+ * T1 fase 3: chamados ainda não concluídos dos objetos (e, 024, dos túneis) pedidos pelo iSendIt (`origem = 'tarefa'`), para o selo
  * "Pendente – chamado #N". Uma consulta para a lista inteira (sem N+1), só número e status (nada cifrado), e só chamados
  * da empresa dona (o objeto é dela; o filtro é defesa a mais). Map tarefaId → { tarefaId, numero, status }.
  */

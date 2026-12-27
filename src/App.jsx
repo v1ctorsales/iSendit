@@ -19,6 +19,7 @@ import {
   PrecosPage,
   PublicLayout,
   ResetPW,
+  VpnPage,
 } from './router';
 import { useAuth } from './contexts/AuthContext';
 import { ProtectedRoute, PublicOnlyRoute } from './components/auth/protected-route';
@@ -101,6 +102,7 @@ function App() {
           >
             <Route path="/firewall" element={<ProtectedRoute role="filha">{page(<FirewallPage />)}</ProtectedRoute>} />
             <Route path="/objetos" element={<ProtectedRoute role="filha">{page(<ObjetosPage />)}</ProtectedRoute>} />
+            <Route path="/vpn" element={<ProtectedRoute role="filha">{page(<VpnPage />)}</ProtectedRoute>} />
             <Route path="/tarefas" element={page(<EnviosPage />)} />
             <Route path="/configuracoes" element={page(<ConfiguracoesPage />)} />
             <Route path="/ajuda" element={page(<AjudaPage />)} />

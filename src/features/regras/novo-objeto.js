@@ -22,20 +22,34 @@ export const contextoDoCampo = (cfg, texto) => ({
 /**
  * Resultado do envio pelo painel: o objeto (como entra no inventário), se ele cabe no campo que abriu o painel e, se não,
  * em que campo da regra ele pode ser escolhido ('endereco' | 'enderecoOrigem' (MAC) | 'servico' | 'enderecoDestino' (VIP)
- * | 'ippool').
+ * | 'ippool'). `objetos` (só a VPN precisa): o inventário, para os membros de um grupo de endereços.
  */
-export function resultadoDoPainel(contexto, { formType, nome, macs, vip, ippool, resposta }) {
+export function resultadoDoPainel(contexto, enviado, objetos = []) {
+  const { formType, nome, ip, masc, membros, macs, vip, ippool, resposta } = enviado;
   const objeto = objetoDoChamado({
     formType,
     nome,
+    ip,
+    masc,
+    membros,
     macs,
     vip,
     ippool,
     taskId: resposta?.taskId,
     numero: resposta?.numero,
   });
-  const cabe = cabeNoCampo(objeto, contexto.campo);
+  const cabe = cabeNoCampo(objeto, contexto.campo, objetos);
   return { objeto, cabe, outroCampo: cabe ? null : campoDoObjeto(formType, categoriaDe(objeto)) };
+}
+
+/**
+ * Por que o objeto pedido pelo painel não cabe no campo da VPN (T2): `soServicos` (campo Serviços) ou, nas redes, o tipo do
+ * objeto; `ip` só não cabe quando é `0.0.0.0/0`.
+ */
+export function motivoNaoCabeNaVpn(contexto, formType) {
+  if (contexto.campo === 'servico') return 'soServicos';
+  if (['servico', 'grupoServico'].includes(formType)) return 'servico';
+  return { ip: 'internet', addressGroup: 'grupo' }[formType] ?? formType;
 }
 
 /** Campo da regra em que um objeto pode ser escolhido (texto do aviso "não cabe"). */

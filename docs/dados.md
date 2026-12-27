@@ -34,6 +34,7 @@ constraint/índice único vem com a consulta que confere os dados antes.
 | 021 | `021_cancelamento_cascata.sql` | auditoria, fase 2: função `dependentes_em_cascata` (CTE recursiva), `mudar_status_chamado` recriada (cancelar cancela em cascata os dependentes não concluídos, evento `cancelada_cascata`; retorno `cancelados_em_cascata`), CHECK de `tarefa_mensagens.evento` com `cancelada_cascata` | **pendente**: logo antes do deploy da auditoria (`docs/deploy-auditoria.md`) |
 | 022 | `022_seguranca.sql` | segurança: `tentativas_acesso`, `eventos_seguranca`, `usuario_mfa_codigos`, `usuarios.mfa_*` e 6 funções (limite de tentativas, atividade recente, duas etapas) | aplicada (27/12/2026), antes do deploy (`docs/deploy-seguranca.md`) |
 | 023 | `023_nat.sql` | NAT: categorias `vip`, `grupo_vip` e `ippool` em `objetos` (`espaco` recriada), `localidades.central_nat`, `tasks.nat_info` (cifrado), tipos `vip`/`ippool`, função `importar_config_nat`, `criar_chamado` recriada | **pendente**: antes do teste e do deploy (`docs/deploy-nat.md`) |
+| 024 | `024_vpn.sql` | VPN (T2): `interfaces` com `vpn`, `origem`, `tarefa_id` e `detalhes` (cifrado), `localidades.vpn_nomes` e `tasks.vpn_info` (cifrados), tipo `vpn`, função `importar_config_vpn`, `criar_chamado` e `mudar_status_chamado` recriadas | **pendente**: depois da 023, antes do teste e do deploy (`docs/deploy-t2.md`) |
 
 Depois do deploy: `supabase/sql/pos-deploy-rls.sql` (liga o RLS sem policies) e, conferida a 008 no ar,
 `supabase/sql/pos-deploy-localidades-filhas.sql` (apaga a tabela `localidades_filhas`, irreversível). Depois do backfill da
@@ -144,7 +145,7 @@ em `categoria`; o `nome_hash` é por espaço de nomes e o único é `(empresa, l
 | `localidades` update (`atualizar_localidade`) | R (confere a Filha) | U(localidade, se o nome muda) | U (nome, `filha_uuid`) | U (se o nome muda) | U (se o nome muda) |
 | `localidades` rename (`renomear_localidade`) | | U(localidade) | U | U | U |
 | `localidades` delete (`excluir_localidade`) | | | D | D | D |
-| `localidades` import (`importar_config_nat`, 023; antes `importar_config_t1`) | | R | R, U (`regras_nomes`, `importado_em`, `ngfw_modo`, `central_nat`) | D, W | D, W |
+| `localidades` import (`importar_config_vpn`, 024; antes `importar_config_nat`) | | R | R, U (`regras_nomes`, `importado_em`, `ngfw_modo`, `central_nat`, `vpn_nomes`) | D, W | D, W |
 | `interfaces` list, create, rename, delete | | | (Filha: R `filha_uuid = sub`) | R, W, U, D | |
 | `objetos` list | | | (Filha: R `filha_uuid = sub`) | | R |
 | `tasks` createRegra / createObjeto | | | (R `filha_uuid = sub` antes de gravar) | | |

@@ -23,15 +23,20 @@ import { espacoDe, NGFW_MODOS, NGFW_PADRAO, SECOES_DE_PERFIL } from './inventari
  * em AV e Web Filter, `proxy` se `set feature-set proxy`, senão `flow`.
  * NAT (023): firewall vip, vipgrp e ippool (`info` em JSON, server/fortios/nat.js; o `show` omite os padrões, que são
  * completados aqui) e o `central-nat` de system settings.
+ * VPN (024): só os NOMES de phase1 e phase2 (`nomesDeVpn`), os túneis (`set type tunnel` em system interface) e, nas zonas
+ * SD-WAN, o alias e o IP estático de cada membro.
  *
  * SEGURANÇA: de `user local` e `user group` só `type` e `member` são lidos (lista de permissão). Senhas (`passwd`),
  * tokens, e-mails, telefones e qualquer outro campo nunca chegam ao retorno, e o texto original não fica em nenhuma
- * propriedade. Nada do arquivo vai para log.
+ * propriedade. Nada do arquivo vai para log. Das seções de VPN, nenhum `set` é lido (`psksecret`, `psksecret-remote` e todo
+ * o resto): só as linhas `edit`.
  *
  * Retorno:
- * - `interfaces`: [{ nome, tipo: 'interface' | 'zona' | 'sdwan', membros }]: zonas comuns, zonas SD-WAN e depois as
- *   interfaces (com " (alias: X)" no nome quando houver). Membros de zona comum ou SD-WAN não entram como interface.
- *   Sem nomes repetidos (vale o primeiro).
+ * - `interfaces`: [{ nome, tipo: 'interface' | 'zona' | 'sdwan' | 'vpn', membros }]: zonas comuns, zonas SD-WAN e depois as
+ *   interfaces e os túneis (com " (alias: X)" no nome quando houver). Membros de zona comum ou SD-WAN não entram como
+ *   interface. Sem nomes repetidos (vale o primeiro). As zonas SD-WAN têm também
+ *   `detalhes`: { "<membro>": { alias, ip, tunel } }.
+ * - `vpnNomes`: nomes de phase1 e phase2 numa lista só, sem repetição (a saída do grep não distingue um do outro).
  * - `objetos`: [{ nome, categoria, info }], únicos por espaço de nomes (`espacoDe`; vale o primeiro).
  * - `regras`: nomes de regras de firewall (sem repetição exata).
  * - `zonas`: só as zonas comuns (informativo).
@@ -54,16 +59,26 @@ export function parseFortigateConfig(texto) {
     for (const m of membros) membrosDeZona.add(m);
   }
 
+  const interfacesDoArquivo = itensDaSecao(linhas, 'config system interface');
+
   // 2. SD-WAN (só com `set status enable` no nível da seção): zona → membros. Sem `set zone`, virtual-wan-link.
   const sdwan = lerSdwan(linhas);
-  for (const z of sdwan.zonas) for (const m of z.membros) membrosDeZona.add(m);
+  const wans = new Map(interfacesDoArquivo.map(({ nome, sets }) => [nome, detalheDaWan(sets)]));
+  for (const z of sdwan.zonas) {
+    for (const m of z.membros) membrosDeZona.add(m);
+    z.detalhes = Object.fromEntries(z.membros.map((m) => [m, wans.get(m) ?? detalheDaWan([])]));
+  }
 
-  // 3. Interfaces, com o alias como sufixo do nome.
+  // 3. Interfaces e túneis (inclusive os que o FortiOS cria, como ssl.root), com o alias como sufixo do nome.
   const interfaces = [];
-  for (const { nome, sets } of itensDaSecao(linhas, 'config system interface')) {
+  for (const { nome, sets } of interfacesDoArquivo) {
     if (membrosDeZona.has(nome)) continue;
     const alias = valores(sets, 'alias')[0];
-    interfaces.push({ nome: alias ? `${nome} (alias: ${alias})` : nome, tipo: 'interface', membros: [] });
+    interfaces.push({
+      nome: alias ? `${nome} (alias: ${alias})` : nome,
+      tipo: ehTunel(sets) ? 'vpn' : 'interface',
+      membros: [],
+    });
   }
 
   const objetos = [...enderecos(linhas), ...servicos(linhas), ...usuarios(linhas), ...perfis(linhas), ...nat(linhas)];
@@ -71,6 +86,7 @@ export function parseFortigateConfig(texto) {
   const unicosObjetos = unicos(objetos, (o) => `${espacoDe(o.categoria)}:${o.nome}`);
   const todasInterfaces = unicos([...zonas, ...sdwan.zonas, ...interfaces], (i) => i.nome);
   const regras = nomesDeRegras(linhas);
+  const vpnNomes = nomesDeVpn(linhas);
 
   const porCategoria = (c) => unicosObjetos.filter((o) => o.categoria === c).length;
   const porTipo = (tipo) => todasInterfaces.filter((i) => i.tipo === tipo).length;
@@ -79,6 +95,7 @@ export function parseFortigateConfig(texto) {
     interfaces: todasInterfaces,
     objetos: unicosObjetos,
     regras,
+    vpnNomes,
     zonas: unicos(
       zonas.map((z) => z.nome),
       (z) => z
@@ -89,6 +106,7 @@ export function parseFortigateConfig(texto) {
     centralNat,
     contagem: {
       interfaces: porTipo('interface'),
+      tuneis: porTipo('vpn'),
       zonas: porTipo('zona'),
       sdwan: porTipo('sdwan'),
       enderecos: porCategoria('endereco'),
@@ -108,6 +126,7 @@ export function parseFortigateConfig(texto) {
       vips: porCategoria('vip'),
       gruposVip: porCategoria('grupo_vip'),
       ippools: porCategoria('ippool'),
+      nomesVpn: vpnNomes.length,
     },
   };
 }
@@ -137,6 +156,19 @@ function lerSdwan(linhas) {
     habilitado,
     zonas: [...porZona].map(([nome, membros]) => ({ nome, tipo: 'sdwan', membros })),
   };
+}
+
+const ehTunel = (sets) => valores(sets, 'type')[0] === 'tunnel';
+
+/**
+ * Uma WAN do SD-WAN (024): `{ alias, ip, tunel }`. `ip` só no modo estático (o `show` omite a linha `set mode` nele) e
+ * diferente de 0.0.0.0. Sem os `set` (membro que não veio em system interface): tudo vazio.
+ */
+function detalheDaWan(sets) {
+  const modo = valores(sets, 'mode')[0] ?? 'static';
+  const ip = valores(sets, 'ip')[0];
+  const estatico = modo === 'static' && /^\d{1,3}(\.\d{1,3}){3}$/.test(ip ?? '') && ip !== '0.0.0.0';
+  return { alias: valores(sets, 'alias')[0] || null, ip: estatico ? ip : null, tunel: ehTunel(sets) };
 }
 
 /** firewall address (subnet, iprange, MAC, FQDN) e addrgrp. `info` guarda o valor como veio no config. */
@@ -317,6 +349,35 @@ function nomesDeRegras(linhas) {
   return unicos(nomes, (n) => n);
 }
 
+const SECOES_DE_VPN = ['config vpn ipsec phase1-interface', 'config vpn ipsec phase2-interface'];
+/** A linha inteira tem que ser `edit "<nome>"`: o grep também traz comentários e segredos cifrados que contêm "edit". */
+const EDIT_COM_ASPAS = /^edit\s+"((?:[^"\\]|\\.)+)"$/;
+
+/**
+ * Nomes de phase1 e phase2 (024). Dois formatos: as linhas `edit "NOME"` de profundidade zero (saída de
+ * `show vpn ipsec phase1-interface | grep edit`) ou a seção inteira (sem o grep), da qual só os `edit` de primeiro nível
+ * são lidos. Percorre as linhas direto, sem `lerBloco`: nenhum `set` dessas seções (psksecret) é separado nem guardado.
+ */
+function nomesDeVpn(linhas) {
+  const nomes = [];
+  let profundidade = 0;
+  let nivelDaSecao = null; // profundidade dos `edit` da seção de VPN aberta
+  for (const linha of linhas) {
+    const t = linha.trim();
+    if (t === 'end') {
+      if (profundidade === nivelDaSecao) nivelDaSecao = null;
+      if (profundidade > 0) profundidade--;
+    } else if (ehConfig(t)) {
+      profundidade++;
+      if (SECOES_DE_VPN.includes(t)) nivelDaSecao = profundidade;
+    } else if (profundidade === 0 || profundidade === nivelDaSecao) {
+      const nome = t.match(EDIT_COM_ASPAS)?.[1];
+      if (nome) nomes.push(nome.replace(/\\(.)/g, '$1'));
+    }
+  }
+  return unicos(nomes, (n) => n);
+}
+
 /* ------------------------------------------------------------------ */
 /* Leitura estrutural                                                  */
 /* ------------------------------------------------------------------ */
@@ -330,12 +391,26 @@ function normalizar(texto) {
     .replaceAll('\b', '');
 }
 
-/** Junta numa linha lógica as linhas físicas de uma string entre aspas que atravessa linhas. */
+/**
+ * Junta numa linha lógica as linhas físicas de uma string entre aspas que atravessa linhas. Só dentro de uma seção: fora
+ * dela, cada linha é solta (saída de grep, prompt), e uma aspa sem par não pode engolir as linhas seguintes (024: o grep
+ * traz só a primeira linha de um comentário de várias).
+ */
 function linhasLogicas(conteudo) {
   const saida = [];
   let atual = null;
   let dentroDeAspas = false;
+  let profundidade = 0;
   for (const linha of conteudo.split('\n')) {
+    if (!dentroDeAspas) {
+      const t = linha.trim();
+      if (ehConfig(t)) profundidade++;
+      else if (t === 'end' && profundidade > 0) profundidade--;
+      if (profundidade === 0) {
+        saida.push(linha);
+        continue;
+      }
+    }
     atual = atual === null ? linha : `${atual}\n${linha}`;
     dentroDeAspas = aspasAbertas(linha, dentroDeAspas);
     if (!dentroDeAspas) {

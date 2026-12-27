@@ -100,7 +100,10 @@ describe('importação T0 (016)', () => {
     expect(r.body).toMatchObject({
       success: true,
       contagem: {
-        interfaces: 2,
+        // 024: o ssl.root (set type tunnel) conta como túnel.
+        interfaces: 1,
+        tuneis: 1,
+        nomesVpn: 0,
         zonas: 1,
         sdwan: 2,
         enderecos: 7,
@@ -151,10 +154,10 @@ describe('importação T0 (016)', () => {
       ['virtual-wan-link', 'sdwan'],
       ['SDWAN-INET', 'sdwan'],
       ['port5 (alias: DMZ)', 'interface'],
-      ['ssl.root (alias: SSL VPN interface)', 'interface'],
+      ['ssl.root (alias: SSL VPN interface)', 'vpn'],
     ]);
     for (const i of ifs) {
-      if (i.tipo === 'interface') expect(i.membros).toBeNull();
+      if (['interface', 'vpn'].includes(i.tipo)) expect(i.membros).toBeNull();
       else expect(ehCifrado(i.membros)).toBe(true);
     }
     expect(JSON.parse(claro('interfaces', ifs[0]).membros)).toEqual(['port3', 'port4']);
@@ -295,10 +298,20 @@ describe('interfaces.list e objetos.list (016)', () => {
       expect(r.status).toBe(200);
       expect(r.body).toEqual([
         { nome: 'ZONA_LAN', tipo: 'zona', membros: ['port3', 'port4'] },
-        { nome: 'virtual-wan-link', tipo: 'sdwan', membros: ['port1'] },
-        { nome: 'SDWAN-INET', tipo: 'sdwan', membros: ['port2'] },
+        {
+          nome: 'virtual-wan-link',
+          tipo: 'sdwan',
+          membros: ['port1'],
+          detalhes: { port1: { alias: 'INTERNET_A', ip: '203.0.113.10', tunel: false } },
+        },
+        {
+          nome: 'SDWAN-INET',
+          tipo: 'sdwan',
+          membros: ['port2'],
+          detalhes: { port2: { alias: null, ip: null, tunel: false } },
+        },
         { nome: 'port5 (alias: DMZ)', tipo: 'interface', membros: [] },
-        { nome: 'ssl.root (alias: SSL VPN interface)', tipo: 'interface', membros: [] },
+        { nome: 'ssl.root (alias: SSL VPN interface)', tipo: 'vpn', membros: [] },
       ]);
     }
     expect((await listarInterfaces(token.filhaB)).body).toEqual([{ nome: 'port9', tipo: 'interface', membros: [] }]);
@@ -355,6 +368,7 @@ describe('localidades.inventarioStatus (016)', () => {
       ngfwModo: null,
       temPerfis: false,
       centralNat: null,
+      vpnImportada: false,
     });
     await importar(CONFIG_T0);
     for (const tk of [token.paiA, token.filhaA]) {
@@ -368,6 +382,7 @@ describe('localidades.inventarioStatus (016)', () => {
         ngfwModo: 'profile-based',
         temPerfis: false,
         centralNat: null,
+        vpnImportada: true,
       });
     }
     // Arquivo antigo (sem serviços nem nomes de regras): o aviso da fase 2.

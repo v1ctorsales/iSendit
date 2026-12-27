@@ -72,6 +72,11 @@ function ModoNgfw({ localidade }) {
       <span className="text-foreground">
         {t(`configuracoes.localidades.centralNat.${estadoDoCentralNat(data.centralNat)}`)}
       </span>
+      <br />
+      {t('configuracoes.localidades.vpns.rotulo')}{' '}
+      <span className="text-foreground">
+        {t(`configuracoes.localidades.vpns.${data.vpnImportada ? 'importadas' : 'reimportar'}`)}
+      </span>
     </p>
   );
 }

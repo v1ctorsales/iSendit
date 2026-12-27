@@ -1,0 +1,143 @@
+FW03 # config system console
+
+FW03 (console) # set output standard
+
+FW03 (console) # end
+
+FW03 # show system settings
+config system settings
+    set gui-dns-database enable
+end
+
+FW03 # show system zone
+config system zone
+    edit "ZONA_LAN"
+        set interface "port3" "port4"
+    next
+end
+
+FW03 # show system interface
+config system interface
+    edit "wan1"
+        set vdom "root"
+        set ip 203.0.113.2 255.255.255.248
+        set type physical
+        set alias "LINK_FIBRA"
+        set role wan
+    next
+    edit "wan2"
+        set vdom "root"
+        set mode dhcp
+        set ip 198.51.100.77 255.255.255.0
+        set type physical
+        set role wan
+    next
+    edit "port3"
+        set vdom "root"
+        set ip 10.10.0.1 255.255.255.0
+        set type physical
+    next
+    edit "port4"
+        set vdom "root"
+        set type physical
+    next
+    edit "port5"
+        set vdom "root"
+        set type physical
+        set alias "DMZ"
+    next
+    edit "VPN-FILIAL"
+        set vdom "root"
+        set type tunnel
+        set interface "wan1"
+        set alias "Filial SP"
+    next
+    edit "VPN-SDWAN"
+        set vdom "root"
+        set ip 10.255.0.1 255.255.255.255
+        set type tunnel
+        set interface "wan2"
+    next
+    edit "ssl.root"
+        set vdom "root"
+        set type tunnel
+    next
+end
+
+FW03 # show system sdwan
+config system sdwan
+    set status enable
+    config zone
+        edit "virtual-wan-link"
+        next
+        edit "SDWAN-VPN"
+        next
+    end
+    config members
+        edit 1
+            set interface "wan1"
+            set gateway 203.0.113.1
+        next
+        edit 2
+            set interface "wan2"
+        next
+        edit 3
+            set interface "VPN-SDWAN"
+            set zone "SDWAN-VPN"
+        next
+    end
+end
+
+FW03 # show firewall address
+config firewall address
+    edit "all"
+    next
+    edit "REDE_LAN"
+        set subnet 10.10.0.0 255.255.255.0
+    next
+end
+
+FW03 # show firewall addrgrp
+config firewall addrgrp
+end
+
+FW03 # show firewall vip
+config firewall vip
+end
+
+FW03 # show firewall vipgrp
+config firewall vipgrp
+end
+
+FW03 # show firewall ippool
+config firewall ippool
+end
+
+FW03 # show firewall service custom
+config firewall service custom
+    edit "HTTPS"
+        set tcp-portrange 443
+    next
+end
+
+FW03 # show firewall policy | grep "set name"
+        set name "LAN_PARA_INTERNET"
+
+FW03 # show vpn ipsec phase1-interface | grep edit
+    edit "VPN-FILIAL"
+        set comments "nao edit esta VPN sem avisar
+        set psksecret ENC c2VncmVkby1kYS1maWxpYWwtedit/T2Zpcm1lLW5vdA==
+    edit "VPN-SDWAN"
+    edit 1
+
+FW03 # show vpn ipsec phase2-interface | grep edit
+    edit "VPN-FILIAL"
+    edit "VPN-FILIAL_P2 \"edit\""
+        set comments "edit \"FALSO\" aqui"
+    edit SEM_ASPAS
+
+FW03 # config system console
+
+FW03 (console) # set output more
+
+FW03 (console) # end

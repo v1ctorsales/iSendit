@@ -10,8 +10,9 @@ exports[`parseFortigateConfig > saída completa 1`] = `
     "gruposServico": 0,
     "gruposUsuario": 0,
     "gruposVip": 0,
-    "interfaces": 4,
+    "interfaces": 3,
     "ippools": 0,
+    "nomesVpn": 0,
     "perfisApp": 0,
     "perfisAv": 0,
     "perfisDns": 0,
@@ -21,6 +22,7 @@ exports[`parseFortigateConfig > saída completa 1`] = `
     "regras": 0,
     "sdwan": 0,
     "servicos": 1,
+    "tuneis": 1,
     "usuarios": 0,
     "vips": 0,
     "zonas": 2,
@@ -59,7 +61,7 @@ exports[`parseFortigateConfig > saída completa 1`] = `
     {
       "membros": [],
       "nome": "ssl.root (alias: SSL VPN interface)",
-      "tipo": "interface",
+      "tipo": "vpn",
     },
   ],
   "ngfwModo": "profile-based",
@@ -121,6 +123,7 @@ exports[`parseFortigateConfig > saída completa 1`] = `
     "zonas": [],
   },
   "settingsPresente": false,
+  "vpnNomes": [],
   "zonas": [
     "ZONA_LAN",
     "ZONA_DMZ",
@@ -138,8 +141,9 @@ exports[`parseFortigateConfig: T0 (serviços, usuários, MAC, SD-WAN e nomes de 
     "gruposServico": 1,
     "gruposUsuario": 2,
     "gruposVip": 0,
-    "interfaces": 2,
+    "interfaces": 1,
     "ippools": 0,
+    "nomesVpn": 0,
     "perfisApp": 0,
     "perfisAv": 0,
     "perfisDns": 0,
@@ -149,6 +153,7 @@ exports[`parseFortigateConfig: T0 (serviços, usuários, MAC, SD-WAN e nomes de 
     "regras": 3,
     "sdwan": 2,
     "servicos": 6,
+    "tuneis": 1,
     "usuarios": 2,
     "vips": 0,
     "zonas": 1,
@@ -163,6 +168,13 @@ exports[`parseFortigateConfig: T0 (serviços, usuários, MAC, SD-WAN e nomes de 
       "tipo": "zona",
     },
     {
+      "detalhes": {
+        "port1": {
+          "alias": "INTERNET_A",
+          "ip": "203.0.113.10",
+          "tunel": false,
+        },
+      },
       "membros": [
         "port1",
       ],
@@ -170,6 +182,13 @@ exports[`parseFortigateConfig: T0 (serviços, usuários, MAC, SD-WAN e nomes de 
       "tipo": "sdwan",
     },
     {
+      "detalhes": {
+        "port2": {
+          "alias": null,
+          "ip": null,
+          "tunel": false,
+        },
+      },
       "membros": [
         "port2",
       ],
@@ -184,7 +203,7 @@ exports[`parseFortigateConfig: T0 (serviços, usuários, MAC, SD-WAN e nomes de 
     {
       "membros": [],
       "nome": "ssl.root (alias: SSL VPN interface)",
-      "tipo": "interface",
+      "tipo": "vpn",
     },
   ],
   "ngfwModo": "profile-based",
@@ -298,6 +317,7 @@ exports[`parseFortigateConfig: T0 (serviços, usuários, MAC, SD-WAN e nomes de 
     ],
   },
   "settingsPresente": false,
+  "vpnNomes": [],
   "zonas": [
     "ZONA_LAN",
   ],
@@ -314,8 +334,9 @@ exports[`parseFortigateConfig: T1 (system settings e perfis de segurança) > sa�
     "gruposServico": 1,
     "gruposUsuario": 2,
     "gruposVip": 0,
-    "interfaces": 2,
+    "interfaces": 1,
     "ippools": 0,
+    "nomesVpn": 0,
     "perfisApp": 2,
     "perfisAv": 3,
     "perfisDns": 2,
@@ -325,6 +346,7 @@ exports[`parseFortigateConfig: T1 (system settings e perfis de segurança) > sa�
     "regras": 3,
     "sdwan": 2,
     "servicos": 6,
+    "tuneis": 1,
     "usuarios": 2,
     "vips": 0,
     "zonas": 1,
@@ -339,6 +361,13 @@ exports[`parseFortigateConfig: T1 (system settings e perfis de segurança) > sa�
       "tipo": "zona",
     },
     {
+      "detalhes": {
+        "port1": {
+          "alias": "INTERNET_A",
+          "ip": "203.0.113.10",
+          "tunel": false,
+        },
+      },
       "membros": [
         "port1",
       ],
@@ -346,6 +375,13 @@ exports[`parseFortigateConfig: T1 (system settings e perfis de segurança) > sa�
       "tipo": "sdwan",
     },
     {
+      "detalhes": {
+        "port2": {
+          "alias": null,
+          "ip": null,
+          "tunel": false,
+        },
+      },
       "membros": [
         "port2",
       ],
@@ -360,7 +396,7 @@ exports[`parseFortigateConfig: T1 (system settings e perfis de segurança) > sa�
     {
       "membros": [],
       "nome": "ssl.root (alias: SSL VPN interface)",
-      "tipo": "interface",
+      "tipo": "vpn",
     },
   ],
   "ngfwModo": "profile-based",
@@ -554,6 +590,7 @@ exports[`parseFortigateConfig: T1 (system settings e perfis de segurança) > sa�
     ],
   },
   "settingsPresente": true,
+  "vpnNomes": [],
   "zonas": [
     "ZONA_LAN",
   ],

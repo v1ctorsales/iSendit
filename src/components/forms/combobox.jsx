@@ -72,8 +72,12 @@ export function Combobox({
               </span>
             ) : current ? (
               <>
-                <span className="truncate">{current.label}</span>
-                {current.badge}
+                <span className={cn('truncate', current.description && 'max-w-[60%] shrink-0')}>{current.label}</span>
+                {current.badge && (
+                  <span className={cn('flex min-w-0 items-center gap-1', current.description && 'shrink-0')}>
+                    {current.badge}
+                  </span>
+                )}
                 {current.description && (
                   <span className="truncate text-xs text-muted-foreground">{current.description}</span>
                 )}

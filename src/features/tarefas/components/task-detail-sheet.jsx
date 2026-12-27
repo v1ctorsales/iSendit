@@ -35,10 +35,13 @@ import { useAtualizarStatus } from '../mutations';
 import { getTipo, rotuloTipo, STATUS, STATUS_ORDEM } from '../constants';
 import { formatDate, formatKey, formatValue, isAccept, splitList } from '../format';
 import { estaBloqueado } from '../dependencias';
+import { gruposDaVpn } from '../vpn-detalhe';
 import { Conversa } from './conversa';
 import { AvisoDeCascata, AvisoDeDependencias, ListaDeChamados, ScriptBloqueado } from './dependencias';
 import { ResponsavelCampo } from './responsavel';
+import { ParametrosPeer } from './parametros-peer';
 import { ScriptBlock } from './script-block';
+import { ScriptDaVpn } from './script-vpn';
 import { StatusBadge, TipoIcon } from './status-badge';
 
 /** Abas do painel (?aba=). Desconhecida = detalhes. */
@@ -79,6 +82,8 @@ const OCULTOS = new Set([
   'dependentes',
   // NAT (023): lido pelos campos próprios (NAT da regra, VIP e IP pool).
   'natInfo',
+  // VPN (T2): grupos próprios (vpn-detalhe.js).
+  'vpnInfo',
 ]);
 
 const LISTAS = new Set(['objeto_origem', 'objeto_destino', 'user', 'grupo', 'porta', 'membros']);
@@ -320,6 +325,17 @@ function Field({ field }) {
   );
 }
 
+/** Grade de campos do detalhe. */
+function Campos({ campos }) {
+  return (
+    <dl className="m-0 grid grid-cols-1 gap-x-6 gap-y-4 sm:grid-cols-2">
+      {campos.map((field) => (
+        <Field key={field.key} field={field} />
+      ))}
+    </dl>
+  );
+}
+
 function DetailSkeleton() {
   const { t } = useI18n();
   return (
@@ -344,7 +360,17 @@ function DetailSkeleton() {
  * ("Cancelar o chamado #N?"). A atualização continua otimista (lista, chips e detalhe mudam na hora); o diálogo fecha no sucesso e, se a API
  * falhar, tudo volta (toast do useAtualizarStatus) e o texto digitado continua aqui para tentar de novo.
  */
-function MudarStatusConteudo({ taskId, anterior, proximo, onClose, atualizar, cliente = false, numero, cascata }) {
+function MudarStatusConteudo({
+  taskId,
+  anterior,
+  proximo,
+  onClose,
+  atualizar,
+  cliente = false,
+  numero,
+  cascata,
+  tipo,
+}) {
   const { t } = useI18n();
   const base = useId();
   const ref = useRef(null);
@@ -425,7 +451,7 @@ function MudarStatusConteudo({ taskId, anterior, proximo, onClose, atualizar, cl
               : t('tarefas.mudarStatus.atalho')}
         </p>
       </div>
-      {comCascata && <AvisoDeCascata id={`${base}-cascata`} cascata={cascata} />}
+      {comCascata && <AvisoDeCascata id={`${base}-cascata`} cascata={cascata} tipo={tipo} />}
       <DialogFooter>
         <Button type="button" variant="outline" className="h-11 sm:h-10" onClick={onClose} disabled={salvando}>
           {t(cancelando ? 'tarefas.mudarStatus.voltar' : 'app.cancelar')}
@@ -452,7 +478,16 @@ function MudarStatusConteudo({ taskId, anterior, proximo, onClose, atualizar, cl
  * `cliente`: sem "Aguardando cliente" (é a administradora pedindo algo ao cliente); se o chamado já está nele, a opção
  * aparece só como o status atual (desabilitada).
  */
-function StatusSelect({ taskId, status, cliente = false, numero, semResponsavel = false, bloqueado = false, cascata }) {
+function StatusSelect({
+  taskId,
+  status,
+  cliente = false,
+  numero,
+  semResponsavel = false,
+  bloqueado = false,
+  cascata,
+  tipo,
+}) {
   const { t } = useI18n();
   const atualizar = useAtualizarStatus();
   const [proximo, setProximo] = useState(null);
@@ -539,6 +574,7 @@ function StatusSelect({ taskId, status, cliente = false, numero, semResponsavel 
               cliente={cliente}
               numero={numero}
               cascata={cascata}
+              tipo={tipo}
             />
           )}
         </DialogContent>
@@ -595,7 +631,8 @@ export function TaskDetailSheet({ task, role, open, onOpenChange, aba, onAba, on
   const { isAdmin } = useAuth();
   const clienteAdmin = !isPai && isAdmin;
   const podeMudarStatus = isPai || clienteAdmin;
-  const fields = state === 'ready' ? buildFields(merged, i18n) : [];
+  const comVpn = state === 'ready' && merged.type === 'vpn' && Boolean(merged.vpnInfo);
+  const fields = state === 'ready' && !comVpn ? buildFields(merged, i18n) : [];
   const ativa = ABAS_DETALHE.includes(aba) ? aba : 'detalhes';
   const numero = merged.numero ? `#${merged.numero}` : null;
   // T1 fase 2: depende de chamado de objeto não concluído (o servidor não manda o script).
@@ -680,7 +717,12 @@ export function TaskDetailSheet({ task, role, open, onOpenChange, aba, onAba, on
             </TabsList>
           </div>
 
-          <TabsContent value="detalhes" className="min-h-0 flex-1 space-y-6 overflow-y-auto p-4 sm:p-6">
+          {/* VPN: a aba fica montada (escondida) para a chave digitada não sumir ao abrir a Conversa. */}
+          <TabsContent
+            value="detalhes"
+            forceMount={merged.type === 'vpn' || undefined}
+            className="min-h-0 flex-1 space-y-6 overflow-y-auto p-4 data-[state=inactive]:hidden sm:p-6"
+          >
             {state === 'ready' && <AvisoDeDependencias task={merged} />}
             {taskId !== undefined && !semResumo && (
               <section
@@ -705,6 +747,7 @@ export function TaskDetailSheet({ task, role, open, onOpenChange, aba, onAba, on
                     semResponsavel={!merged.responsavel}
                     bloqueado={bloqueado}
                     cascata={merged.cascata}
+                    tipo={merged.type}
                   />
                 )}
               </section>
@@ -731,12 +774,19 @@ export function TaskDetailSheet({ task, role, open, onOpenChange, aba, onAba, on
                   <h3 id="detalhe-campos" className="sr-only">
                     {t('tarefas.detalhe.campos')}
                   </h3>
-                  {fields.length ? (
-                    <dl className="m-0 grid grid-cols-1 gap-x-6 gap-y-4 sm:grid-cols-2">
-                      {fields.map((field) => (
-                        <Field key={field.key} field={field} />
+                  {comVpn ? (
+                    <div className="space-y-5">
+                      {gruposDaVpn(merged, t).map((grupo) => (
+                        <section key={grupo.chave} aria-labelledby={`detalhe-vpn-${grupo.chave}`} className="space-y-3">
+                          <h4 id={`detalhe-vpn-${grupo.chave}`} className="border-b pb-1.5 text-sm font-semibold">
+                            {grupo.titulo}
+                          </h4>
+                          <Campos campos={grupo.campos} />
+                        </section>
                       ))}
-                    </dl>
+                    </div>
+                  ) : fields.length ? (
+                    <Campos campos={fields} />
                   ) : (
                     <p className="text-sm text-muted-foreground">{t('tarefas.detalhe.nenhumDetalhe')}</p>
                   )}
@@ -752,11 +802,16 @@ export function TaskDetailSheet({ task, role, open, onOpenChange, aba, onAba, on
                     )}
                     {bloqueado ? (
                       <ScriptBloqueado />
+                    ) : merged.type === 'vpn' ? (
+                      // key: trocar de chamado apaga a chave. Fechar o painel desmonta tudo.
+                      <ScriptDaVpn key={taskId} script={merged.script} formato={merged.script_formato} />
                     ) : (
                       <ScriptBlock script={merged.script} formato={merged.script_formato} />
                     )}
                   </section>
                 )}
+
+                {comVpn && <ParametrosPeer info={merged.vpnInfo} />}
 
                 <ListaDeChamados
                   id="detalhe-dependencias"
