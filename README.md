@@ -1,42 +1,118 @@
-# IsendIT.com.br
+# iSendIt
 
-Sistema de criação de chamados para a segurança da informação, que gera automaticamente scripts para os administradores de firewalls.
+Sistema de chamados de segurança da informação que gera, a partir de cada pedido, o script de CLI do FortiGate (FortiOS) pronto para colar no firewall.
 
-Tela de Login
-![image](https://github.com/user-attachments/assets/c7b85d87-5d18-4051-b634-7286a3d491cc)
+Site: [isendit.com.br](https://isendit.com.br)
+
+![Tela de login](docs/images/login.png)
 
 ## Entendendo o sistema
 
-No `iSendit`, há dois roles possíveis, `solicitante` e `administrador`.
+Há dois tipos de empresa no iSendIt:
 
-O `solicitante` pode criar chamados preenchendo um formulário com as informações necessárias. Atualmente podem ser criados chamados de `Regras de Firewall`, `Objetos IP/Subnet`, `Objetos Address Group` e `Objetos FQDN`.
+- **Administradora**: o time que administra o firewall. Cadastra os clientes, importa a configuração do FortiGate, recebe os chamados e aplica os scripts.
+- **Cliente**: a empresa ou área que precisa da mudança. Abre os chamados e acompanha o andamento.
 
-Tela de criação de chamado de Regra de Firewall
-![image](https://github.com/user-attachments/assets/9161b4e4-ea08-451c-ba73-3568ae8c259e)
+Cada empresa pode ter vários usuários, com perfil **Admin** ou **Analista**.
 
-Ao criar o chamado, o `administrador` é notificado de duas maneiras: a primeira é um e-mail enviado ao endereço eletrônico cadastrado, e a segunda é uma tarefa criada no sistema.
+O iSendIt não se conecta ao FortiGate: quem aplica o script é sempre o time da Administradora.
 
-Tela de tarefas do administrador:
-![image](https://github.com/user-attachments/assets/545324dd-cd3f-4c8c-8ba8-442e15d45c23)
+### 1. A Administradora importa a configuração
 
-Juntamente com a tarefa, vêm o script pronto para colar no terminal do firewall.
+O sistema lê a saída dos comandos `show` do FortiGate e monta o inventário de cada localidade: interfaces, zonas, SD-WAN, endereços, serviços, usuários, perfis de segurança, VIPs, IP pools e nomes de VPN. O arquivo não é guardado, e senhas e chaves não são armazenadas.
 
-Modal com o script pronto para o administrador:
-![image](https://github.com/user-attachments/assets/22ea4c71-d7ec-47a1-aefa-68fd714913ed)
+### 2. O cliente abre o chamado
+
+O formulário só aceita o que existe no inventário da localidade. Se faltar um objeto, dá para pedi-lo sem sair da tela.
+
+![Formulário de regra de firewall](docs/images/nova-regra.png)
+
+Tipos de chamado:
+
+| Tipo | O que cobre |
+|---|---|
+| Regra de firewall | Origem, destino, serviços, usuários, perfis de segurança, NAT, log e status |
+| Endereços | IP/sub-rede, FQDN, MAC e grupo de endereços |
+| Serviços | TCP, UDP, SCTP, ICMP, IP e grupo de serviços |
+| NAT | VIP e IP pool |
+| VPN IPsec site-to-site | Fases 1 e 2, rotas e, se pedido, as regras de firewall |
+
+### 3. A Administradora recebe o chamado
+
+O chamado aparece na lista e gera um aviso por e-mail. Cada um tem número, responsável, status e uma conversa entre as duas empresas.
+
+![Lista de chamados da Administradora](docs/images/chamados.png)
+
+### 4. O script já está pronto
+
+Basta copiar e colar no terminal do firewall. Todo script leva o número do chamado no comentário (`ISendIt#48`), para rastrear a mudança depois.
+
+![Chamado aberto com o script FortiOS](docs/images/script.png)
+
+Se a regra depende de um objeto que ainda não foi criado, o script fica bloqueado até o chamado desse objeto ser concluído.
+
+> As telas acima usam dados fictícios.
+
+## Segurança
+
+- Campos sensíveis cifrados no banco com AES-256-GCM.
+- Verificação em duas etapas (TOTP) opcional, com códigos de recuperação.
+- Limite de tentativas de login e histórico de atividade da conta.
+- Isolamento entre empresas aplicado no servidor, a partir do token de sessão.
+- A chave pré-compartilhada da VPN nunca é enviada ao servidor: ela só entra no script na hora de copiar, no navegador.
+
+## Stack
+
+| Camada | Tecnologias |
+|---|---|
+| Frontend | React 18, JavaScript, Vite, React Router 6, TanStack Query 5 |
+| Interface | Tailwind CSS 4, shadcn/ui (Radix), Lucide, Sonner |
+| Backend | Node.js (20 ou superior), Vercel Serverless Functions, Zod, JWT, bcrypt |
+| Banco | Supabase (PostgreSQL), com migrations e funções SQL |
+| E-mail | Resend |
+| Qualidade | Vitest, ESLint, Prettier |
+| Deploy | Vercel |
+
+A interface está disponível em português e inglês.
 
 ## Estrutura
 
-### Frontend
-Linguagens/Frameworks: `React` e `Javascript`
-Estilização: `CSS`
+```
+api/        endpoints (Vercel Functions), um por recurso
+server/     regras de negócio, autenticação, criptografia e geração dos scripts FortiOS
+src/        frontend em React, organizado por funcionalidade
+supabase/   migrations e SQL do banco
+scripts/    ferramentas de linha de comando
+docs/       documentação técnica
+```
 
-### Backend
-Linguagens/Frameworks: `Node` e `Javascript`
-Banco: `Supabase`
-Deploy: `Vercel`
+## Rodando localmente
 
-## Direito de Uso
+Você precisa do Node.js 20 ou superior, de um banco no Supabase e de um projeto na Vercel. As migrations de `supabase/migrations` evoluem um banco que já existe: elas não criam as tabelas iniciais (`empresas`, `tasks`, `localidades`, `interfaces` e `objetos`), descritas em [`docs/schema-atual.md`](docs/schema-atual.md).
 
-Este sistema foi idealizado, desenvolvido e é distribuido por:
+```bash
+npm install
+npx vercel dev
+```
 
-`Gabriel Gatti` e `Victor Sales`.
+As variáveis de ambiente estão descritas em [`.env.example`](.env.example). O `vercel dev` lê as do ambiente Development do projeto na Vercel. O `npm run dev` sozinho sobe só o frontend, sem a API.
+
+| Comando | O que faz |
+|---|---|
+| `npm test` | Roda os testes |
+| `npm run lint` | Verifica o código com o ESLint |
+| `npm run build` | Gera o build de produção |
+
+## Documentação
+
+- [Fluxos do sistema](docs/fluxos.md)
+- [API](docs/api.md)
+- [Frontend](docs/frontend.md)
+- [Banco de dados](docs/schema-atual.md)
+- [Criptografia](docs/cripto.md)
+
+## Direito de uso
+
+Este sistema foi idealizado, desenvolvido e é distribuído por **Gabriel Gatti** e **Victor Sales**.
+
+O iSendIt não é afiliado à Fortinet, Inc. FortiGate e FortiOS são marcas da Fortinet, Inc.
