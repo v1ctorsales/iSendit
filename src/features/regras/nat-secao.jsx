@@ -8,8 +8,7 @@ import { RadioGroup, RadioGroupItem } from '@/components/ui/radio-group';
 import { useI18n } from '@/i18n';
 import { OPCOES_NAT } from '@/lib/nat';
 import { cn } from '@/lib/utils';
-
-export const ID_NAT_POOL = 'regra-ippool';
+import { ID_NAT_POOL } from './regra-estado';
 
 /**
  * Seção NAT do formulário de regra (023), só com a ação Permitir: Sem NAT, IP da interface de saída ou IP pool (campo
@@ -18,9 +17,20 @@ export const ID_NAT_POOL = 'regra-ippool';
  * - situacao (`situacaoDoNat`): `central_nat` = só o aviso, sem opções; `reimportar` = pool desabilitado, com o motivo;
  *   null (carregando) = pool desabilitado.
  * - pools: sugestões do inventário (`sugestoesDoCampo(objetos, 'ippool')`).
- * - comNovoObjeto(controle): põe o botão Novo objeto ao lado do campo.
+ * - comNovoObjeto(controle): põe o botão Novo objeto ao lado do campo. compacto: as opções numa coluna só.
  */
-export function NatSecao({ opcao, onOpcao, pool, onPool, pools, loading, situacao, erroPool, comNovoObjeto }) {
+export function NatSecao({
+  opcao,
+  onOpcao,
+  pool,
+  onPool,
+  pools,
+  loading,
+  situacao,
+  erroPool,
+  comNovoObjeto,
+  compacto,
+}) {
   const { t } = useI18n();
   const n = (chave) => t(`formularios.regra.nat.${chave}`);
   const poolLiberado = situacao === 'ok';
@@ -38,7 +48,12 @@ export function NatSecao({ opcao, onOpcao, pool, onPool, pools, loading, situaca
 
   return (
     <FormSection icon={ArrowRightLeft} title="NAT" description={n('descricao')}>
-      <RadioGroup value={opcao} onValueChange={onOpcao} aria-label="NAT" className="grid gap-2 md:grid-cols-3">
+      <RadioGroup
+        value={opcao}
+        onValueChange={onOpcao}
+        aria-label="NAT"
+        className={cn('grid gap-2', !compacto && 'md:grid-cols-3')}
+      >
         {OPCOES_NAT.map((o) => {
           const desabilitada = o === 'pool' && !poolLiberado;
           return (

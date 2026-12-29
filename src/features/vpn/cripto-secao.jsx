@@ -22,10 +22,10 @@ import {
 } from '@/lib/vpn';
 
 /** Lista fechada. `valor` pode ser número (IKE e DH): o Select só trabalha com texto. */
-function Opcoes({ campo, label, valor, opcoes, rotulo = String, onChange }) {
+function Opcoes({ campo, label, valor, opcoes, rotulo = String, onChange, realces }) {
   const id = `vpn-${campo}`;
   return (
-    <FormField id={id} label={label}>
+    <FormField id={id} label={label} realce={realces?.has(campo)}>
       <Select value={String(valor)} onValueChange={(v) => onChange(opcoes.find((o) => String(o) === v))}>
         <SelectTrigger id={id} className="h-10 w-full">
           <SelectValue />
@@ -46,11 +46,12 @@ function Opcoes({ campo, label, valor, opcoes, rotulo = String, onChange }) {
  * Parâmetros de criptografia da VPN (T2): recolhida, com o resumo do que vale.
  *
  * - onChange(campo, valor) (a troca de IKE ajusta as propostas em `mudarCripto`); onPadrao: volta tudo ao padrão.
- * - erroDe(campo): mensagem do campo (as keylifes).
+ * - erroDe(campo): mensagem do campo (as keylifes). compacto / realces: Pedir com IA (uma coluna; campos em destaque).
  */
-export function CriptoSecao({ form, onChange, onPadrao, aberta, onAberta, erroDe }) {
+export function CriptoSecao({ form, onChange, onPadrao, aberta, onAberta, erroDe, compacto = false, realces }) {
   const { t } = useI18n();
   const c = (chave) => t(`formularios.vpn.cripto.${chave}`);
+  const colunas = cn('grid gap-4', !compacto && 'sm:grid-cols-3');
   const mudar = (campo) => (valor) => onChange(campo, valor);
 
   const fase = (n) => (
@@ -62,6 +63,7 @@ export function CriptoSecao({ form, onChange, onPadrao, aberta, onAberta, erroDe
         opcoes={propostasDoIke(form.ike)}
         rotulo={rotuloDaProposta}
         onChange={mudar(`fase${n}Proposta`)}
+        realces={realces}
       />
       {(n === 1 || form.pfs) && (
         <Opcoes
@@ -70,9 +72,15 @@ export function CriptoSecao({ form, onChange, onPadrao, aberta, onAberta, erroDe
           valor={form[`fase${n}Dh`]}
           opcoes={GRUPOS_DH}
           onChange={mudar(`fase${n}Dh`)}
+          realces={realces}
         />
       )}
-      <FormField id={`vpn-fase${n}Keylife`} label={c('keylife')} error={erroDe(`fase${n}Keylife`)}>
+      <FormField
+        id={`vpn-fase${n}Keylife`}
+        label={c('keylife')}
+        realce={realces?.has(`fase${n}Keylife`)}
+        error={erroDe(`fase${n}Keylife`)}
+      >
         <Input
           id={`vpn-fase${n}Keylife`}
           value={form[`fase${n}Keylife`]}
@@ -113,7 +121,7 @@ export function CriptoSecao({ form, onChange, onPadrao, aberta, onAberta, erroDe
         </div>
 
         <CollapsibleContent className="grid min-w-0 gap-6">
-          <div className="grid gap-4 sm:grid-cols-2">
+          <div className={cn('grid gap-4', !compacto && 'sm:grid-cols-2')}>
             <Opcoes
               campo="ike"
               label={c('ike')}
@@ -121,19 +129,27 @@ export function CriptoSecao({ form, onChange, onPadrao, aberta, onAberta, erroDe
               opcoes={VERSOES_IKE}
               rotulo={(v) => `IKEv${v}`}
               onChange={mudar('ike')}
+              realces={realces}
             />
-            <Opcoes campo="dpd" label={c('dpd')} valor={form.dpd} opcoes={DPDS} onChange={mudar('dpd')} />
+            <Opcoes
+              campo="dpd"
+              label={c('dpd')}
+              valor={form.dpd}
+              opcoes={DPDS}
+              onChange={mudar('dpd')}
+              realces={realces}
+            />
           </div>
 
           <fieldset className="min-w-0">
             <legend className="mb-3 text-sm font-semibold">{c('fase1')}</legend>
-            <div className="grid gap-4 sm:grid-cols-3">{fase(1)}</div>
+            <div className={colunas}>{fase(1)}</div>
           </fieldset>
 
           <fieldset className="min-w-0">
             <legend className="mb-3 text-sm font-semibold">{c('fase2')}</legend>
-            <div className="grid gap-4 sm:grid-cols-3">
-              <div className="flex items-start gap-3 sm:col-span-3">
+            <div className={colunas}>
+              <div className={cn('flex items-start gap-3', !compacto && 'sm:col-span-3')}>
                 <Switch
                   id="vpn-pfs"
                   checked={form.pfs}
@@ -159,7 +175,7 @@ export function CriptoSecao({ form, onChange, onPadrao, aberta, onAberta, erroDe
               value={form.seletores}
               onValueChange={mudar('seletores')}
               aria-labelledby="vpn-seletores-rotulo"
-              className="grid gap-2 md:grid-cols-2"
+              className={cn('grid gap-2', !compacto && 'md:grid-cols-2')}
             >
               {SELETORES.map((s) => (
                 <Label

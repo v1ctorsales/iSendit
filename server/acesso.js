@@ -9,7 +9,7 @@ import { falhaNoBanco, supabase } from './supabase.js';
  *   resposta (404 nao_encontrada): a Filha não descobre localidades de outra Filha.
  *
  * Sempre a partir do token (`sub`, `pai`); a permissão é lida do banco a cada chamada, então trocar a Filha de uma
- * localidade vale na hora, mesmo com um token antigo.
+ * localidade vale na hora, mesmo com um token antigo. Devolve o id da localidade (só para a Filha).
  */
 export async function exigirLocalidade(sessao, nome) {
   if (sessao.papel === 'pai') return;
@@ -23,4 +23,5 @@ export async function exigirLocalidade(sessao, nome) {
     .limit(1);
   if (error) throw falhaNoBanco('Erro ao conferir o acesso à localidade', error);
   if (!data?.length) throw new HttpError(404, 'rede.localidadeNaoEncontrada', 'nao_encontrada');
+  return data[0].id;
 }

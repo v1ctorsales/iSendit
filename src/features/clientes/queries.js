@@ -7,7 +7,8 @@ const CINCO_MINUTOS = 5 * 60_000;
 
 /**
  * Clientes da Administradora (account/listClientes), por nome:
- * [{ uuid, nome, email, status: 'ativo'|'pendente'|'expirado'|'nao_enviado', conviteEnviadoEm, localidades: [nome] }].
+ * [{ uuid, nome, email, status: 'ativo'|'pendente'|'expirado'|'nao_enviado', conviteEnviadoEm, localidades: [nome],
+ *    usuarios, iaAtiva, iaAtivadaEm }].
  * Só a Administradora chama (o servidor devolve 403 para o cliente).
  */
 export function useClientes({ enabled = true } = {}) {

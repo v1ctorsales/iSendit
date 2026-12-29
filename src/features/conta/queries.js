@@ -16,6 +16,8 @@ const CINCO_MINUTOS = 5 * 60_000;
  * - `idioma`, `emailMensagens`, `emailTarefas`: preferências da PESSOA (desde a 012).
  * - `localidades` (Filha): nomes das localidades dela; [] para a Pai.
  * - `idioma`: 'pt-BR' | 'en' | null (automático); `undefined` se o servidor ainda não manda o campo.
+ * - `ia` (025), Pedir com IA: { disponivel, provedor } valem para a Administradora (dá para ligar, e o nome a mostrar) e
+ *   { ativa } para o cliente (pode usar).
  * - `conta` (013): o estado da conta da Administradora (`normalizarConta`); null num servidor de antes da 013.
  */
 export { normalizarConta };
@@ -54,6 +56,12 @@ function normalizar(data) {
     emailTarefas: data?.usuario?.emailTarefas !== false,
     localidades: Array.isArray(data?.localidades) ? data.localidades : [],
     conta: normalizarConta(data?.conta),
+    // Campo ausente (servidor de antes da 025) = desligado.
+    ia: {
+      disponivel: data?.ia?.disponivel === true,
+      provedor: data?.ia?.provedor || null,
+      ativa: data?.ia?.ativa === true,
+    },
   };
 }
 

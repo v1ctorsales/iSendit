@@ -24,7 +24,7 @@ import { createInterface } from 'node:readline';
 import { pathToFileURL } from 'node:url';
 import bcrypt from 'bcryptjs';
 import { createClient } from '@supabase/supabase-js';
-import { CAMPOS, INDICES, indiceObjetoNoEspaco, pendenciasDaLinha } from '../server/campos-cifrados.js';
+import { CAMPOS, INDICES, indiceApelido, indiceObjetoNoEspaco, pendenciasDaLinha } from '../server/campos-cifrados.js';
 import { lerChavesCripto } from '../server/cripto-chaves.js';
 import { conferirImpressoes, criarCripto, ehCifrado, impressao, kidDe, normalizarEmail } from '../server/cripto.js';
 import { lerJsonDeNat } from '../server/fortios/nat.js';
@@ -43,14 +43,31 @@ const COLUNAS_LIDAS = {
   usuarios: ['id', ...CAMPOS.usuarios, 'email_hash'],
   interfaces: ['id', ...CAMPOS.interfaces],
   localidades: ['id', ...CAMPOS.localidades],
+  ia_conversas: ['id', ...CAMPOS.ia_conversas],
+  ia_apelidos: ['id', 'localidade_id', 'tipo', ...CAMPOS.ia_apelidos, 'termo_hash'],
 };
 
 /** Tabelas com e-mail (índice cego de e-mail, que não depende da tabela). */
 const COM_EMAIL = new Set(['empresas', 'usuarios']);
-const indiceDe = (cripto, tabela, linha, claro) =>
-  COM_EMAIL.has(tabela)
-    ? cripto.indiceEmail(claro)
-    : indiceObjetoNoEspaco(cripto, linha.empresa, linha.categoria, claro);
+function indiceDe(cripto, tabela, linha, claro) {
+  if (COM_EMAIL.has(tabela)) return cripto.indiceEmail(claro);
+  if (tabela === 'ia_apelidos') return indiceApelido(cripto, linha.empresa, linha.tipo, claro);
+  return indiceObjetoNoEspaco(cripto, linha.empresa, linha.categoria, claro);
+}
+
+/** Todos os índices cegos do banco: os do servidor e o dos apelidos da IA (025), que nunca passa pelo backfill. */
+const TODOS_OS_INDICES = { ...INDICES, ia_apelidos: { hash: 'termo_hash', origem: 'termo' } };
+
+/** `ia_apelidos` não tem a empresa: vem da localidade. */
+async function* linhasComEmpresa(supabase, tabela, lote) {
+  const empresas = new Map();
+  if (tabela === 'ia_apelidos') {
+    for await (const l of linhasDe(supabase, 'localidades', lote, 'id, empresa')) empresas.set(l.id, l.empresa);
+  }
+  for await (const linha of linhasDe(supabase, tabela, lote)) {
+    yield tabela === 'ia_apelidos' ? { ...linha, empresa: empresas.get(linha.localidade_id) } : linha;
+  }
+}
 
 /**
  * Percorre a tabela inteira por id crescente, em lotes. `id` numérico (bigint) ou uuid (usuarios): a primeira página não
@@ -170,8 +187,8 @@ export async function verificar({ supabase, cripto, lote = 500 }) {
   for (const tabela of Object.keys(CAMPOS)) {
     const t = { linhas: 0, colunas: {}, hashFaltando: 0, hashDiferente: 0, mascaraEmTexto: 0 };
     for (const c of CAMPOS[tabela]) t.colunas[c] = { vazios: 0, textoPuro: 0, cifrados: {}, falhas: 0 };
-    const indice = INDICES[tabela];
-    for await (const linha of linhasDe(supabase, tabela, lote)) {
+    const indice = TODOS_OS_INDICES[tabela];
+    for await (const linha of linhasComEmpresa(supabase, tabela, lote)) {
       t.linhas++;
       const claros = {};
       for (const c of CAMPOS[tabela]) {
@@ -253,13 +270,13 @@ export async function rotacionar({ supabase, cripto, aplicar = false, lote = 200
   return resumo;
 }
 
-/** Recalcula email_hash e nome_hash com a chave de índice atual (troca da chave de índice). */
+/** Recalcula email_hash, nome_hash e termo_hash com a chave de índice atual (troca da chave de índice). */
 export async function reindexar({ supabase, cripto, aplicar = false, lote = 200 }) {
   await conferirImpressoes(supabase, cripto);
   const resumo = {};
-  for (const [tabela, { hash, origem }] of Object.entries(INDICES)) {
+  for (const [tabela, { hash, origem }] of Object.entries(TODOS_OS_INDICES)) {
     const r = (resumo[tabela] = novoResumo());
-    for await (const linha of linhasDe(supabase, tabela, lote)) {
+    for await (const linha of linhasComEmpresa(supabase, tabela, lote)) {
       r.linhas++;
       const claro = cripto.decifrar(linha[origem], { tabela, coluna: origem, id: linha.id });
       if (vazio(claro)) continue;
@@ -275,15 +292,18 @@ export async function reindexar({ supabase, cripto, aplicar = false, lote = 200 
   return resumo;
 }
 
+/** Tabelas que nunca existiram em texto puro. */
+const SO_CIFRADAS = new Set(['usuarios', 'ia_conversas', 'ia_apelidos']);
+
 /**
  * Inverso do backfill (reversão): decifra tudo de volta para texto puro e devolve a máscara para tasks.mascara. Os
  * índices cegos ficam (não atrapalham o código antigo). Só com o código novo fora do ar e os CHECKs do pós-backfill
- * removidos (docs/cripto.md). `usuarios` (012) fica de fora: nasce cifrada (CHECK) e o código antigo não a conhece (a
- * reversão da 012 apaga a tabela).
+ * removidos (docs/cripto.md). `usuarios` (012), `ia_conversas` e `ia_apelidos` (025) ficam de fora: nascem cifradas
+ * (CHECK) e o código antigo não as conhece (a reversão da migration delas apaga a tabela).
  */
 export async function decifrarTudo({ supabase, cripto, aplicar = false, lote = 200 }) {
   const resumo = {};
-  for (const tabela of Object.keys(CAMPOS).filter((t) => t !== 'usuarios')) {
+  for (const tabela of Object.keys(CAMPOS).filter((t) => !SO_CIFRADAS.has(t))) {
     const r = (resumo[tabela] = novoResumo());
     for await (const linha of linhasDe(supabase, tabela, lote)) {
       r.linhas++;

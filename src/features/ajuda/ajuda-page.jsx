@@ -1,8 +1,9 @@
-import { Briefcase, Code2, LifeBuoy, LockKeyhole, Mail } from 'lucide-react';
+import { Briefcase, Code2, LifeBuoy, LockKeyhole, Mail, Sparkles } from 'lucide-react';
 import { PageContainer, PageHeader } from '@/components/layout/page-header';
 import { buttonVariants } from '@/components/ui/button';
 import { Card, CardContent, CardDescription, CardFooter, CardHeader, CardTitle } from '@/components/ui/card';
 import { CONTATOS } from '@/config/contatos';
+import { useAuth } from '@/contexts/AuthContext';
 import { useI18n } from '@/i18n';
 import { cn } from '@/lib/utils';
 
@@ -10,6 +11,7 @@ const ICONES = { suporte: LifeBuoy, administrativo: Briefcase, desenvolvimento: 
 
 export function AjudaPage() {
   const { t } = useI18n();
+  const { role } = useAuth();
   // Nome do canal traduzido quando existe (Suporte); nomes de pessoas ficam como estão.
   const textoOu = (chave, padrao) => {
     const texto = t(chave);
@@ -49,6 +51,24 @@ export function AjudaPage() {
       </ul>
 
       {/* T2: quem pede a VPN, quem informa a chave e quando. */}
+      {role === 'filha' && (
+        <Card className="mt-6 gap-4 py-5">
+          <CardHeader className="px-5">
+            <CardTitle className="flex items-center gap-2 text-base">
+              <Sparkles className="size-5 shrink-0 text-muted-foreground" aria-hidden="true" />
+              <h2>{t('ajuda.ia.titulo')}</h2>
+            </CardTitle>
+          </CardHeader>
+          <CardContent className="space-y-3 px-5 text-sm">
+            <ol className="m-0 max-w-prose list-decimal space-y-2 pl-5">
+              {t('ajuda.ia.passos').map((passo) => (
+                <li key={passo}>{passo}</li>
+              ))}
+            </ol>
+            <p className="max-w-prose font-medium">{t('ajuda.ia.nota')}</p>
+          </CardContent>
+        </Card>
+      )}
       <Card className="mt-6 gap-4 py-5">
         <CardHeader className="px-5">
           <CardTitle className="flex items-center gap-2 text-base">

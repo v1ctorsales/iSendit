@@ -4,7 +4,8 @@
  * Falta de variável NÃO lança aqui: no Windows, um erro no carregamento derruba o `vercel dev`
  * inteiro. Em vez disso, os nomes que faltam ficam em `variaveisFaltando`, aparecem no log uma
  * vez e o `defineEndpoint` responde 500 ("Servidor sem configuração") a toda requisição.
- * As de e-mail são opcionais (`{ opcional: true }`): sem elas, só o envio de e-mail falha.
+ * As de e-mail são opcionais (`{ opcional: true }`): sem elas, só o envio de e-mail falha. As de IA também: sem elas,
+ * só o Pedir com IA fica indisponível.
  * As de criptografia de campos (CRIPTO_*) são obrigatórias e validadas em server/cripto-chaves.js (docs/cripto.md).
  */
 import { lerChavesCripto } from './cripto-chaves.js';
@@ -18,6 +19,15 @@ const DEFINICOES = [
   ['RESEND_API_KEY', undefined, { opcional: true }],
   ['EMAIL_FROM', undefined, { opcional: true }],
   ['EMAIL_REPLY_TO', undefined, { opcional: true }],
+  // Pedir com IA. Opcionais: sem elas o recurso fica indisponível (server/ia/provedor.js, que as interpreta e avisa).
+  ['IA_PROVEDOR', undefined, { opcional: true }],
+  ['IA_MODELO', undefined, { opcional: true }],
+  ['GROQ_API_KEY', undefined, { opcional: true }],
+  ['GEMINI_API_KEY', undefined, { opcional: true }],
+  ['GEMINI_FATURAMENTO_ATIVO', undefined, { opcional: true }],
+  ['ANTHROPIC_API_KEY', undefined, { opcional: true }],
+  ['IA_LIMITE_DIA', undefined, { opcional: true }],
+  ['IA_LIMITE_DIA_CLIENTE', undefined, { opcional: true }],
   ['BASE_URL', 'NEXT_PUBLIC_BASE_URL', { soFallback: true }],
 ];
 

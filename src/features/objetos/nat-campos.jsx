@@ -8,14 +8,27 @@ import { Switch } from '@/components/ui/switch';
 import { ToggleGroup, ToggleGroupItem } from '@/components/ui/toggle-group';
 import { useI18n } from '@/i18n';
 import { tuneisPorNome } from '@/lib/interfaces';
+import { cn } from '@/lib/utils';
 import { idDoCampoNat, mudarVip, PROTOCOLOS_VIP, TIPOS_IPPOOL } from '@/lib/nat';
 
 /** Campo de texto curto (IP ou porta) com ajuda e erro. */
-function CampoTexto({ campo, label, help, value, onChange, placeholder, maxLength, errorFor, touch, described }) {
+function CampoTexto({
+  campo,
+  label,
+  help,
+  value,
+  onChange,
+  placeholder,
+  maxLength,
+  realce,
+  errorFor,
+  touch,
+  described,
+}) {
   const id = idDoCampoNat(campo);
   const erro = errorFor(id);
   return (
-    <FormField id={id} label={label} required help={help} error={erro}>
+    <FormField id={id} label={label} required realce={realce} help={help} error={erro}>
       <Input
         id={id}
         value={value}
@@ -65,7 +78,19 @@ function Escolha({ id, label, value, onChange, valores }) {
  * Campos de um VIP (023): IP externo e interno, interface externa (`interfaces`: nomes de `interfacesParaVip`, `any`
  * primeiro; `cadastradas`: as da localidade, para o selo dos túneis de VPN) e, com port forward, protocolo e portas (a interna acompanha a externa até ser editada).
  */
-export function VipCampos({ vip, onChange, interfaces, cadastradas, loading, disabled, errorFor, touch, described }) {
+export function VipCampos({
+  vip,
+  onChange,
+  interfaces,
+  cadastradas,
+  loading,
+  disabled,
+  errorFor,
+  touch,
+  described,
+  compacto,
+  realces,
+}) {
   const { t } = useI18n();
   const n = (chave) => t(`formularios.objeto.nat.${chave}`);
   const set = (campo) => (valor) => onChange(mudarVip(vip, campo, valor));
@@ -78,9 +103,10 @@ export function VipCampos({ vip, onChange, interfaces, cadastradas, loading, dis
   }, [interfaces, cadastradas]);
   return (
     <>
-      <div className="grid gap-4 sm:grid-cols-2">
+      <div className={cn('grid gap-4', !compacto && 'sm:grid-cols-2')}>
         <CampoTexto
           campo="extip"
+          realce={realces?.has('vip.extip')}
           label={n('extip')}
           help={n('extipAjuda')}
           value={vip.extip}
@@ -91,6 +117,7 @@ export function VipCampos({ vip, onChange, interfaces, cadastradas, loading, dis
         />
         <CampoTexto
           campo="mappedip"
+          realce={realces?.has('vip.mappedip')}
           label={n('mappedip')}
           help={n('mappedipAjuda')}
           value={vip.mappedip}
@@ -102,6 +129,7 @@ export function VipCampos({ vip, onChange, interfaces, cadastradas, loading, dis
       </div>
       <FormField
         id={idInterface}
+        realce={realces?.has('vip.extintf')}
         label={n('extintf')}
         required
         help={n('extintfAjuda')}
@@ -136,7 +164,7 @@ export function VipCampos({ vip, onChange, interfaces, cadastradas, loading, dis
         </div>
       </div>
       {vip.portForward && (
-        <div className="grid gap-4 sm:grid-cols-3">
+        <div className={cn('grid gap-4', !compacto && 'sm:grid-cols-3')}>
           <Escolha
             id="obj-nat-protocolo"
             label={t('formularios.objeto.protocolo')}
@@ -146,6 +174,7 @@ export function VipCampos({ vip, onChange, interfaces, cadastradas, loading, dis
           />
           <CampoTexto
             campo="extport"
+            realce={realces?.has('vip.extport')}
             label={n('extport')}
             help={n('portaAjuda')}
             value={vip.extport}
@@ -156,6 +185,7 @@ export function VipCampos({ vip, onChange, interfaces, cadastradas, loading, dis
           />
           <CampoTexto
             campo="mappedport"
+            realce={realces?.has('vip.mappedport')}
             label={n('mappedport')}
             help={n('portaAjuda')}
             value={vip.mappedport}
@@ -171,7 +201,7 @@ export function VipCampos({ vip, onChange, interfaces, cadastradas, loading, dis
 }
 
 /** Campos de um IP pool (023): tipo e a faixa de IPs. */
-export function PoolCampos({ pool, onChange, errorFor, touch, described }) {
+export function PoolCampos({ pool, onChange, errorFor, touch, described, compacto, realces }) {
   const { t } = useI18n();
   const n = (chave) => t(`formularios.objeto.nat.${chave}`);
   const set = (campo) => (valor) => onChange({ ...pool, [campo]: valor });
@@ -188,9 +218,10 @@ export function PoolCampos({ pool, onChange, errorFor, touch, described }) {
         />
         <p className="text-xs text-muted-foreground">{n(`tiposPoolAjuda.${pool.tipo}`)}</p>
       </div>
-      <div className="grid gap-4 sm:grid-cols-2">
+      <div className={cn('grid gap-4', !compacto && 'sm:grid-cols-2')}>
         <CampoTexto
           campo="inicio"
+          realce={realces?.has('ippool.inicio')}
           label={n('inicio')}
           value={pool.inicio}
           onChange={set('inicio')}
@@ -200,6 +231,7 @@ export function PoolCampos({ pool, onChange, errorFor, touch, described }) {
         />
         <CampoTexto
           campo="fim"
+          realce={realces?.has('ippool.fim')}
           label={n('fim')}
           help={n('fimAjuda')}
           value={pool.fim}

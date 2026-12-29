@@ -2,18 +2,16 @@ import { z } from 'zod';
 import { exigirLocalidade } from '../acesso.js';
 import { decifrarLinha, decifrarLinhas, paraGravar } from '../campos-cifrados.js';
 import { HttpError } from '../http.js';
+import { apelidosActions } from '../ia/apelidos.js';
+import { conversaIaOpcional, conversarIa, encerrarConversa, lerSelo } from '../ia/conversa.js';
 import { enviarEmails, escapeHtml } from '../mailer.js';
 import { cidrToMask, normalizarMac, separarPortas } from '../net.js';
 import {
-  ehIpDeNat,
   infoDoPool,
   infoDoVip,
   INTERFACE_QUALQUER,
-  ipParaNumero,
   lerJsonDeNat,
   natInfoDoChamado,
-  PROTOCOLOS_VIP,
-  quantidadeDePortas,
   TIPOS_IPPOOL,
 } from '../fortios/nat.js';
 import {
@@ -82,6 +80,7 @@ import {
   situacaoDoNomeVpn,
   VERIFICADORES_DE_NOME,
 } from '../regra-inventario.js';
+import { ehByte, ehPeerValido, MAX_MACS, MAX_NOME_OBJETO, problemasDoPool, problemasDoVip } from '../validar-pedido.js';
 import { chave, CONTROLE, STATUS, taskId, texto, textoLivre, textoOpcional } from '../validar.js';
 
 /* ------------------------------------------------------------------ */
@@ -97,23 +96,23 @@ const LIMITE_MAXIMO = 50;
  */
 const COLUNAS_LISTA = {
   pai:
-    'id, numero, created_at, type, nome, localidade, status, empresa_origem, responsavel_usuario, habilitada, ' +
+    'id, numero, created_at, type, nome, localidade, status, empresa_origem, responsavel_usuario, habilitada, criada_com_ia, ' +
     'ultima_msg_em, ultima_msg_papel, lida_pai_em',
   filha:
-    'id, numero, created_at, type, nome, localidade, status, responsavel_usuario, habilitada, ' +
+    'id, numero, created_at, type, nome, localidade, status, responsavel_usuario, habilitada, criada_com_ia, ' +
     'ultima_msg_em, ultima_msg_papel, lida_filha_em',
 };
 
 /** Linha da lista → resposta: `naoLida` = a última mensagem é do OUTRO lado e chegou depois da última leitura minha. */
 function linhaDaLista(papel, linha) {
-  const { ultima_msg_em, ultima_msg_papel, lida_pai_em, lida_filha_em, ...resto } = linha;
+  const { ultima_msg_em, ultima_msg_papel, lida_pai_em, lida_filha_em, criada_com_ia, ...resto } = linha;
   const lida = papel === 'pai' ? lida_pai_em : lida_filha_em;
   const naoLida =
     Boolean(ultima_msg_em) &&
     Boolean(ultima_msg_papel) &&
     ultima_msg_papel !== papel &&
     (!lida || new Date(ultima_msg_em).getTime() > new Date(lida).getTime());
-  return { ...resto, naoLida };
+  return { ...resto, criadaComIa: criada_com_ia === true, naoLida };
 }
 
 /**
@@ -121,12 +120,14 @@ function linhaDaLista(papel, linha) {
  * Analista do cliente não recebe (como antes). As colunas de CAMPOS.tasks vêm cifradas e passam por
  * `decifrarLinha` (a `mascara` volta como número; `mascara_cifrada` não aparece na resposta). `perfis` (T1) volta como
  * objeto (o JSON gravado) para todos que veem o chamado, `nat_info` (023) como `natInfo` e `vpn_info` (024) como `vpnInfo`.
+ * 025: `criada_com_ia` volta como `criadaComIa` (também na lista) e `ia_pedido`, o texto do cliente, como `iaPedido`.
  */
 const COLUNAS_DETALHE_COMUNS =
   'id, numero, created_at, status, type, nome, descricao, observacao, localidade, empresa_origem, empresa_destino, ' +
   'autor_nome, responsavel_usuario, ' +
   'porta, nat, acao, interface_origem, interface_destino, objeto_origem, objeto_destino, user, grupo, ' +
-  'ip, mascara, mascara_cifrada, fqdn, membros, protocolo, perfis, nat_info, vpn_info, log_trafego, habilitada';
+  'ip, mascara, mascara_cifrada, fqdn, membros, protocolo, perfis, nat_info, vpn_info, log_trafego, habilitada, ' +
+  'criada_com_ia, ia_pedido';
 const COLUNAS_DETALHE_SCRIPT = `${COLUNAS_DETALHE_COMUNS}, script, script_formato`;
 
 /** O usuário da sessão vê o script do chamado? Administradora: sempre; cliente: só o Admin. */
@@ -150,7 +151,6 @@ const colunaDona = (papel) => (papel === 'pai' ? 'empresa_destino_uuid' : 'empre
  * ` | ISendIt#<nº>` (até 20) entra no mesmo `set comment` (FortiOS 7.4: policy 1023, objetos 255).
  */
 const MAX_NOME_POLICY = 35;
-const MAX_NOME_OBJETO = 79;
 
 /** Tipos de objeto (`formType` = `tasks.type`). T0 fase 3: `mac`, `servico`, `grupoServico`; 023: `vip`, `ippool`. */
 const TIPOS_OBJETO = ['ip', 'fqdn', 'mac', 'addressGroup', 'servico', 'grupoServico', 'vip', 'ippool'];
@@ -174,8 +174,6 @@ const CATEGORIA_DO_TIPO = {
   ippool: 'ippool',
 };
 
-/** Limites da fase 3: MACs por objeto (o FortiOS aceita bem mais; acima disso, melhor um grupo) e faixas de destino. */
-export const MAX_MACS = 50;
 const PROTOCOLOS_SERVICO = ['TCP', 'UDP', 'SCTP', 'ICMP', 'IP'];
 
 /* ------------------------------------------------------------------ */
@@ -431,6 +429,9 @@ const observacaoHtml = (obs, rotulo) =>
 
 const campo = (rotulo, valor) => `<p><strong>${escapeHtml(rotulo)}:</strong> "${escapeHtml(valor)}"</p>`;
 
+/** Uma linha só: o texto original do pedido fica no iSendIt. */
+const seloNoEmail = (selo, e) => (selo ? `<p><strong>${escapeHtml(e.criadaComIa)}</strong></p>` : '');
+
 /** Campos de cada tipo de objeto no e-mail de chamado novo (`c` = rótulos no idioma do destinatário). */
 function camposDoObjetoNoEmail(input, c) {
   switch (input.formType) {
@@ -651,6 +652,8 @@ const regraSchema = z
     // segurança, `utm`); `habilitada` = `set status enable` (padrão) ou `disable` (regra pedida desabilitada).
     logTodo: z.boolean({ error: m('validacao.logTodo') }).default(false),
     habilitada: z.boolean({ error: m('validacao.habilitada') }).default(true),
+    // 025: a conversa do Pedir com IA que preencheu o formulário. Só dá o selo: não muda nenhuma conferência.
+    conversaIa: conversaIaOpcional,
   })
   .refine((v) => !v.natPool || (v.nat === 'enable' && v.action === 'accept'), {
     path: ['natPool'],
@@ -697,40 +700,9 @@ function perfisNoEmail(perfis, e) {
   ].join('');
 }
 
-const IPV4 = /^(25[0-5]|2[0-4]\d|1\d\d|[1-9]?\d)(\.(25[0-5]|2[0-4]\d|1\d\d|[1-9]?\d)){3}$/;
-
 /** Número de 0 a 255 (tipo ICMP, número do protocolo IP), como texto; números no JSON também valem. */
 const numeroComoTexto = (rotulo) =>
   z.preprocess((v) => (typeof v === 'number' ? String(v) : v), linhaOpcional(rotulo, { max: 3 }));
-const ehByte = (v) => /^\d{1,3}$/.test(v) && Number(v) <= 255;
-
-/** Problemas de um pedido de VIP (023): `[campo, mensagem]`. */
-function problemasDoVip(vip) {
-  if (!vip) return [['extip', m('validacao.ipExterno')]];
-  const problemas = [];
-  if (!ehIpDeNat(vip.extip)) problemas.push(['extip', m('validacao.ipExterno')]);
-  if (!ehIpDeNat(vip.mappedip)) problemas.push(['mappedip', m('validacao.ipInterno')]);
-  if (!vip.portForward) return problemas;
-  if (!PROTOCOLOS_VIP.includes(vip.protocolo)) problemas.push(['protocolo', m('validacao.protocoloVip')]);
-  const externas = quantidadeDePortas(vip.extport);
-  const internas = quantidadeDePortas(vip.mappedport);
-  if (!externas) problemas.push(['extport', m('validacao.portaExterna')]);
-  if (!internas) problemas.push(['mappedport', m('validacao.portaInterna')]);
-  if (externas && internas && externas !== internas) problemas.push(['mappedport', m('validacao.portasQuantidade')]);
-  return problemas;
-}
-
-/** Problemas de um pedido de IP pool (023): `[campo, mensagem]`. */
-function problemasDoPool(pool) {
-  if (!pool) return [['inicio', m('validacao.ipInicial')]];
-  const problemas = [];
-  if (!ehIpDeNat(pool.inicio)) problemas.push(['inicio', m('validacao.ipInicial')]);
-  if (!ehIpDeNat(pool.fim)) problemas.push(['fim', m('validacao.ipFinal')]);
-  if (!problemas.length && ipParaNumero(pool.fim) < ipParaNumero(pool.inicio)) {
-    problemas.push(['fim', m('validacao.faixaInvertida')]);
-  }
-  return problemas;
-}
 
 const objetoSchema = z
   .object({
@@ -782,11 +754,14 @@ const objetoSchema = z
     desc: comentarioDoScript(MAX_COMENTARIO_OBJETO),
     obs: textoOpcional('observacao', { max: 4000 }),
     localidade: chave('localidade'),
+    conversaIa: conversaIaOpcional, // 025: como na regra
+    // O objeto foi pedido no meio de outro pedido (painel Novo objeto): a conversa segue aberta para ele.
+    conversaContinua: z.boolean().catch(false),
   })
   .superRefine((v, ctx) => {
     const erro = (path, message) => ctx.addIssue({ code: 'custom', path: [path], message });
     if (v.formType === 'ip') {
-      if (!IPV4.test(v.ip)) erro('ip', m('validacao.ip'));
+      if (!ehIpv4(v.ip)) erro('ip', m('validacao.ip'));
       if (!/^\/(3[0-2]|[12]?\d)$/.test(v.masc)) erro('masc', m('validacao.mascara'));
     }
     if (TIPOS_NAT.includes(v.formType)) {
@@ -955,12 +930,6 @@ const keylife = (padrao) =>
     )
   );
 
-/** IPv4 unicast: fora de 0.0.0.0/8, 127.0.0.0/8 e de 224.0.0.0 em diante (multicast, reservados e broadcast). */
-function ehPeerValido(ip) {
-  const primeiro = Number(ip.split('.')[0]);
-  return ehIpv4(ip) && primeiro !== 0 && primeiro !== 127 && primeiro < 224;
-}
-
 /**
  * Pedido de VPN. Não existe campo de chave pré-compartilhada: qualquer chave desconhecida do body (inclusive uma PSK mandada
  * à mão) é descartada aqui e não chega a banco, e-mail, resposta nem log.
@@ -988,6 +957,7 @@ const vpnSchema = z
     gerarRegras: comPadrao(z.boolean({ error: m('validacao.gerarRegras') }), true),
     interfaceLocal: linhaOpcional('interfaceLocal', { max: 200 }).transform(cleanAlias),
     servicos: linhaOpcional('servicos', { max: 4000 }),
+    conversaIa: conversaIaOpcional, // 025: como na regra
   })
   .superRefine((v, ctx) => {
     const erro = (campoVpn, message) => ctx.addIssue({ code: 'custom', path: [campoVpn], message });
@@ -1620,6 +1590,8 @@ export const tasksActions = {
         perfis,
         nat_info: natInfo,
         vpn_info: vpnInfo,
+        criada_com_ia: criadaComIa,
+        ia_pedido: iaPedido,
         script,
         script_formato: scriptFormato,
         ...task
@@ -1642,6 +1614,8 @@ export const tasksActions = {
           natInfo: lerJsonDeNat(natInfo),
           vpnInfo: lerVpnInfo(vpnInfo),
           autorNome: autorNome ?? null,
+          criadaComIa: criadaComIa === true,
+          iaPedido: iaPedido || null,
           // Bloqueado: o script NUNCA sai (nem o formato), para nenhum papel ou perfil (3.5 / 3.7).
           ...(veScript(sessao) && !bloqueado ? { script, script_formato: scriptFormato } : {}),
           bloqueado,
@@ -1679,6 +1653,10 @@ export const tasksActions = {
     },
   },
 
+  // Pedir com IA (025).
+  conversarIa,
+  ...apelidosActions,
+
   createRegra: {
     papeis: ['filha'],
     perfis: ['admin', 'analista'],
@@ -1690,7 +1668,7 @@ export const tasksActions = {
       }
       // T0 fase 2: o inventário e o nome em paralelo com o acesso; os erros saem na ordem da lista (o 404 de
       // acesso vem antes de qualquer coisa sobre a localidade).
-      const [{ filha, pai }, , autorEmail, inventario, situacaoNome, modos] = await filhaEPaiComAcesso(
+      const [{ filha, pai }, localidadeId, autorEmail, inventario, situacaoNome, modos] = await filhaEPaiComAcesso(
         sessao,
         input.localidade,
         carregarInventario(sessao.pai, input.localidade),
@@ -1710,6 +1688,7 @@ export const tasksActions = {
       // 023: com Central NAT o NAT não é da regra (null; o detalhe mostra "Não gerado").
       const natBinary = centralNat ? null : input.nat === 'enable' ? 1 : 0;
 
+      const selo = await lerSelo(sessao, localidadeId, input.conversaIa);
       // Auditoria (020): toda validação já passou; reserva o número e gera o script com o marcador.
       const numero = await reservarNumeroChamado(pai, 'Erro ao salvar a tarefa de regra');
       const script = buildPolicyScript({
@@ -1747,6 +1726,7 @@ export const tasksActions = {
         // Log e status (019): `all` | `utm` e true/false. Null nos chamados antigos e nos de objeto.
         log_trafego: input.logTodo ? 'all' : 'utm',
         habilitada: input.habilitada,
+        ...selo?.colunas,
         localidade: input.localidade,
         empresa_origem: filha.nome,
         empresa_destino: pai.nome,
@@ -1762,6 +1742,8 @@ export const tasksActions = {
         dependeDe: dependenciasCandidatas('regrafw', input, inventario),
         contexto: 'Erro ao salvar a tarefa de regra',
       });
+      // Só a regra encerra a conversa: quem pediu um objeto ainda vai pedir a regra que o usa.
+      await encerrarConversa(selo, tarefa.id);
 
       await avisarPai({
         type: 'createRegra',
@@ -1775,6 +1757,7 @@ export const tasksActions = {
         ${scriptOuDependenciasNoEmail({ e, titulo: e.scriptRegra, script, dependencias: tarefa.dependencias, alvo: e.alvoRegra })}
         ${escapeHtml(e.maisInfo)} <a href="https://www.isendit.com.br" target="_blank" rel="noopener">https://www.isendit.com.br</a><hr />
         <h2>${escapeHtml(e.detalhes)}</h2>
+        ${seloNoEmail(selo, e)}
         ${campo(c.localidade, input.localidade)}
         ${campo(c.nomeRegra, input.nomeRegra)}
         ${campo(c.interfaceOrigem, interfaceOrigem)}
@@ -1828,7 +1811,7 @@ export const tasksActions = {
           ? carregarInventario(sessao.pai, localidade)
           : carregarObjetos(sessao.pai, localidade).then((lista) => ({ interfaces: [], objetos: lista }));
       const objetos = daRede.then((r) => r.objetos);
-      const [{ filha, pai }, , autorEmail, rede, situacaoNome, modos] = await filhaEPaiComAcesso(
+      const [{ filha, pai }, localidadeId, autorEmail, rede, situacaoNome, modos] = await filhaEPaiComAcesso(
         sessao,
         localidade,
         daRede,
@@ -1844,6 +1827,7 @@ export const tasksActions = {
       conferirMembros(input, inventario); // 400 objeto_inexistente (grupos)
       if (formType === 'vip') conferirInterfaceDoVipPedido(input.vip.extintf, rede); // 400 objeto_inexistente
 
+      const selo = await lerSelo(sessao, localidadeId, input.conversaIa);
       // Auditoria (020): toda validação já passou; reserva o número e gera o script com o marcador.
       const numero = await reservarNumeroChamado(pai, 'Erro ao salvar a tarefa de objeto');
       const script = buildObjetoScript({ ...input, numeroChamado: numero });
@@ -1868,6 +1852,7 @@ export const tasksActions = {
         // Serviço (T0 fase 3): protocolo e portas/tipo ICMP/número do protocolo, cifrados (CAMPOS).
         ...(servico ? { protocolo: input.protocolo, porta: portaDoServico(input) } : {}),
         ...(ehNat ? { nat_info: natInfoDoChamado(formType, input[formType]) } : {}),
+        ...selo?.colunas,
         localidade,
         empresa_origem: filha.nome,
         empresa_destino: pai.nome,
@@ -1895,6 +1880,7 @@ export const tasksActions = {
         objeto: objetoNoInventario,
         contexto: 'Erro ao salvar a tarefa de objeto',
       });
+      if (!input.conversaContinua) await encerrarConversa(selo, tarefa.id);
 
       await avisarPai({
         type: 'createObjeto',
@@ -1915,6 +1901,7 @@ export const tasksActions = {
                     })}
                     <hr />
                     <h2>${escapeHtml(e.detalhes)}</h2>
+                    ${seloNoEmail(selo, e)}
                     ${observacaoHtml(input.obs, e.observacao)}
                     ${campo(c.localidade, localidade)}
                     ${campo(c.nomeObjeto, nomeObj)}
@@ -1948,7 +1935,7 @@ export const tasksActions = {
     run: async ({ input, sessao, t }) => {
       const { nome, localidade } = input;
       const contexto = 'Erro ao salvar a tarefa de VPN';
-      const [{ filha, pai }, , autorEmail, inventario, situacaoNome] = await filhaEPaiComAcesso(
+      const [{ filha, pai }, localidadeId, autorEmail, inventario, situacaoNome] = await filhaEPaiComAcesso(
         sessao,
         localidade,
         carregarInventario(sessao.pai, localidade),
@@ -1958,6 +1945,7 @@ export const tasksActions = {
       exigirNomeLivre(situacaoNome, 'vpn'); // 409 nome_duplicado
       const info = vpnInfoDoPedido(input, conferirVpn(input, inventario)); // 400 com `campos`
 
+      const selo = await lerSelo(sessao, localidadeId, input.conversaIa);
       // Auditoria (020): toda validação já passou; reserva o número e gera o script com o marcador.
       const numero = await reservarNumeroChamado(pai, contexto);
       const script = buildVpnScript({ nome, info, desc: input.desc, numeroChamado: numero });
@@ -1972,6 +1960,7 @@ export const tasksActions = {
         observacao: input.obs,
         type: 'vpn',
         vpn_info: JSON.stringify(info),
+        ...selo?.colunas,
         localidade,
         empresa_origem: filha.nome,
         empresa_destino: pai.nome,
@@ -1986,6 +1975,7 @@ export const tasksActions = {
         dependeDe: dependenciasCandidatas('vpn', input, inventario),
         contexto,
       });
+      await encerrarConversa(selo, tarefa.id);
 
       await avisarPai({
         type: 'createVpn',
@@ -2006,6 +1996,7 @@ export const tasksActions = {
         })}
         <hr />
         <h2>${escapeHtml(e.detalhes)}</h2>
+        ${seloNoEmail(selo, e)}
         ${campo(c.localidade, localidade)}
         ${camposDaVpnNoEmail(nome, info, e)}
         ${campo(c.descricao, input.desc)}

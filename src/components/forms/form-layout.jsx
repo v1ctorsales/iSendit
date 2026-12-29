@@ -1,3 +1,4 @@
+import { Sparkles, TriangleAlert } from 'lucide-react';
 import { Card, CardContent, CardDescription, CardHeader, CardTitle } from '@/components/ui/card';
 import { Label } from '@/components/ui/label';
 import { useI18n } from '@/i18n';
@@ -26,11 +27,31 @@ export function FormSection({ title, description, icon: Icon, columns = 1, class
  * `children` recebe o controle já pronto (passe a ele `aria-describedby={fieldIds(id, {help, error})}`).
  * `labelFor={false}` quando o controle não aceita o id (ChipsInput): o label vira um texto que
  * foca o campo ao ser clicado e o nome acessível vem do próprio controle.
+ * `realce`: acabou de ser preenchido pelo Pedir com IA. `aviso`: `{ texto, destacar }`, em âmbar abaixo do controle; não é
+ * erro (`fieldIds` também o recebe).
  */
-export function FormField({ id, label, required, help, error, labelFor = true, className, children }) {
+export function FormField({
+  id,
+  label,
+  required,
+  help,
+  error,
+  aviso,
+  realce = false,
+  labelFor = true,
+  className,
+  children,
+}) {
   const focusChips = () => document.querySelector(`[data-chips-input="${id}"]`)?.focus();
   return (
-    <div className={cn('grid min-w-0 content-start gap-2', className)}>
+    <div
+      className={cn(
+        'grid min-w-0 content-start gap-2',
+        realce && 'rounded-md outline-2 outline-offset-4 outline-primary/60',
+        aviso?.destacar && 'rounded-md outline-2 outline-offset-4 outline-amber-500/70',
+        className
+      )}
+    >
       {labelFor ? (
         <Label htmlFor={id}>
           {label}
@@ -39,16 +60,24 @@ export function FormField({ id, label, required, help, error, labelFor = true, c
               *
             </span>
           )}
+          <Realce ativo={realce} />
         </Label>
       ) : (
         <Label asChild>
           <span onClick={focusChips} className="cursor-default" aria-hidden="true">
             {label}
             {required && <span className="text-destructive">*</span>}
+            <Realce ativo={realce} />
           </span>
         </Label>
       )}
       {children}
+      {aviso && (
+        <p id={`${id}-aviso`} className="flex items-start gap-1.5 text-xs text-amber-800 dark:text-amber-300">
+          <TriangleAlert className="mt-px size-3.5 shrink-0" aria-hidden="true" />
+          {aviso.texto}
+        </p>
+      )}
       {help && !error && (
         <p id={`${id}-ajuda`} className="text-xs text-muted-foreground">
           {help}
@@ -60,6 +89,18 @@ export function FormField({ id, label, required, help, error, labelFor = true, c
         </p>
       )}
     </div>
+  );
+}
+
+/** Selo breve "Preenchido" ao lado do rótulo de um campo que o Pedir com IA acabou de preencher. */
+export function Realce({ ativo }) {
+  const { t } = useI18n();
+  if (!ativo) return null;
+  return (
+    <span className="ml-1 inline-flex items-center gap-1 rounded-sm bg-primary/10 px-1.5 text-xs font-medium text-brand-text motion-safe:animate-in motion-safe:fade-in">
+      <Sparkles className="size-3" aria-hidden="true" />
+      {t('formularios.preenchidoAgora')}
+    </span>
   );
 }
 

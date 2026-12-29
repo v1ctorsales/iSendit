@@ -14,13 +14,25 @@ import { contextoDoCampo } from './novo-objeto';
  * - campos (constante do módulo): `[{ chave, id, campo, pedir }]`: chave no estado (o texto pendente fica em
  *   `<chave>Text`), id do campo, categoria (src/lib/inventario.js) e o tipo sugerido no painel (null = não se pede).
  * - form / set(chave)(valor): o estado da tela; objetos: `useObjetos`; aceitar (memoizado): filtro extra das sugestões.
+ * - conversaIa: conversa do Pedir com IA que originou o pedido (selo do chamado do objeto).
  * - tela: 'regra' | 'vpn' (textos). onCriado(contexto, enviado): o chamado do objeto foi criado pelo painel.
  *
  * Devolve `sugestoes` e `lists` (o que entra no pedido) por chave, `rejeitados` (texto que não existe) por id,
- * `restrito(cfg)` (props do ChipsInput), `comNovoObjeto(cfg, controle)`, `pedirAbaixo(cfg)` e `painel` (o elemento, a ser
+ * `restrito(cfg)` (props do ChipsInput), `comNovoObjeto(cfg, controle)`, `pedirAbaixo(cfg)`, `abrirPainel(cfg, texto, opener,
+ * extra)` (`extra`: tipo e valores já conhecidos, no `contexto`) e `painel` (o elemento, a ser
  * posto FORA do <form>: o submit do painel subiria pelo portal até o onSubmit da tela).
  */
-export function useCamposDoInventario({ campos, form, set, objetos, aceitar, tela, onCriado, dicaPendente }) {
+export function useCamposDoInventario({
+  campos,
+  form,
+  set,
+  objetos,
+  aceitar,
+  tela,
+  onCriado,
+  dicaPendente,
+  conversaIa,
+}) {
   const { t } = useI18n();
   const semLocalidade = !form.localidade;
 
@@ -70,11 +82,11 @@ export function useCamposDoInventario({ campos, form, set, objetos, aceitar, tel
    * `chave` nova a cada abertura (o formulário do painel recomeça; o da tela não muda).
    */
   const [painel, setPainel] = useState(null);
-  const abrirPainel = (cfg, texto, opener) =>
+  const abrirPainel = (cfg, texto, opener, extra) =>
     setPainel((p) => ({
       aberto: true,
       chave: (p?.chave ?? 0) + 1,
-      contexto: { ...contextoDoCampo(cfg, texto), opener },
+      contexto: { ...contextoDoCampo(cfg, texto), opener, ...extra },
     }));
   const fecharPainel = () => setPainel((p) => (p ? { ...p, aberto: false } : p));
 
@@ -152,6 +164,7 @@ export function useCamposDoInventario({ campos, form, set, objetos, aceitar, tel
     restrito,
     comNovoObjeto,
     pedirAbaixo,
+    abrirPainel,
     painel: painel && (
       <NovoObjetoPainel
         key={painel.chave}
@@ -159,6 +172,7 @@ export function useCamposDoInventario({ campos, form, set, objetos, aceitar, tel
         contexto={painel.contexto}
         localidade={form.localidade}
         tela={tela}
+        conversaIa={conversaIa}
         onCriado={(enviado) => onCriado(painel.contexto, enviado)}
         onFechar={fecharPainel}
       />

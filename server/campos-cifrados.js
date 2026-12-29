@@ -1,5 +1,6 @@
 import { conferirImpressoes, criptoPadrao, ehCifrado } from './cripto.js';
 import { espacoDe } from './fortios/inventario.js';
+import { normalizarTermo } from './ia/termos.js';
 import { falhaNoBanco } from './supabase.js';
 
 /**
@@ -10,7 +11,8 @@ import { falhaNoBanco } from './supabase.js';
  * Ficam LEGÍVEIS no banco, de propósito: nomes de localidade e as colunas `localidade`, `interfaces.nome`, `tasks.nome`
  * (a busca usa), `empresa_origem`/`empresa_destino`, `empresas.nome`, `usuarios.nome`, `tasks.autor_nome` e
  * `tarefa_mensagens.autor_nome` (o nome da pessoa aparece na conversa, como o da empresa), status, type, nat, acao,
- * script_formato, `usuarios.perfil`, `localidades.ngfw_modo`, `localidades.central_nat`, datas e uuids.
+ * script_formato, `usuarios.perfil`, `localidades.ngfw_modo`, `localidades.central_nat`, `tasks.criada_com_ia`, `ia_apelidos.tipo`,
+ * `ia_conversas.provedor`/`modelo` e os números de uso, datas e uuids.
  *
  * `tasks.mascara` é smallint (não cabe texto cifrado): o valor vai para `mascara_cifrada` (texto) e `mascara` fica null.
  */
@@ -39,6 +41,8 @@ export const CAMPOS = Object.freeze({
     'nat_info',
     // VPN (024): parâmetros do pedido de VPN (JSON; nunca a chave pré-compartilhada). Nasce cifrada (CHECK no banco).
     'vpn_info',
+    // Pedir com IA (025): o que o cliente escreveu, como escreveu. Nasce cifrada (CHECK no banco).
+    'ia_pedido',
   ]),
   objetos: Object.freeze(['nome', 'info']),
   empresas: Object.freeze(['email']),
@@ -53,6 +57,9 @@ export const CAMPOS = Object.freeze({
   // nomes de phase1 e phase2; null = ainda não importada desde a T2).
   interfaces: Object.freeze(['membros', 'detalhes']),
   localidades: Object.freeze(['regras_nomes', 'vpn_nomes']),
+  // Pedir com IA (025): a conversa em andamento (JSON) e os apelidos por localidade. Nascem cifradas (CHECK no banco).
+  ia_conversas: Object.freeze(['conteudo']),
+  ia_apelidos: Object.freeze(['termo', 'alvo']),
 });
 
 /** Índices cegos: coluna do hash e a coluna de origem. */
@@ -74,6 +81,13 @@ export function indiceObjetoNoEspaco(cripto, empresa, categoria, nome) {
   const espaco = espacoDe(categoria);
   return cripto.indiceObjeto(empresa, espaco === 'endereco' ? nome : `${espaco}:${nome}`);
 }
+
+/**
+ * `ia_apelidos.termo_hash` (025): Administradora + tipo + termo normalizado. A tabela não tem a coluna da empresa, então
+ * quem grava (server/ia/apelidos.js) e a reindexação (scripts/cripto.mjs) a informam. Fora de INDICES: nunca há legado.
+ */
+export const indiceApelido = (cripto, empresa, tipo, termo) =>
+  cripto.indiceObjeto(empresa, `apelido:${tipo}:${normalizarTermo(termo)}`);
 
 function calcularIndice(tabela, valor, linha, cripto) {
   if (vazio(valor)) return null;

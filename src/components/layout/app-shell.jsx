@@ -118,8 +118,9 @@ function NavItem({ item, classes, pendente = false, onNavigate }) {
 function SidebarNav({ mode, collapsed = false, inativa = false, mfaPendente = false, onToggleCollapsed, onNavigate }) {
   const { role, logout } = useAuth();
   const { t } = useI18n();
+  const { data: me } = useMe();
   const classes = railClasses(mode, collapsed);
-  const items = inativa ? ITENS_CONTA_INATIVA : navItemsFor(role);
+  const items = inativa ? ITENS_CONTA_INATIVA : navItemsFor(role, { ia: me?.ia?.ativa });
 
   return (
     <div className="flex h-full flex-col gap-2 bg-sidebar text-sidebar-foreground">

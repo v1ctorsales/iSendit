@@ -13,6 +13,7 @@ import { chaves } from '@/lib/query-keys';
  * - criar: entra na lista na hora; clientes e `me` (lista de clientes de Informações e do seletor de localidades);
  * - atualizar: otimista no nome (e no e-mail, se mudou); clientes e `me`;
  * - reenviar convite: clientes (status e data do convite);
+ * - ligar ou desligar o Pedir com IA: otimista; clientes (e `me`, se o provedor deixou de existir);
  * - excluir: sai da lista; clientes, `me`, localidades e, com as localidades junto, interfaces, objetos e tarefas.
  */
 
@@ -105,6 +106,34 @@ export function useReenviarConvite() {
       queryClient.invalidateQueries({ queryKey: chaves.clientes(uuid) });
       queryClient.invalidateQueries({ queryKey: chaves.usuarios(uuid, cliente) });
     },
+  });
+}
+
+/** Pedir com IA (025). Otimista. mutate({ uuid, ativa }) → { cliente: { uuid, iaAtiva, iaAtivadaEm }, message }. */
+export function useDefinirIaDoCliente() {
+  const { uuid } = useAuth();
+  const queryClient = useQueryClient();
+  const chave = chaves.clientes(uuid);
+  const mudar = (cliente, dados) =>
+    atualizarLista(queryClient, chave, (lista) => lista.map((c) => (c.uuid === cliente ? { ...c, ...dados } : c)));
+  return useMutation({
+    mutationFn: ({ uuid: cliente, ativa }) =>
+      api('account', 'setClienteIa', { uuid: cliente, ativa }, { fallback: 'configuracoes.clientes.erros.ia' }),
+    onMutate: async ({ uuid: cliente, ativa }) => {
+      await queryClient.cancelQueries({ queryKey: chave });
+      mudar(cliente, { iaAtiva: ativa });
+    },
+    onSuccess: (data) => {
+      if (data?.cliente) mudar(data.cliente.uuid, data.cliente);
+      toast.success(data?.message);
+    },
+    onError: (err, { uuid: cliente, ativa }) => {
+      mudar(cliente, { iaAtiva: !ativa });
+      toast.error(err.message || traduzirAgora('configuracoes.clientes.erros.ia'));
+      // O provedor saiu do ar desde o último `me`: o interruptor passa a aparecer indisponível.
+      if (err.code === 'ia_indisponivel') queryClient.invalidateQueries({ queryKey: chaves.me(uuid) });
+    },
+    onSettled: () => queryClient.invalidateQueries({ queryKey: chave }),
   });
 }
 

@@ -48,7 +48,7 @@ nenhum dado da conta anterior aparece, nem por um instante.
 | `['empresa', uuid, 'me']` | `account/me` normalizado (`{ propria, filhas, pai }`) | 5 min |
 | `['empresa', uuid, 'atividade']` | `account/atividadeSeguranca` (`[{ id, tipo, navegador, pais, em }]`, 022) | 30 s |
 | `['empresa', uuid, 'usuarios', 'propria' \| uuidDoCliente]` | `account/listUsuarios` (`[{ id, nome, email, perfil, dono, status, conviteEnviadoEm, ultimoAcessoEm, voce }]`) | 5 min |
-| `['empresa', uuid, 'clientes']` | `account/listClientes` (`[{ uuid, nome, email, status, conviteEnviadoEm, localidades }]`) | 5 min |
+| `['empresa', uuid, 'clientes']` | `account/listClientes` (`[{ uuid, nome, email, status, conviteEnviadoEm, localidades, usuarios, iaAtiva, iaAtivadaEm }]`) | 5 min |
 | `['publico', 'convite', token]` | `account/validateConvite` (sem cache entre visitas, `gcTime: 0`) | ∞ |
 | `['empresa', uuid, 'tarefas', { status, busca, responsavel }]` | páginas de `tasks.list` (`{ tasks, nextCursor, counts? }`) | 30 s |
 | `['empresa', uuid, 'responsaveis']` | `tasks.responsaveis` (`[{ id, nome, perfil, voce }]`, só Administradora e Admin do cliente) | 5 min |
@@ -58,6 +58,7 @@ nenhum dado da conta anterior aparece, nem por um instante.
 | `['empresa', uuid, 'interfaces', localidade]` | `[{ nome, tipo, membros }]` (sem as extras) | 5 min |
 | `['empresa', uuid, 'inventario', localidade]` | `localidades.inventarioStatus` (`{ importadoEm, temServicos, temRegrasNomes }`, T0) | 5 min |
 | `['empresa', uuid, 'objetos', localidade]` | `[{ nome, info, categoria, pendente? }]` (`pendente`: `{ tarefaId, numero, status }`, T1 fase 3) | 5 min |
+| `['empresa', uuid, 'apelidos-ia', localidade]` | `tasks.listarApelidosIa` (`[{ id, tipo, termo, alvo, existe }]`, 025; só com a lista aberta) | 30 s |
 | `['empresa', uuid, 'nomes', localidade, espaco, nome]` | `tasks.verificarNome` (`{ livre, motivo? }`, T0 fase 2; `nome` em minúsculas e sem espaços nas pontas) | 30 s |
 
 Prefixos para invalidar em grupo: `chaves.tarefas(uuid)` (todas as listas, filtros e páginas), `chaves.tarefa(uuid)`
@@ -75,6 +76,9 @@ de rede sejam da Pai (o servidor decide pelo token).
 | criar cliente | entra na lista | clientes; `me` |
 | salvar cliente (nome, e-mail pendente) | **otimista** no nome; rollback + toast (menos erros de campo) | clientes; `me` |
 | reenviar convite | | clientes (status e data) |
+| ligar / desligar o Pedir com IA (025) | **otimista**: `iaAtiva` na linha; rollback + toast | clientes; `me` só em 409 `ia_indisponivel` |
+| mensagem do Pedir com IA (025) | (o formulário e a conversa são estado da página) | nada no sucesso; `ia_desativada`: `me`; 404: localidades; `inventario_desatualizado`: inventário, objetos e interfaces da localidade |
+| lembrar / excluir apelido (025) | excluir: sai da lista | apelidos da localidade |
 | excluir cliente | sai da lista | clientes; `me`; localidades; com as localidades junto, interfaces e objetos |
 | criar usuário | entra na lista | usuários daquela empresa; com `clienteUuid`, também clientes e `me` (contagem "N usuários") |
 | trocar perfil / nome de usuário | **otimista** na linha; rollback + toast | usuários daquela empresa (e clientes e `me` com `clienteUuid`) |
@@ -305,6 +309,42 @@ de rede sejam da Pai (o servidor decide pelo token).
   caixa opcional, desmarcada, "Excluir também as N localidades"), Localidades (as do cliente com "Configurar", que abre o
   painel da localidade com push no histórico, e "Nova localidade para este cliente", com o cliente já escolhido). Fechar com alterações pede confirmação.
   Informações mostra só o resumo "N clientes (M com convite pendente)" e "Gerenciar clientes". No Dialog de localidade, o seletor de cliente mostra "Convite pendente" ao lado do e-mail.
+- **Pedir com IA (025, fase 1)** (`configuracoes/ia-do-cliente.jsx`): bloco com `Switch` na seção Geral do painel do cliente, fora
+  do `<form>` (que agora só tem nome e e-mail; o Salvar usa `form=`). Grava na hora (`useDefinirIaDoCliente`, otimista); ligar pede
+  confirmação com o nome do provedor (`me.ia.provedor`). Sem provedor: desabilitado, menos para desligar. Selo "IA" na lista de
+  clientes. Chamados: `SeloIa` (`tarefas/components/selo-ia.jsx`, "Criada com IA") só no detalhe,
+  acima do campo "Pedido original do cliente", sempre texto puro (a lista não mostra o selo).
+- **Formulários em partes (025, fases 3 e 5):** cada pedido tem um estado puro e testado (`regras/regra-estado.js`,
+  `objetos/objeto-estado.js`, `vpn/vpn-estado.js`), um hook com dados, conferências e envio (`use-regra-form.js`, `use-objeto-form.js`,
+  `use-vpn-form.js`) e a tela (`RegraForm`, `ObjetoForm`, `VpnForm`: `cabecalho`, `comLocalidade`, `compacto`, `rotuloEnviar`).
+  `/firewall`, `/objetos` e `/vpn` só juntam os três. O que a conversa põe no formulário passa por `src/lib/preencher-ia.js`
+  (`criarPreenchedor`), igual nos três.
+- **Página Pedir com IA (025, fases 3 e 5)** (`/pedir-com-ia`, `src/features/ia`): no menu só com `me.ia.ativa`. A página e a conversa
+  não citam tipo nenhum: percorrem o registro `ia/tipos/` (contrato no topo do `index.js`; tipo novo: `docs/ia-novo-tipo.md`).
+  - **Dois momentos:** a conversa ocupa a tela; quando o tipo é reconhecido, o formulário entra ao lado (40/60 a partir de 64rem de
+    página), em 300 ms. Abaixo disso, entram as abas **Conversa** e **<tipo>**, sem trocar a aba ativa. `use-painel.js` cuida das fases
+    (`fechado | abrindo | aberto | fechando`), com limite de 500 ms se o fim da animação não vier; com `prefers-reduced-motion`, direto.
+    CSS em `globals.css` (`ia-painel`, `ia-abas`): o formulário já nasce na largura final e só é recortado durante o movimento.
+  - **Rascunhos:** os hooks dos três formulários ficam vivos na página; só um aparece. Trocar de tipo não apaga o outro; criar a tarefa
+    ou Recomeçar limpa todos.
+  - **Outro tipo no meio** (`tipoSugerido`): Trocar, Continuar e, se for objeto numa regra ou VPN, Pedir sem sair (painel Novo objeto,
+    `interpretarComo` com `modo: 'painel'`). Formulário vazio: troca sem perguntar. "Não é isso" relê como o tipo escolhido.
+  - `ia/conversa-estado.js` (puro, testado): `prepararResposta`, `blocosDaResposta` (a ordem e os textos), `proximoPasso`,
+    `naoUsadosDe`, `ehConfirmacao`, `apelidoParaLembrar`, `valoresDoObjeto` e o reducer da conversa.
+  - **`aplicarIa`** guarda de qual termo veio cada nome: um termo removido tira só o que ele trouxe, nunca o que a pessoa pôs. Campo de um
+    valor só que a pessoa preencheu não é trocado, e a conversa diz isso; clicar numa opção troca.
+  - **`naoUsados`:** aviso âmbar nos três tipos, texto puro, na conversa e, nas abas, fixo no alto do formulário. Some quando o termo
+    entra num campo (pelo nome, ou pelo endereço do objeto escolhido) ou com Dispensar. Fora das faltas: não impede Criar tarefa.
+  - **`conferirInterface`** (só na regra): `form.ia.conferir` guarda o sinal enquanto o termo estiver no campo; `avisoDaInterface` dá o
+    aviso no campo, com destaque se a interface estiver vazia ou em `any`. Também não impede o envio.
+  - **Nome sugerido** (`nome-livre.js`: `_2`, `_3` se em uso) até a pessoa escrever: `LIBERA_…`/`BLOQUEIA_…`, `HOST_…`, `REDE_…`,
+    `FQDN_…`, `TCP_8443`, `VIP_…`. Grupos e VPN: a conversa pergunta.
+  - **IA fora do ar** (cota, limite, indisponível, ou duas mensagens seguidas não entendidas): a conversa oferece os três formulários, que
+    funcionam sem ela.
+  - Antes de enviar, `tirarSegredos` (`src/lib/segredos.js`) limpa a mensagem: a bolha já mostra `[SEGREDO]`.
+  - Campo recém-preenchido (`FormField` `realce`): contorno e "Preenchido agora" por 4 s, contados depois da animação.
+  - Sair: `beforeunload` e os links do app pedem confirmação. O botão voltar do navegador não é coberto (o `BrowserRouter` não bloqueia).
+  - No toque, o foco não volta sozinho ao campo de mensagem (abriria o teclado do aparelho).
 - **`/convite?token=`** (`src/components/Convite.jsx`, rota pública): o token sai da URL na hora (`replace`, guardado no state do
   histórico); válido: "Crie sua senha", "{Administradora} convidou {cliente} para o iSendIt.", e-mail só leitura e o formulário de senha
   (`components/auth/nova-senha-form.jsx`, o mesmo do reset), no idioma do convite; aceito: `entrarComSessao` (AuthContext) e

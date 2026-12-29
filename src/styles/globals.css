@@ -193,3 +193,59 @@
     cursor: pointer;
   }
 }
+
+/*
+ * Pedir com IA: o formulário entra pela direita e a conversa encolhe. O conteúdo já nasce com a largura final (60cqw) e o
+ * painel recorta o que sobra só durante o movimento: parado, o recorte atrapalharia a barra de envio, que é sticky. No celular, o que se move são
+ * as abas. As fases vêm de src/features/ia/use-painel.js, que também conhece estes nomes.
+ */
+@media (width >= 64rem) {
+  .ia-painel {
+    width: 60cqw;
+  }
+}
+@keyframes ia-painel-abre {
+  from {
+    width: 0;
+    opacity: 0;
+  }
+}
+@keyframes ia-painel-fecha {
+  to {
+    width: 0;
+    opacity: 0;
+  }
+}
+@keyframes ia-abas-abre {
+  from {
+    height: 0;
+    margin-top: 0;
+    opacity: 0;
+    translate: 0 -100%;
+  }
+}
+@keyframes ia-abas-fecha {
+  to {
+    height: 0;
+    margin-top: 0;
+    opacity: 0;
+    translate: 0 -100%;
+  }
+}
+@media (prefers-reduced-motion: no-preference) {
+  .ia-painel:is([data-fase='abrindo'], [data-fase='fechando']) {
+    overflow: clip;
+  }
+  .ia-painel[data-fase='abrindo'] {
+    animation: ia-painel-abre 300ms ease-out;
+  }
+  .ia-painel[data-fase='fechando'] {
+    animation: ia-painel-fecha 300ms ease-in forwards;
+  }
+  .ia-abas[data-fase='abrindo'] {
+    animation: ia-abas-abre 300ms ease-out;
+  }
+  .ia-abas[data-fase='fechando'] {
+    animation: ia-abas-fecha 300ms ease-in forwards;
+  }
+}

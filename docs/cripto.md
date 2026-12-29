@@ -48,14 +48,22 @@ Gerar uma chave (PowerShell ou bash): `node -e "console.log(require('crypto').ra
 | `localidades` (016) | `regras_nomes` | JSON de array com os nomes das regras do firewall (`show firewall policy \| grep "set name"`). AAD `isendit:localidades.regras_nomes`. Nasce cifrada: CHECK `localidades_regras_nomes_cifrado_check`. `null` = o arquivo não trouxe nomes |
 | `interfaces` (024) | `detalhes` | só nas zonas SD-WAN: JSON com alias, IP e se é túnel, por membro. AAD `isendit:interfaces.detalhes`. CHECK `interfaces_detalhes_cifrado_check` |
 | `localidades` (024) | `vpn_nomes` | JSON de array com os nomes de phase1 e phase2. AAD `isendit:localidades.vpn_nomes`. CHECK `localidades_vpn_nomes_cifrado_check`. `[]` cifrado = importada, sem VPN; `null` = ainda não importada desde a T2 |
+| `tasks`, `ia_conversas`, `ia_apelidos` (025) | `ia_pedido`; `conteudo`; `termo`, `alvo` | Pedir com IA: o texto do cliente, a conversa em andamento (JSON) e os apelidos por localidade. AAD `isendit:<tabela>.<coluna>`. Nascem cifradas (CHECK); as duas tabelas ficam de fora do `decifrar-tudo`. No navegador, a conversa só existe na memória da página. Senhas e chaves saem antes do envio (abaixo) |
 | `usuarios` (012) | `email` | o login de cada pessoa. Nasce cifrada (CHECK `email like 'enc:v%'`), AAD `isendit:usuarios.email`; índice cego `email_hash` (o mesmo HMAC do e-mail de `empresas`: não depende da tabela), **único** no sistema todo |
 | `usuarios` (022) | `mfa_segredo` | o segredo do app autenticador (duas etapas). Nasce cifrado (CHECK `like 'enc:v%'`), AAD `isendit:usuarios.mfa_segredo`, sem índice; `verificar` e `rotacionar` cobrem. Só entra num `select` de quem confere o código. **Chave perdida = ninguém com a verificação ligada passa pelo código do app** (sobram os de recuperação, que são só hash, e o `desativar-mfa`) |
+
+**Senhas e chaves no Pedir com IA.** A mensagem é limpa no navegador, antes do envio (`src/lib/segredos.js`), e de novo no servidor
+(`server/segredos.js`, cópia conferida por teste): o valor vira `[SEGREDO]`, que é o que vai para a IA, para o banco e para o pedido
+original do chamado. Sai o que está ao lado de um rótulo (senha, psk, chave da vpn, pre-shared key, `set psksecret`…), antes ou depois
+dele, e, sem rótulo, trechos de 12 ou mais caracteres com letra, número e símbolo que não sejam endereço, proposta de criptografia nem
+nome do inventário. ⚠ **Não pega tudo**: uma chave curta e sem rótulo ("usa Abc123") passa, e um trecho que pareça chave sai mesmo sem
+ser. Por isso a tela pede para não escrever senhas, e a chave da VPN continua sem campo nenhum no pedido.
 
 ### Fica legível (de propósito)
 
 Nomes de localidade e toda coluna `localidade`, `interfaces.nome`, `tasks.nome` (a busca da lista usa), `empresa_origem`/`empresa_destino`,
 `empresas.nome`, `usuarios.nome` e `autor_nome` (012: aparecem na conversa e nos e-mails), `usuarios.perfil`, `status`, `type`, `nat`, `acao`, `script_formato`, `objetos.tipo`/`origem`/`tarefa_id`/`categoria`/`espaco`,
-`interfaces.tipo`/`origem`/`tarefa_id` (024), `localidades.importado_em`, `localidades.ngfw_modo` (017), `localidades.central_nat` (023), `tarefa_mensagens.evento`/`dependencia_tarefa_id` (017), `tarefa_dependencias`, datas, ids e uuids (a 016 revela quantos serviços e usuários cada localidade tem, não quais; a 017, quantos perfis de cada categoria; a 023, quantos VIPs e IP pools).
+`interfaces.tipo`/`origem`/`tarefa_id` (024), `localidades.importado_em`, `localidades.ngfw_modo` (017), `localidades.central_nat` (023), `tasks.criada_com_ia`, `empresas.ia_*`, `ia_apelidos.tipo` e os números de uso de `ia_conversas` (025), `tarefa_mensagens.evento`/`dependencia_tarefa_id` (017), `tarefa_dependencias`, datas, ids e uuids (a 016 revela quantos serviços e usuários cada localidade tem, não quais; a 017, quantos perfis de cada categoria; a 023, quantos VIPs e IP pools).
 A busca de tarefas (`nome`, `localidade`, `empresa_origem`) continua no banco porque não toca campo cifrado.
 
 O mapa é **um só**: `CAMPOS` em `server/campos-cifrados.js`. Servidor, script e testes usam esse mapa. **Nenhuma escrita numa coluna de
@@ -87,6 +95,9 @@ da de cifra (`CRIPTO_INDICE_CHAVE`, sem `kid`):
   e, desde a 017, cada categoria de perfil (`perfil_av:default`, `grupo_perfis:PG`…) (`server/fortios/inventario.js`). Desde a 023, `vip` e `grupo_vip` usam o espaço `endereco` (o mesmo hash, sem prefixo) e `ippool` tem o dele (`ippool:POOL`). O índice único passa a ser `(empresa, localidade, espaco, nome_hash)` (`espaco` é coluna gerada da
   `categoria`), então um address e um service com o mesmo nome convivem. `cifrarLinha('objetos', …)` calcula o hash do espaço da
   `categoria` da linha (sem `categoria` = `endereco`); `backfill`, `verificar` e `reindexar` leem a `categoria`.
+- `ia_apelidos.termo_hash` (025) = `indiceApelido` (`server/campos-cifrados.js`): Administradora + `apelido:<tipo>:<termo normalizado>`
+  (`normalizarTermo`: sem acento, caixa, espaço, `_` e `-`). Mudar a normalização exige reindexar. A tabela não tem a empresa: o script a
+  lê da localidade.
 
 O HMAC revela igualdade (dois objetos com o mesmo nome na mesma Administradora têm o mesmo hash), nunca o valor.
 
@@ -145,7 +156,7 @@ ids e contagens.
 | `verificar` | por tabela/coluna: total, vazios, texto puro, cifrados por `kid`, falhas ao decifrar (decifra tudo), hashes faltando ou diferentes, impressões. Sai com código 1 se houver falha de decifração ou impressão que não confere |
 | `backfill [--aplicar] [--lote 200]` | confere as impressões e cifra o legado: texto puro → `enc`, hashes faltando, `mascara` → `mascara_cifrada`. Guarda otimista em cada update (se a linha mudou no meio, pula e conta: rode de novo). **Idempotente** |
 | `rotacionar [--aplicar]` | re-cifra com a chave ativa todo valor de outro `kid` |
-| `reindexar [--aplicar]` | recalcula `email_hash` e `nome_hash` com a `CRIPTO_INDICE_CHAVE` atual |
+| `reindexar [--aplicar]` | recalcula `email_hash`, `nome_hash` e, desde a 025, `ia_apelidos.termo_hash` com a `CRIPTO_INDICE_CHAVE` atual |
 | `criar-administradora --nome "X" --email y --nome-usuario "Ana" [--aplicar]` | cria uma Administradora (Pai) com o e-mail cifrado + hash **e o usuário proprietário** dela (012: admin, `dono`, `id = uuid` da empresa, a mesma senha); pede a senha no terminal (oculta, duas vezes, 8 a 200 com ao menos um caractere especial). Recusa e-mail usado por empresa ou usuário. **Depois do pós-backfill, é o único jeito**: um INSERT manual com e-mail em texto é recusado pelo CHECK |
 | `migrar-usuarios [--aplicar] [--lote 200]` | (012) cria o usuário **proprietário** de cada empresa sem usuário com `id = empresas.uuid`: decifra `empresas.email` (AAD de empresas), cifra para `usuarios.email` (AAD de usuarios), o mesmo `email_hash` e a mesma senha. Em lotes, `on conflict (id) do nothing` (**idempotente**, nunca altera um usuário existente). Empresa sem e-mail, sem hash (rode o `backfill` antes) ou sem senha é pulada e listada (uuid, nome e motivo). Sai com código 1 se, aplicado, sobrar empresa sem proprietário. Roteiro: `docs/deploy-usuarios.md` |
 | `desativar-mfa --email x@y.com [--aplicar]` | (022) desliga a verificação em duas etapas de quem perdeu o celular e os códigos: o caminho do **proprietário de uma Administradora** (os outros, um Admin desliga pela tela). **Confirme antes que é a pessoa.** Apaga segredo e códigos, derruba as sessões e registra `mfa_desativada_admin`. Não envia e-mail. Nunca lê nem imprime o segredo |

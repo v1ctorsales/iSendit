@@ -14,6 +14,7 @@ import { IDIOMAS, m } from '../i18n.js';
 import { decifrarLinha, decifrarLinhas, paraGravar } from '../campos-cifrados.js';
 import { emailEmUso } from '../empresas-por-email.js';
 import { registrarEvento } from '../eventos-seguranca.js';
+import { provedorAtivo } from '../ia/provedor.js';
 import { falhaNoBanco, supabase } from '../supabase.js';
 import { texto } from '../validar.js';
 import { DIAS_TESTE } from '../conta.js';
@@ -39,7 +40,7 @@ import {
 export { emailDeConvite, INTERVALO_REENVIO_S, LIMITE_CONVITES_HORA } from '../convites.js';
 export { reenviarConvitePorEsqueci } from '../convites.js';
 
-const COLUNAS_CLIENTE = 'uuid, nome, email, destinataria, idioma';
+const COLUNAS_CLIENTE = 'uuid, nome, email, destinataria, idioma, ia_ativa, ia_ativada_em';
 const COLUNAS_DONO = 'id, empresa_uuid, nome, email, senha, perfil, dono, idioma, convite_pendente, convite_enviado_em';
 
 /** E-mail normalizado: sem espaços nas pontas, minúsculo, formato válido. */
@@ -65,6 +66,9 @@ const clienteDaResposta = (c, dono, localidades = [], usuarios = dono ? 1 : 0) =
   conviteEnviadoEm: dono?.convite_enviado_em ?? null,
   localidades,
   usuarios,
+  // 025: Pedir com IA, ligado pela Administradora (padrão desligado).
+  iaAtiva: c.ia_ativa === true,
+  iaAtivadaEm: c.ia_ativada_em ?? null,
 });
 
 async function administradora(sessao) {
@@ -319,6 +323,35 @@ export const clientesActions = {
       return {
         convite: { enviado },
         message: enviado ? t('clientes.conviteReenviado', { email: dono.email }) : t('clientes.conviteFalhou'),
+      };
+    },
+  },
+
+  /**
+   * Pedir com IA (025): liga ou desliga para um cliente. Ligar exige um provedor configurado (409 `ia_indisponivel`) e
+   * grava quando e quem ligou; desligar funciona sempre e mantém esse registro. Os chamados já criados não mudam.
+   */
+  setClienteIa: {
+    papeis: ['pai'],
+    schema: z.object({ uuid: uuidCliente, ativa: z.boolean({ error: m('validacao.iaAtiva') }) }),
+    run: async ({ input, sessao, t }) => {
+      const cliente = await clienteDa(sessao, input.uuid);
+      if (input.ativa && !provedorAtivo()) throw new HttpError(409, 'clientes.iaIndisponivel', 'ia_indisponivel');
+      const mudancas = input.ativa
+        ? { ia_ativa: true, ia_ativada_em: new Date().toISOString(), ia_ativada_por: sessao.usuario ?? null }
+        : { ia_ativa: false };
+      const { data, error } = await supabase
+        .from('empresas')
+        .update(mudancas)
+        .eq('uuid', cliente.uuid)
+        .eq('empresaPai_uuid', sessao.sub)
+        .select('uuid, ia_ativa, ia_ativada_em');
+      if (error) throw falhaNoBanco('Erro ao ligar ou desligar a IA do cliente', error);
+      const linha = data?.[0];
+      if (!linha) throw new HttpError(404, 'clientes.naoEncontrado', 'nao_encontrada');
+      return {
+        cliente: { uuid: linha.uuid, iaAtiva: linha.ia_ativa === true, iaAtivadaEm: linha.ia_ativada_em ?? null },
+        message: t(input.ativa ? 'clientes.iaLigada' : 'clientes.iaDesligada', { nome: cliente.nome ?? '' }),
       };
     },
   },

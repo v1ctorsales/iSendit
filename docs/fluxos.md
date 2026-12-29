@@ -484,3 +484,35 @@ Parâmetros para o peer (todos que veem o chamado, mesmo bloqueado) → Copiar p
   do ponto de vista do outro lado (redes e seletores invertidos), sem nomes internos e sem a chave
 Nenhuma requisição leva a chave: não há ação da API para ela.
 ```
+
+## 37. Pedir com IA: da frase ao pedido (migration 025, fases 3 a 5)
+```
+Menu Pedir com IA (só com me.ia.ativa) → /pedir-com-ia → localidade (uma só: já escolhida) → conversa na tela inteira
+  escreve e envia → senhas e chaves saem no navegador → POST /api/tasks {type:'conversarIa', localidade, conversaId?, mensagem,
+    formularioIntocado}
+    → servidor mascara, a IA diz o tipo e separa em campos, o servidor acha os objetos (docs/api.md)
+  ← tipo reconhecido → "Entendi: uma VPN IPsec." → o formulário do tipo entra ao lado (celular: aba), já preenchido
+     → formulário: aplicarIa (sai o que veio dos termos removidos, entra o achado exato; o que a pessoa pôs fica)
+     → conversa: o que preencheu e tirou, avisos, perguntas com botões, não encontrados, o que não usou e o próximo passo
+  indefinido → botões com os tipos, sem formulário · fora / dúvida → explicação, sem formulário
+  outro tipo no meio → formulário vazio: troca · preenchido: Trocar | Continuar | Pedir sem sair (objeto numa regra ou VPN)
+     Trocar e "Não é isso" → conversarIa { interpretarComo: { tipo, modo: 'trocar' } }; o rascunho do anterior fica guardado
+  "Pedir objeto novo" → NovoObjetoPainel com tipo, valores e nome → createObjeto { ..., conversaIa, conversaContinua: true }
+     → entra no campo, Pendente (o pedido que o usa fica bloqueado até ele ser concluído)
+  clicar numa opção → preenche sem chamar a IA → "Lembrar que X é Y" → salvarApelidoIa, só com o clique
+  "sim" / "pode criar" → não vai para a IA e não cria nada: "Confira ao lado e clique em Criar tarefa."
+Criar tarefa (o botão do formulário) → createRegra | createObjeto | createVpn { ..., conversaIa }
+  → o formulário sai, a conversa volta à tela inteira com "Tarefa criada: chamado #N"
+Trocar de localidade ou Recomeçar com algo preenchido → confirmação; a resposta que ainda estava a caminho é descartada
+```
+
+## 38. Pedir com IA: internet, erros e desligamento
+```
+"internet" → conferirInterface na mudança → fica no estado enquanto o termo estiver no campo
+  → aviso ao lado da interface daquele lado (destaque se vazia ou any), mesmo já preenchida; não impede Criar tarefa
+  → some quando o termo sai: "Nenhuma destas", correção na conversa, chip removido, outra localidade ou envio
+Erro da conversa → bolha com a mensagem do servidor; o texto volta ao campo; o formulário continua
+  sem formulário na tela (cota, limite, indisponível, ou duas não entendidas seguidas) → botões que abrem cada formulário sem a IA
+  ia_limite: a hora em que volta · ia_cota: envio desabilitado até recarregar · conversa_longa / 404: a próxima mensagem começa
+  outra conversa, com o formulário como está · ia_desativada: relê o me, some do menu e mostra o aviso, sem perder o formulário
+```

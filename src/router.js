@@ -12,6 +12,7 @@ export const CadastroPage = named(() => import('./features/cadastro/cadastro-pag
 export const AppShell = named(() => import('./components/layout/app-shell'), 'AppShell');
 export const FirewallPage = named(() => import('./features/regras/enviar-regra-page'), 'EnviarRegraPage');
 export const ObjetosPage = named(() => import('./features/objetos/enviar-objeto-page'), 'EnviarObjetoPage');
+export const PedirComIaPage = named(() => import('./features/ia/pedir-com-ia-page'), 'PedirComIaPage');
 export const VpnPage = named(() => import('./features/vpn/enviar-vpn-page'), 'EnviarVpnPage');
 export const EnviosPage = named(() => import('./features/tarefas/components/task-list'), 'TaskList');
 export const ConfiguracoesPage = named(

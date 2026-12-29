@@ -37,7 +37,7 @@ const STATUS_EM_ABERTO = ['aberto', 'em_andamento', 'aguardando_cliente'];
 const categoriaDe = (o) => o.categoria ?? CATEGORIA_PADRAO;
 const temMac = (o) => (o.info || '').toLowerCase().includes('set macaddr');
 const ehEndereco = (o) => ['endereco', 'grupo_endereco'].includes(categoriaDe(o));
-const ehVip = (o) => ['vip', 'grupo_vip'].includes(categoriaDe(o));
+export const ehVip = (o) => ['vip', 'grupo_vip'].includes(categoriaDe(o));
 const ehPool = (o) => categoriaDe(o) === 'ippool';
 const ehServico = (o) => ['servico', 'grupo_servico'].includes(categoriaDe(o));
 
@@ -54,6 +54,9 @@ const CAMPOS_DE_OBJETO = [
   { campo: 'objetouser', aceita: (o) => categoriaDe(o) === 'usuario' },
   { campo: 'objetogrupo', aceita: (o) => categoriaDe(o) === 'grupo_usuario' },
 ];
+
+/** O objeto do inventário vale no campo da regra (`objetoorigem`, `objetodestino`, `porta`, `objetouser`, `objetogrupo`)? */
+export const aceitaNoCampo = (campo, objeto) => CAMPOS_DE_OBJETO.find((c) => c.campo === campo).aceita(objeto);
 
 const CAMPOS_DE_INTERFACE = ['interfaceOrigem', 'interfaceDestino'];
 
@@ -91,7 +94,7 @@ export async function carregarObjetos(empresa, localidade) {
 }
 
 /**
- * Interfaces da localidade (`{ nome, tipo, membros, detalhes, origem, tarefa_id }`, nomes sem o alias; `membros`
+ * Interfaces da localidade (`{ nome, alias, tipo, membros, detalhes, origem, tarefa_id }`, nomes sem o alias; `membros`
  * decifrados, [] nas comuns; `detalhes` das zonas SD-WAN, null nas outras: 024), numa consulta.
  */
 async function carregarInterfaces(empresa, localidade) {
@@ -103,6 +106,7 @@ async function carregarInterfaces(empresa, localidade) {
   if (error) throw falhaNoBanco('Erro ao ler as interfaces da localidade', error);
   return decifrarLinhas('interfaces', data ?? []).map((i) => ({
     nome: cleanAlias(i.nome),
+    alias: /\(alias:\s*(.*?)\)$/.exec(i.nome)?.[1]?.trim() || null,
     tipo: i.tipo ?? 'interface',
     membros: lerLista(i.membros).map(cleanAlias),
     detalhes: lerDetalhes(i.detalhes),
@@ -177,10 +181,14 @@ export async function lerModosDaLocalidade(empresa, localidade) {
   return { ngfwModo: data?.ngfw_modo ?? null, centralNat: data?.central_nat ?? null };
 }
 
-/** 400 `nat_indisponivel` com `motivo`: `central_nat` (ligado) ou `reimportar` (não se sabe: comandos antigos). */
+/** Por que não dá para pedir VIP e IP pool: `central_nat` (ligado), `reimportar` (não se sabe) ou null (dá). */
+export const motivoSemNat = (centralNat) =>
+  centralNat === false ? null : centralNat === true ? 'central_nat' : 'reimportar';
+
+/** 400 `nat_indisponivel` com `motivo` (`motivoSemNat`). */
 function natIndisponivel(centralNat) {
-  const [chave, motivo] =
-    centralNat === true ? ['tarefas.natCentral', 'central_nat'] : ['tarefas.natReimportar', 'reimportar'];
+  const motivo = motivoSemNat(centralNat);
+  const chave = motivo === 'central_nat' ? 'tarefas.natCentral' : 'tarefas.natReimportar';
   return new HttpError(400, chave, 'nat_indisponivel', undefined, { motivo });
 }
 
@@ -492,7 +500,7 @@ export function exigirNomeLivre(situacao, espaco = 'regra') {
 }
 
 /** Grupo → categorias que os membros podem ter (as mesmas do formulário). */
-const MEMBROS_ACEITOS = {
+export const MEMBROS_ACEITOS = {
   addressGroup: ehEndereco,
   grupoServico: ehServico,
 };

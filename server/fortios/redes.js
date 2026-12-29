@@ -86,14 +86,17 @@ function redesDoObjeto(nome, porNome, visitados) {
   return redes; // vazio só se tudo já foi expandido por outro caminho
 }
 
+/** Endereço, grupo, VIP e grupo de VIP dividem um espaço de nomes: o nome é único entre eles. */
+const DO_ESPACO = ['endereco', 'grupo_endereco', 'vip', 'grupo_vip'];
+const indicePorNome = (objetos) =>
+  new Map(objetos.filter((o) => DO_ESPACO.includes(o.categoria ?? 'endereco')).map((o) => [o.nome, o]));
+
 /**
  * Nomes escolhidos + objetos do inventário (`{ nome, categoria, info }`) → `{ redes, invalidos }`. Cada rede leva `nome`: o
  * objeto ESCOLHIDO de onde ela veio (para a mensagem de erro). Sem redes repetidas (vale a primeira).
  */
 export function expandirRedes(nomes, objetos) {
-  // Endereço, grupo, VIP e grupo de VIP dividem um espaço de nomes: o nome é único entre eles.
-  const doEspaco = ['endereco', 'grupo_endereco', 'vip', 'grupo_vip'];
-  const porNome = new Map(objetos.filter((o) => doEspaco.includes(o.categoria ?? 'endereco')).map((o) => [o.nome, o]));
+  const porNome = indicePorNome(objetos);
   const invalidos = [];
   const unicas = new Map();
   for (const nome of nomes) {
@@ -105,6 +108,12 @@ export function expandirRedes(nomes, objetos) {
     }
   }
   return { redes: [...unicas.values()], invalidos };
+}
+
+/** Filtro de objetos que servem como rede de VPN: sub-redes e grupos só de sub-redes (o índice é montado uma vez). */
+export function filtroDeRedes(objetos) {
+  const porNome = indicePorNome(objetos);
+  return (o) => porNome.has(o.nome) && Boolean(redesDoObjeto(o.nome, porNome, new Set())?.length);
 }
 
 /** Primeira sobreposição (igual, contida ou que contém) entre os dois lados: `{ local, remota }`, ou null. */

@@ -5,7 +5,7 @@
 import { randomBytes } from 'node:crypto';
 import bcrypt from 'bcryptjs';
 import { beforeEach, describe, expect, it, vi } from 'vitest';
-import { cifrarLinha, decifrarLinha } from '../server/campos-cifrados.js';
+import { cifrarLinha, decifrarLinha, indiceApelido } from '../server/campos-cifrados.js';
 import { criarCripto, criptoPadrao, esquecerConferencia, kidDe } from '../server/cripto.js';
 import { criarBancoFalso } from '../server/test/fake-supabase.js';
 import { linhasCriptoChaves, textoPuroNoBanco } from '../server/test/cripto-banco.js';
@@ -256,6 +256,32 @@ describe('tarefa_mensagens (migration 011)', () => {
 describe('inventário T0 (migration 016)', () => {
   const cif = (tabela, coluna, valor) => cripto.cifrar(valor, { tabela, coluna });
 
+  it('a troca da chave de índice recalcula o hash dos apelidos da IA (025), com a Administradora da localidade', async () => {
+    const hash = (c) => indiceApelido(c, PAI, 'endereco', 'Sistema Fiscal');
+    db.tabelas.localidades = [{ id: 60, nome: 'M', empresa: PAI }];
+    db.tabelas.ia_apelidos = [
+      {
+        id: 1,
+        localidade_id: 60,
+        tipo: 'endereco',
+        termo: cif('ia_apelidos', 'termo', 'sistema-FISCAL'),
+        alvo: cif('ia_apelidos', 'alvo', 'SRV'),
+        termo_hash: hash(cripto),
+      },
+    ];
+    expect((await verificar({ supabase: db, cripto })).tabelas.ia_apelidos).toMatchObject({
+      linhas: 1,
+      hashDiferente: 0,
+    });
+
+    const nova = criarCripto({ ...cripto.config, indice: randomBytes(32), indiceAnterior: cripto.config.indice });
+    await registrarChaves({ supabase: db, cripto: nova, aplicar: true, trocarIndice: true });
+    expect((await verificar({ supabase: db, cripto: nova })).tabelas.ia_apelidos.hashDiferente).toBe(1);
+    const r = await reindexar({ supabase: db, cripto: nova, aplicar: true });
+    expect(r.ia_apelidos.linhasAlteradas).toBe(1);
+    expect(db.linhas('ia_apelidos')[0].termo_hash).toBe(hash(nova));
+  });
+
   it('verificar, backfill, rotacionar, reindexar e decifrar-tudo cobrem membros, regras_nomes e objetos por espaço', async () => {
     db.tabelas.interfaces = [
       { id: 50, nome: 'ZONA', tipo: 'zona', membros: cif('interfaces', 'membros', '["port1","port2"]') },
@@ -327,6 +353,33 @@ describe('VPN (migration 024)', () => {
     for (const [tabela] of alvos) expect(r[tabela].linhasAlteradas).toBe(1);
     const d = await decifrarTudo({ supabase: db, cripto: comV2 });
     for (const [tabela, coluna] of alvos) expect(d[tabela].colunas).toEqual({ [coluna]: 1 });
+  });
+});
+
+describe('Pedir com IA (migration 025)', () => {
+  it('verificar e rotacionar cobrem as colunas novas (id uuid na conversa); decifrar-tudo só a de tasks', async () => {
+    const cif = (tabela, coluna, valor) => cripto.cifrar(valor, { tabela, coluna });
+    db.tabelas.tasks = [{ id: 70, type: 'regrafw', ia_pedido: cif('tasks', 'ia_pedido', 'libera o ERP') }];
+    db.tabelas.ia_conversas = [1, 2, 3].map((n) => ({
+      id: `cccccccc-0000-4000-8000-00000000000${n}`,
+      conteudo: cif('ia_conversas', 'conteudo', '{}'),
+    }));
+    db.tabelas.ia_apelidos = [
+      { id: 80, termo: cif('ia_apelidos', 'termo', 'erp'), alvo: cif('ia_apelidos', 'alvo', 'SRV-ERP') },
+    ];
+    const v = await verificar({ supabase: db, cripto, lote: 2 });
+    expect(v.tabelas.tasks.colunas.ia_pedido).toMatchObject({ textoPuro: 0, falhas: 0, cifrados: { v1: 1 } });
+    expect(v.tabelas.ia_conversas.colunas.conteudo).toMatchObject({ textoPuro: 0, falhas: 0, cifrados: { v1: 3 } });
+    for (const c of ['termo', 'alvo']) {
+      expect(v.tabelas.ia_apelidos.colunas[c]).toMatchObject({ textoPuro: 0, falhas: 0, cifrados: { v1: 1 } });
+    }
+    const comV2 = criarCripto({ ...cripto.config, ativa: 'v2' });
+    const r = await rotacionar({ supabase: db, cripto: comV2, aplicar: true });
+    expect([r.tasks, r.ia_conversas, r.ia_apelidos].map((x) => x.linhasAlteradas)).toEqual([1, 3, 1]);
+    const d = await decifrarTudo({ supabase: db, cripto: comV2 });
+    expect(d.tasks.colunas).toEqual({ ia_pedido: 1 });
+    expect(d).not.toHaveProperty('ia_conversas');
+    expect(d).not.toHaveProperty('ia_apelidos');
   });
 });
 

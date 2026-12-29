@@ -8,6 +8,7 @@ import {
   Plus,
   Search,
   Settings2,
+  Sparkles,
   UserRound,
   Users,
   X,
@@ -64,6 +65,13 @@ function Linha({ cliente, onAbrir }) {
             <UserRound aria-hidden="true" />
             {t('configuracoes.usuarios.nUsuarios', { n: Number(cliente.usuarios) || 0 })}
           </Badge>
+          {cliente.iaAtiva && (
+            <Badge variant="outline" className="font-normal" title={t('configuracoes.clientes.ia.seloAjuda')}>
+              <Sparkles aria-hidden="true" />
+              {t('configuracoes.clientes.ia.selo')}
+              <span className="sr-only">: {t('configuracoes.clientes.ia.seloAjuda')}</span>
+            </Badge>
+          )}
         </div>
       </div>
       <Button

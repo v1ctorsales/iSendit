@@ -28,6 +28,7 @@ import { cn } from '@/lib/utils';
 import { MAX_EMAIL, MAX_NOME_CLIENTE, emailValido } from '@/features/clientes/regras';
 import { StatusCliente } from './clientes-status';
 import { INTERVALO_REENVIO_S, useEspera } from './espera-reenvio';
+import { IaDoCliente } from './ia-do-cliente';
 import { UsuariosLista } from './usuarios-lista';
 
 /** Seções do painel (?secao=). Desconhecida = geral. */
@@ -236,12 +237,12 @@ function Geral({ cliente, edicao, setEdicao, onExcluido }) {
     }
   };
 
-  // O diálogo de exclusão fica fora do <form>: o submit dele borbulharia (pela árvore do React, mesmo no portal)
-  // até o Salvar.
+  // Só o nome e o e-mail ficam no <form> (o Salvar do rodapé se liga a ele pelo id): o submit dos diálogos de exclusão e
+  // de IA borbulharia (pela árvore do React, mesmo no portal) até o Salvar.
   return (
     <>
-      <form onSubmit={salvar} noValidate className="flex min-h-0 flex-1 flex-col">
-        <div className="grid min-h-0 flex-1 content-start gap-5 overflow-y-auto p-4 sm:p-6">
+      <div className="grid min-h-0 flex-1 content-start gap-5 overflow-y-auto p-4 sm:p-6">
+        <form id={`${base}-form`} onSubmit={salvar} noValidate className="grid gap-5">
           <div className="grid gap-2">
             <Label htmlFor={`${base}-nome`}>{c('nome')}</Label>
             <Input
@@ -288,58 +289,57 @@ function Geral({ cliente, edicao, setEdicao, onExcluido }) {
               {mostrarErro('email') ? erros.email : emailEditavel ? c('emailPendenteAjuda') : c('emailBloqueado')}
             </p>
           </div>
+        </form>
 
-          <section aria-labelledby={`${base}-convite`} className="grid gap-3 rounded-lg border p-4">
-            <div className="flex flex-wrap items-center justify-between gap-2">
-              <h3 id={`${base}-convite`} className="text-sm font-semibold">
-                {c('convite')}
-              </h3>
-              <StatusCliente status={cliente.status} />
-            </div>
-            <Convite cliente={cliente} />
-          </section>
-
-          <section
-            aria-labelledby={`${base}-perigo`}
-            className="grid gap-3 rounded-lg border border-destructive/40 p-4"
-          >
-            <h3 id={`${base}-perigo`} className="text-sm font-semibold text-destructive">
-              {c('zonaPerigo')}
+        <section aria-labelledby={`${base}-convite`} className="grid gap-3 rounded-lg border p-4">
+          <div className="flex flex-wrap items-center justify-between gap-2">
+            <h3 id={`${base}-convite`} className="text-sm font-semibold">
+              {c('convite')}
             </h3>
-            <p className="text-sm text-muted-foreground">{c('zonaPerigoTexto')}</p>
-            <Button
-              type="button"
-              variant="outline"
-              className="h-11 justify-self-start border-destructive/50 text-destructive hover:bg-destructive/10 hover:text-destructive sm:h-10"
-              onClick={() => setExcluindo(true)}
-            >
-              <Trash2 aria-hidden="true" />
-              {c('excluirBotao')}
-            </Button>
-          </section>
-        </div>
+            <StatusCliente status={cliente.status} />
+          </div>
+          <Convite cliente={cliente} />
+        </section>
 
-        <div className="flex flex-col-reverse gap-2 border-t bg-background p-4 sm:flex-row sm:items-center sm:justify-end sm:px-6">
-          {mudou && (
-            <Button
-              type="button"
-              variant="ghost"
-              className="h-11 sm:h-10"
-              onClick={() => {
-                setEdicao(null);
-                setErroServidor({});
-              }}
-              disabled={isPending}
-            >
-              {t('configuracoes.localidades.desfazer')}
-            </Button>
-          )}
-          <Button type="submit" className="h-11 sm:h-10" disabled={!mudou || !valido || isPending}>
-            {isPending ? <Loader2 className="animate-spin" aria-hidden="true" /> : <Save aria-hidden="true" />}
-            {t('app.salvar')}
+        <IaDoCliente cliente={cliente} />
+
+        <section aria-labelledby={`${base}-perigo`} className="grid gap-3 rounded-lg border border-destructive/40 p-4">
+          <h3 id={`${base}-perigo`} className="text-sm font-semibold text-destructive">
+            {c('zonaPerigo')}
+          </h3>
+          <p className="text-sm text-muted-foreground">{c('zonaPerigoTexto')}</p>
+          <Button
+            type="button"
+            variant="outline"
+            className="h-11 justify-self-start border-destructive/50 text-destructive hover:bg-destructive/10 hover:text-destructive sm:h-10"
+            onClick={() => setExcluindo(true)}
+          >
+            <Trash2 aria-hidden="true" />
+            {c('excluirBotao')}
           </Button>
-        </div>
-      </form>
+        </section>
+      </div>
+
+      <div className="flex flex-col-reverse gap-2 border-t bg-background p-4 sm:flex-row sm:items-center sm:justify-end sm:px-6">
+        {mudou && (
+          <Button
+            type="button"
+            variant="ghost"
+            className="h-11 sm:h-10"
+            onClick={() => {
+              setEdicao(null);
+              setErroServidor({});
+            }}
+            disabled={isPending}
+          >
+            {t('configuracoes.localidades.desfazer')}
+          </Button>
+        )}
+        <Button type="submit" form={`${base}-form`} className="h-11 sm:h-10" disabled={!mudou || !valido || isPending}>
+          {isPending ? <Loader2 className="animate-spin" aria-hidden="true" /> : <Save aria-hidden="true" />}
+          {t('app.salvar')}
+        </Button>
+      </div>
       <ExcluirDialog cliente={cliente} open={excluindo} onOpenChange={setExcluindo} onExcluido={onExcluido} />
     </>
   );

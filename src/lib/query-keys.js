@@ -10,6 +10,7 @@
  *   objetos(uuid)            objetos de todas as localidades
  *   inventario(uuid)         situação do inventário (última importação) de todas as localidades
  *   nomes(uuid)              verificações de nome livre (tasks/verificarNome) de todas as localidades
+ *   apelidosIa(uuid)         os apelidos do Pedir com IA (025) de todas as localidades
  *   conversa(uuid)           as conversas (linha do tempo) de todos os chamados
  *   usuarios(uuid)           os usuários da própria empresa e dos clientes (migration 012)
  */
@@ -65,6 +66,9 @@ export const chaves = {
             .toLowerCase(),
           ...(variante ? [variante] : []),
         ],
+  // Apelidos do Pedir com IA na localidade (tasks/listarApelidosIa, 025).
+  apelidosIa: (uuid, localidade) =>
+    localidade === undefined ? [...raiz(uuid), 'apelidos-ia'] : [...raiz(uuid), 'apelidos-ia', localidade],
   // Situação do inventário da localidade (localidades/inventarioStatus, T0): última importação, serviços, nomes de regras.
   inventario: (uuid, localidade) =>
     localidade === undefined ? [...raiz(uuid), 'inventario'] : [...raiz(uuid), 'inventario', localidade],

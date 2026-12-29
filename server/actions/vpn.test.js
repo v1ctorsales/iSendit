@@ -242,6 +242,7 @@ describe('túnel de chamado', () => {
     const de = (nome) => lista.find((i) => i.nome === nome);
     expect(de('VPN-FILIAL')).toEqual({
       nome: 'VPN-FILIAL',
+      alias: 'Filial SP',
       tipo: 'vpn',
       membros: [],
       detalhes: null,

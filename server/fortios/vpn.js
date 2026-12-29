@@ -35,6 +35,22 @@ export const regrasDaVpn = (vpn) => [`${vpn}_OUT`, `${vpn}_IN`];
 /** `X_OUT` ou `X_IN` → `X` (sem diferenciar maiúsculas); outro nome = null. */
 export const vpnDaRegra = (regra) => /^(.+)_(?:OUT|IN)$/i.exec(String(regra ?? '').trim())?.[1] ?? null;
 
+/**
+ * Interfaces WAN de uma localidade: os membros das zonas SD-WAN, menos os túneis: `[{ nome, zona, alias, ip }]`. Espelho de
+ * `src/lib/vpn.js` (tipos.test.js compara).
+ */
+export function wansDaLocalidade(interfaces) {
+  const wans = new Map();
+  for (const zona of interfaces.filter((i) => i.tipo === 'sdwan')) {
+    for (const nome of zona.membros ?? []) {
+      const d = zona.detalhes?.[nome];
+      if (d?.tunel || wans.has(nome)) continue;
+      wans.set(nome, { nome, zona: zona.nome, alias: d?.alias || null, ip: d?.ip || null });
+    }
+  }
+  return [...wans.values()];
+}
+
 /** `tasks.vpn_info` decifrado (JSON) → objeto; vazio, null ou inválido = null. */
 export function lerVpnInfo(json) {
   if (!json) return null;

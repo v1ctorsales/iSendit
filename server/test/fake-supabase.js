@@ -24,6 +24,7 @@ const UNICOS = {
   ],
   cripto_chaves: [['kid']],
   usuarios: [['id'], ['email_hash']],
+  ia_apelidos: [['localidade_id', 'tipo', 'termo_hash']],
 };
 
 /**
@@ -32,6 +33,10 @@ const UNICOS = {
  */
 function violacao(tabela, nova, todas) {
   if (tabela === 'interfaces') return violacaoDeInterface(nova, todas);
+  // 025: CHECKs de valor cifrado.
+  if (tabela === 'ia_conversas') return cifradoOuVazio(nova.conteudo) ? null : '23514';
+  if (tabela === 'ia_apelidos')
+    return nova.termo && nova.alvo && [nova.termo, nova.alvo].every(cifradoOuVazio) ? null : '23514';
   if (tabela !== 'usuarios') return null;
   if (!String(nova.email ?? '').startsWith('enc:v')) return '23514';
   if (!['admin', 'analista'].includes(nova.perfil ?? 'analista')) return '23514';
@@ -76,7 +81,18 @@ const valorDaColuna = (tabela, linha, coluna) =>
 const PADROES = {
   objetos: { categoria: 'endereco' },
   interfaces: { tipo: 'interface', membros: null, detalhes: null, origem: 'import', tarefa_id: null },
+  // 025.
+  ia_conversas: {
+    conteudo: null,
+    mensagens: 0,
+    tokens_entrada: 0,
+    tokens_saida: 0,
+    tarefa_id: null,
+    encerrada_em: null,
+  },
 };
+/** Tabelas com id uuid gerado pelo banco. */
+const COM_UUID = new Set(['usuarios', 'ia_conversas']);
 
 /** Valores padrão das colunas de usuarios (012). */
 const PADRAO_USUARIO = {
@@ -130,6 +146,8 @@ function cascata(banco) {
       if (linha[coluna] != null && !usuarios.has(String(linha[coluna]))) linha[coluna] = null;
     };
     for (const u of t.usuarios) anular(u, 'convidado_por');
+    // 025: empresas.ia_ativada_por → usuarios(id) on delete set null.
+    for (const e of t.empresas ?? []) anular(e, 'ia_ativada_por');
     for (const x of t.tasks ?? []) anular(x, 'autor_usuario');
     // 015: tasks.responsavel_usuario → usuarios(id) on delete set null.
     for (const x of t.tasks ?? []) anular(x, 'responsavel_usuario');
@@ -384,7 +402,7 @@ class Consulta {
     let resultado;
     if (this.op === 'insert') {
       let novas = this.valores.map((v) => ({
-        id: this.tabela === 'usuarios' ? crypto.randomUUID() : ++this.banco.seq,
+        id: COM_UUID.has(this.tabela) ? crypto.randomUUID() : ++this.banco.seq,
         created_at: new Date().toISOString(),
         ...(this.tabela === 'usuarios' ? PADRAO_USUARIO : {}),
         ...(PADROES[this.tabela] ?? {}),
@@ -1030,7 +1048,7 @@ const FUNCOES = {
       return erroSql('IS422');
     }
     // CHECKs de valor cifrado (os da 010/016/017 que valem para as colunas que o servidor grava).
-    for (const c of ['script', 'autor', 'perfis', 'protocolo', 'nat_info', 'vpn_info']) {
+    for (const c of ['script', 'autor', 'perfis', 'protocolo', 'nat_info', 'vpn_info', 'ia_pedido']) {
       if (linha[c] != null && linha[c] !== '' && !String(linha[c]).startsWith('enc:v')) return erroSql('23514');
     }
     // 020: o número reservado antes do script (reservar_numero_chamado). Tem que ser > 0 e já reservado pela empresa
@@ -1057,6 +1075,8 @@ const FUNCOES = {
       empresa_destino_uuid: e,
       script_formato: linha.script_formato ?? 'texto',
       responsavel_usuario: null,
+      // 025: ausente = false.
+      criada_com_ia: linha.criada_com_ia ?? false,
     };
     if (objeto) {
       const r = banco
@@ -1396,6 +1416,16 @@ const FUNCOES = {
       }
     }
     return { data: { bloqueado: segundos > 0, segundos, estourou_agora: estourou }, error: null };
+  },
+
+  /** 025: apaga o texto das conversas paradas há mais de 7 dias. */
+  limpar_conversas_ia(banco) {
+    const limite = Date.now() - 7 * 86400000;
+    const paradas = (banco.tabelas.ia_conversas ?? []).filter(
+      (c) => c.conteudo != null && new Date(c.atualizada_em).getTime() < limite
+    );
+    for (const c of paradas) c.conteudo = null;
+    return { data: paradas.length, error: null };
   },
 
   /** 022: zera as chaves da pessoa e devolve uma tentativa nas compartilhadas. */

@@ -42,6 +42,7 @@ import { ResponsavelCampo } from './responsavel';
 import { ParametrosPeer } from './parametros-peer';
 import { ScriptBlock } from './script-block';
 import { ScriptDaVpn } from './script-vpn';
+import { SeloIa } from './selo-ia';
 import { StatusBadge, TipoIcon } from './status-badge';
 
 /** Abas do painel (?aba=). Desconhecida = detalhes. */
@@ -84,6 +85,9 @@ const OCULTOS = new Set([
   'natInfo',
   // VPN (T2): grupos próprios (vpn-detalhe.js).
   'vpnInfo',
+  // Pedir com IA (025): campo próprio no fim da grade, com o selo acima.
+  'criadaComIa',
+  'iaPedido',
 ]);
 
 const LISTAS = new Set(['objeto_origem', 'objeto_destino', 'user', 'grupo', 'porta', 'membros']);
@@ -289,6 +293,12 @@ function buildFields(task, i18n) {
     });
   }
 
+  // 025: o selo "Criada com IA" e, abaixo dele, o que o cliente escreveu no Pedir com IA. Sempre texto puro.
+  push('iaPedido', t('tarefas.detalhe.pedidoOriginal'), task.iaPedido, {
+    wide: true,
+    selo: <SeloIa task={task} />,
+  });
+
   // Qualquer outro campo não previsto vai no fim (sem perder informação).
   for (const [key, raw] of Object.entries(task)) {
     if (OCULTOS.has(key) || usados.has(key) || vazio(raw) || typeof raw === 'object') continue;
@@ -301,7 +311,10 @@ function buildFields(task, i18n) {
 function Field({ field }) {
   return (
     <div className={cn('min-w-0 space-y-1', field.wide && 'sm:col-span-2')}>
-      <dt className="text-xs font-medium text-muted-foreground">{field.label}</dt>
+      <dt className="text-xs font-medium text-muted-foreground">
+        {field.selo && <span className="mb-2 flex">{field.selo}</span>}
+        {field.label}
+      </dt>
       <dd className="m-0 text-sm text-foreground">
         {field.list ? (
           <ul className="flex flex-wrap gap-1.5">

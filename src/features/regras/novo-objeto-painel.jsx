@@ -14,24 +14,34 @@ import { Button } from '@/components/ui/button';
 import { Sheet, SheetContent, SheetDescription, SheetHeader, SheetTitle } from '@/components/ui/sheet';
 import { focusField } from '@/components/forms/field-utils';
 import { ObjetoForm } from '@/features/objetos/objeto-form';
+import { useObjetoForm } from '@/features/objetos/use-objeto-form';
 import { useMediaQuery } from '@/hooks/use-media-query';
 import { useI18n } from '@/i18n';
 import { cn } from '@/lib/utils';
 
+/** O formulário, com o estado só enquanto o painel existe. */
+function ObjetoDoPainel({ localidadeFixaTexto, ...opcoes }) {
+  const objeto = useObjetoForm({ ...opcoes, noPainel: true });
+  return (
+    <ObjetoForm objeto={objeto} formId="form-novo-objeto" variante="painel" localidadeFixaTexto={localidadeFixaTexto} />
+  );
+}
+
 /**
  * Painel Novo objeto da regra (T1 fase 3): os 8 formulários de Enviar objeto (`ObjetoForm`) num Sheet, sem sair da regra.
  * À direita no desktop (`sm:max-w-xl`), tela cheia no celular com "Voltar à regra" no topo (além do X). A localidade é
- * a da regra (fixa); o tipo e o nome vêm do campo que abriu (`contexto`: `{ id, campo, tipo, nome, opener }`).
+ * a da regra (fixa); o tipo e o nome vêm do campo que abriu (`contexto`: `{ id, campo, tipo, nome, opener }`,
+ * e, vindo do Pedir com IA, `valores` (os campos do tipo) e `aoVoltar`, que recebe o foco depois do envio).
  *
  * O estado do formulário é só do painel: o da regra fica no reducer da página e não muda ao abrir ou fechar. Fechar com
  * alterações pede confirmação. Ao fechar sem enviar, o foco volta a quem abriu (o botão, ou o campo se quem abriu era a
  * mensagem "Objeto não encontrado"); depois de enviar, ao campo que abriu o painel.
  *
- * - tela: 'regra' | 'vpn' (T2), só para os textos.
+ * - tela: 'regra' | 'vpn' (T2), só para os textos. conversaIa: vai no pedido do objeto (selo).
  * - onCriado({ formType, nome, macs, vip, ippool, resposta }): o chamado do objeto foi criado (a página seleciona e mostra o toast).
  * - onFechar(): o painel fechou (enviado ou não).
  */
-export function NovoObjetoPainel({ aberto, contexto, localidade, tela = 'regra', onCriado, onFechar }) {
+export function NovoObjetoPainel({ aberto, contexto, localidade, tela = 'regra', conversaIa, onCriado, onFechar }) {
   const { t } = useI18n();
   const daTela = (chave, vars) => t(`formularios.novoObjeto.${tela}.${chave}`, vars);
   const isDesktop = useMediaQuery('(min-width: 768px)');
@@ -55,6 +65,7 @@ export function NovoObjetoPainel({ aberto, contexto, localidade, tela = 'regra',
   const devolverFoco = () => {
     const opener = contexto?.opener;
     if (!enviadoRef.current && opener?.isConnected) opener.focus();
+    else if (contexto?.aoVoltar) contexto.aoVoltar();
     else if (contexto?.id) focusField(contexto.id);
     enviadoRef.current = false;
   };
@@ -100,12 +111,10 @@ export function NovoObjetoPainel({ aberto, contexto, localidade, tela = 'regra',
           </SheetHeader>
 
           {contexto && (
-            <ObjetoForm
-              formId="form-novo-objeto"
-              variante="painel"
-              localidadeFixa
+            <ObjetoDoPainel
               localidadeFixaTexto={daTela('localidadeFixa')}
-              inicial={{ tipo: contexto.tipo, localidade, nome: contexto.nome }}
+              inicial={{ tipo: contexto.tipo, localidade, nome: contexto.nome, valores: contexto.valores }}
+              conversaIa={conversaIa}
               onEnviado={onEnviado}
               onSujoChange={setSujo}
             />

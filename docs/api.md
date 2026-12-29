@@ -16,11 +16,13 @@ api/
   account.js       login | forgotPassword | validateResetToken (alias validateToken) | setNewPassword | me | regiao | updatePreferencias
                    signup (013)
                    listClientes | createCliente | updateCliente | resendConvite | deleteCliente | validateConvite | acceptConvite
+                   setClienteIa (025, Pedir com IA)
                    listUsuarios | createUsuario | updateUsuario | resendConviteUsuario | deleteUsuario | updateMeusDados | changePassword
                    encerrarOutrasSessoes | atividadeSeguranca (022)
                    loginMfa | mfaIniciar | mfaConfirmar | mfaDesativar | mfaNovosCodigos | mfaResetUsuario (022, duas etapas)
   tasks.js         list | get | createRegra | createObjeto | createVpn (T2) | updateStatus | delete | mensagens | enviarMensagem | marcarLida
                    responsaveis | setResponsavel (015) | verificarNome (T0 fase 2)
+                   conversarIa | salvarApelidoIa | listarApelidosIa | excluirApelidoIa (025)
   localidades.js   list | create | update | rename | delete | import | inventarioStatus (T0)
   interfaces.js    list | create | rename | delete
   objetos.js       list (+ pendente, T1 fase 3)
@@ -53,6 +55,11 @@ server/
   actions/clientes.js   clientes da Administradora e convite (espalhadas em accountActions)
   actions/conta-comum.js   regra da senha, nome da pessoa, colunas e resposta do login, gravarSenha (login, convite, reset, troca)
   regra-senha.js   regra das senhas novas (022): SENHA_MIN 8, SENHA_MAX 200, SENHA_ESPECIAL (o script e o front usam a mesma)
+  ia/provedor.js   Pedir com IA (025): o único arquivo que sabe o provedor em uso; ia/{groq,gemini,anthropic,comum}.js
+  ia/{conversa,motor,interpretar,mascarar,casar,apelidos,termos,cripto-vpn}.js   da mensagem do cliente aos campos do pedido (025)
+  ia/tipos/{index,regra,objeto,vpn,comum}.js   os tipos de pedido: um arquivo por tipo, sem o motor citar nenhum (fase 4)
+  segredos.js      tira senhas e chaves de um texto; cópia de src/lib/segredos.js (um teste compara)
+  validar-pedido.js   regras dos campos digitados de objeto e VPN (schemas de tasks.js e Pedir com IA)
   requisicao.js    IP, país e resumo do navegador dos headers (puro)
   tentativas.js    limite de tentativas (022): contarTentativa (429 muitas_tentativas), liberarTentativas
   eventos-seguranca.js  registrarEvento (atividade recente; em segundo plano, nunca lança)
@@ -116,7 +123,7 @@ Um token de um tipo nunca é aceito no lugar do outro (assinaturas e `purpose` d
 
 ### Códigos (`code`) usados
 
-`wan_invalida`, `rede_invalida`, `redes_demais`, `redes_sobrepostas`, `peer_na_rede_remota`, `peer_igual_wan`, `seletor_unico`, `seletor_ikev1` 400 (T2, com `campos`) · `interface_de_chamado` 409 (024) · `nat_indisponivel` 400 (com `motivo`: `central_nat` | `reimportar`) · `vip_interface` 400 (com `campos`) · `mfa_codigo_invalido` 400 · `mfa_codigo_usado` 400 · `mfa_desafio_invalido` 400 · `mfa_a_si` 400 · `mfa_ja_ativa` 409 · `mfa_reinicie` 409 · `mfa_inativa` 409 · `muitas_tentativas` 429 (com `segundos`) · `sessoes_conflito` 409 · `dependencia_pendente` 409 · `tem_dependentes` 409 · `perfis_deny` 400 · `perfis_indisponiveis` 400 (com `motivo`: `policy_based` | `reimportar`) · `perfil_proxy` 400 (com `campos`) · `inventario_desatualizado` 409 · `nome_duplicado` 409 (com `motivo`; regra e, desde a T0 fase 3, objeto) · `objeto_inexistente` 400 (com `campos`; regra e membros de grupo) · `sem_responsavel` 422 · `responsavel_invalido` 400 · `status_nao_permitido` 422 · `conta_inativa` 403 (com `motivo`) · `limite_cadastros` 429 · `perfil` 403 · `limite_usuarios` 422 · `dono_imutavel` 400 · `proprio_perfil` 400 · `remover_a_si` 400 · `senha_atual_incorreta` 400 ·
+`ia_indisponivel` 409 (ligar sem provedor) e 503 (conversa), `ia_desativada` 403, `ia_limite` 429 (com `segundos`), `ia_cota` 429, `ia_nao_entendeu` 422, `conversa_longa` 409, `conversa_conflito` 409, `limite_apelidos` 422 (025) · `wan_invalida`, `rede_invalida`, `redes_demais`, `redes_sobrepostas`, `peer_na_rede_remota`, `peer_igual_wan`, `seletor_unico`, `seletor_ikev1` 400 (T2, com `campos`) · `interface_de_chamado` 409 (024) · `nat_indisponivel` 400 (com `motivo`: `central_nat` | `reimportar`) · `vip_interface` 400 (com `campos`) · `mfa_codigo_invalido` 400 · `mfa_codigo_usado` 400 · `mfa_desafio_invalido` 400 · `mfa_a_si` 400 · `mfa_ja_ativa` 409 · `mfa_reinicie` 409 · `mfa_inativa` 409 · `muitas_tentativas` 429 (com `segundos`) · `sessoes_conflito` 409 · `dependencia_pendente` 409 · `tem_dependentes` 409 · `perfis_deny` 400 · `perfis_indisponiveis` 400 (com `motivo`: `policy_based` | `reimportar`) · `perfil_proxy` 400 (com `campos`) · `inventario_desatualizado` 409 · `nome_duplicado` 409 (com `motivo`; regra e, desde a T0 fase 3, objeto) · `objeto_inexistente` 400 (com `campos`; regra e membros de grupo) · `sem_responsavel` 422 · `responsavel_invalido` 400 · `status_nao_permitido` 422 · `conta_inativa` 403 (com `motivo`) · `limite_cadastros` 429 · `perfil` 403 · `limite_usuarios` 422 · `dono_imutavel` 400 · `proprio_perfil` 400 · `remover_a_si` 400 · `senha_atual_incorreta` 400 ·
 `limite_mensagens` 429 · `email_em_uso` 409 · `email_bloqueado` 400 · `ja_ativo` 400 · `aguarde_reenvio` 429 (com `segundos`) · `limite_convites` 429 · `convite_invalido` 400 ·
 `metodo` 405 · `content_type` 415 · `json_invalido` 400 · `acao_desconhecida` 400 · `validacao` 400 · `filha_invalida` 400 · `sem_token` 401 · `sessao_invalida` 401 · `papel` 403 · `sem_pai` 403 · `login_invalido` 401 · `reset_invalido` 400 · `nao_encontrada` 404 · `duplicado` 409 · `arquivo_grande` 413 · `vazio` 400 · `configuracao` 500 · `interno` 500.
 
@@ -173,6 +180,22 @@ ou inexistente: 404 `nao_encontrada`. Status do cliente: `ativo` (criou a senha)
 | `validateConvite` | público | `{ token }` | `{ valid: true, nome, email, administradora, idioma, empresa, convidadoPor, perfil, precisaNome }` (012: o convite é de um **usuário**; `nome` = a empresa, `convidadoPor` = quem convidou, `precisaNome` = o usuário ainda não tem nome) ou `{ valid: false }` (inválido, expirado, já usado, conta ativa, token de reset/sessão). |
 | `acceptConvite` | público | `{ token, newPassword, nome? }` (senha: regra nova, "Segurança da conta"; `nome` obrigatório quando `precisaNome`, senão 400 `validacao`) | resposta igual à do `login` (já entra). Update atômico no usuário (`convite_pendente = true` e o hash do token ainda vale); o proprietário também tira o pendente da empresa. 400 `convite_invalido` em qualquer outro caso. |
 
+### Pedir com IA: ativação por cliente (migration 025, fase 1)
+
+Desligado por padrão. Só funciona para um cliente com o provedor configurado **e** ligado pela Administradora.
+
+- **`setClienteIa`** (pai, só Admin) `{ uuid, ativa: boolean }` → `{ cliente: { uuid, iaAtiva, iaAtivadaEm }, message }`. Ligar grava
+  `ia_ativada_em` e `ia_ativada_por`; desligar só muda `ia_ativa`. Cliente de outra Administradora: 404. Ligar sem provedor: 409
+  `ia_indisponivel`; desligar funciona sempre.
+- `listClientes` (e as respostas de criar e salvar cliente) trazem `iaAtiva` e `iaAtivadaEm`.
+- `me.ia`: Administradora `{ disponivel, provedor }` (nome para exibir ou null); cliente `{ ativa }`.
+- `tasks.list` e `tasks.get` devolvem `criadaComIa`; só o `get` devolve `iaPedido` (o texto do cliente, cifrado em
+  `tasks.ia_pedido`), para os dois lados.
+- **Provedor** (`server/ia/provedor.js`): `IA_PROVEDOR` = `groq | gemini | anthropic`, a chave dele e, no Gemini,
+  `GEMINI_FATURAMENTO_ATIVO=sim`. `provedorAtivo()` null = recurso indisponível, sem quebrar o resto. `interpretar()` lança
+  `ErroDeIa` com `motivo` `cota | indisponivel | recusada | invalida | configuracao`; 20 s por tentativa, uma segunda só em rede
+  ou 5xx, resposta conferida de novo com zod. O log nunca leva texto, resposta nem chave.
+
 **Status do cliente (012):** o do usuário proprietário. Reenviar, trocar o e-mail pendente (muda o da empresa e o do proprietário)
 e o "Esqueci a senha" de conta pendente agem no proprietário.
 
@@ -190,7 +213,7 @@ sendo o tenant (`sessao.sub`). Cada empresa tem um **proprietário** (`dono`, se
 | Perfil | Pode (ações com `perfis: ['admin', 'analista']`) |
 |---|---|
 | **Admin** | tudo (o padrão de toda ação) |
-| **Analista** | `tasks`: list, get, mensagens, enviarMensagem, marcarLida, updateStatus (**só na Administradora**, 014), createRegra, createObjeto, createVpn, verificarNome (T0); `localidades`: list, inventarioStatus; `interfaces`/`objetos`: list; `account`: me, updatePreferencias, updateMeusDados, changePassword, encerrarOutrasSessoes, atividadeSeguranca, mfaIniciar, mfaConfirmar, mfaDesativar, mfaNovosCodigos |
+| **Analista** | `tasks`: list, get, mensagens, enviarMensagem, marcarLida, updateStatus (**só na Administradora**, 014), createRegra, createObjeto, createVpn, verificarNome (T0), conversarIa e os apelidos (025); `localidades`: list, inventarioStatus; `interfaces`/`objetos`: list; `account`: me, updatePreferencias, updateMeusDados, changePassword, encerrarOutrasSessoes, atividadeSeguranca, mfaIniciar, mfaConfirmar, mfaDesativar, mfaNovosCodigos |
 
 `perfis` pode ser por papel (014): `{ pai: ['admin', 'analista'], filha: ['admin'] }` (`perfisDaAcao` em `server/http.js`;
 papel ausente = só admin). Hoje só o `tasks.updateStatus` usa. No cliente, o script do chamado e a mudança de status são do
@@ -315,6 +338,104 @@ usuário ativo → "você já tem uma conta" (tag `ja_tem_conta`, 1 por hora, `u
 | `marcarLida` | pai, filha | `{ taskId }` | `{ ok: true }`: grava `lida_<papel>_em` (o ponto de "mensagem nova" some). |
 | `responsaveis` (015) | pai (admin, analista), filha (**só admin**) | (nada) | `[{ id, nome, perfil, voce }]`: quem **eu** posso escolher. Administradora: os usuários **ativos** dela, de qualquer perfil; cliente: os **Admins ativos** dele. "Você" primeiro, depois por nome. Nunca o e-mail. |
 | `setResponsavel` (015) | pai (admin, analista), filha (**só admin**) | `{ taskId, responsavelId: uuid \| null }` | `{ mudou, responsavel: { id, nome, lado, voce } \| null, evento, message }` via `definir_responsavel_chamado` (uma transação: `tasks.responsavel_usuario` + evento `tipo: 'responsavel'` com o nome da hora). Cada lado escolhe **só entre os seus** (Administradora: usuário ativo dela; cliente: Admin ativo dele); outro = **400** `responsavel_invalido`. Qualquer lado troca ou tira o atual, mesmo que seja do outro lado. `null` = sem responsável. O mesmo de antes = `mudou: false`, sem evento. Chamado de outra empresa (ou de outro cliente) = 404; Analista do cliente = 403 `perfil`. E-mail para quem foi definido (abaixo). |
+
+### Pedir com IA: conversa, apelidos e selo (migration 025, fase 2)
+
+Só `filha` (Admin e Analista). A IA só separa a frase em campos; quem acha o objeto é o servidor, no inventário.
+
+**`conversarIa`** `{ localidade, conversaId?, mensagem (1..1000), formularioIntocado?: boolean }` ou `{ localidade, conversaId,
+interpretarComo: { tipo, modo: trocar|painel } }` → `{ conversaId, restantes, tipo: regra|objeto|vpn|null, tipoDetectado: (os
+três)|indefinido|duvida|fora, tipoSugerido, assuntoFora: nenhum|vpn_outro_tipo|nat|alterar_ou_excluir|outro, pergunta, variasRegras,
+mudancas, removidos, naoUsados, aviso?, motivo? }`. Os tipos de pedido e as situações deles: "Pedir com IA: tipos de pedido", abaixo.
+
+- Ordem: 404 localidade → 403 `ia_desativada` (lido do banco a cada mensagem) → 503 `ia_indisponivel` → 409
+  `inventario_desatualizado` → 404 da conversa (de outro usuário, cliente ou localidade, encerrada, sem texto) → 409
+  `conversa_longa` (12) → limites → IA. Falha não conta como mensagem e não apaga nada. Duas mensagens ao mesmo tempo: 409
+  `conversa_conflito` na segunda.
+- **Limites** (`contarUsoDaIa`): 5 por minuto por usuário e `IA_LIMITE_DIA_CLIENTE` (20) por dia por cliente = `ia_limite`; depois,
+  `IA_LIMITE_DIA` por dia no total (60 no Groq, 1000 nos outros) = `ia_cota`, que também é a cota do provedor.
+- **`mudancas`**: `{ campo, termo, situacao, via?, nomes?, valor?, opcoes?, total?, novoObjeto? }`, só dos termos que mudaram desde a
+  mensagem anterior. `campo`: `origem | destino | portas | users | grupos | interfaceOrigem | interfaceDestino | action | logTodo |
+  desc`. `removidos`: `{ campo, termo }`.
+  - `preenchido`: achado exato e único. `via`: `nome | apelido | ip | dominio | mac | porta | qualquer` (`all`, `ALL`, `any`: a tela
+    destaca). `action`, `logTodo` e `desc` vêm sem `via`, com `valor` (`accept`/`deny`, booleano, texto).
+  - `escolher`: vários exatos ou só parecidos, mesmo um só. Até 8 `opcoes` `{ nome, info }` (`info` como em `objetos.list`) e `total`.
+  - `nao_encontrado`. `novoObjeto` (também em `escolher` de IP, domínio, MAC e porta): `{ tipo: 'ip', ip, masc }`, `{ tipo: 'fqdn', fqdn }`, `{ tipo:
+    'mac', macs }` ou `{ tipo: 'servico', linhas }` (`protocolo: ''` = a pessoa não disse).
+  - **"internet"** na origem ou no destino: apelido ou objeto com esse nome preenche, como qualquer termo. Senão, `escolher` só com
+    `all` (`opcoes: []` e `total: 0` se ele não existe), nunca preenchido.
+  - **`conferirInterface`**: `'interfaceOrigem' | 'interfaceDestino'`, na mudança de "internet" que pode virar `all` (a opção acima ou um
+    apelido que aponta para `all`). A tela pede para conferir a interface desse lado, **mesmo já preenchida**: `all` sem ela inclui a
+    rede interna. Vem uma vez, com o termo: vale enquanto o termo estiver no campo. Não informada, a interface continua `escolher`.
+  - A tela guarda esse sinal e mostra o aviso (`avisoDaInterface`, `docs/frontend.md`); ele nunca impede o envio.
+  - Interface não informada: `escolher` com `termo: ''` a cada resposta; `opcoes: []` se a localidade tem mais de 8.
+- **`naoUsados`** (nos três tipos; sempre presente, `[]` sem nenhum): `[{ termo, tipo }]`, o que a **mensagem nova** citou e a IA não pôs em
+  campo nenhum, com o texto original. Só avisa: não preenche nada e nunca impede o envio. A tela mostra os `termo` como texto puro
+  (`ia.naoUsados`). Sem o grupo citado, a regra vale para todos: por isso o aviso fica
+  visível também no formulário (`docs/frontend.md`).
+  - `tipo`: a categoria do inventário (`endereco | grupo_endereco | vip | grupo_vip | servico | grupo_servico | usuario | grupo_usuario |
+    interface`); sem uma categoria só, `ip | mac | dominio | nome`.
+  - Estar só no motivo (que vira a descrição) ou na `pergunta` conta como não usado.
+  - Não entram: segredos, nomes das empresas, e-mails que não são do inventário, o que saiu em `removidos` e aquilo de que a pessoa
+    desistiu ("não é o A, é o B", "tira o A", "troca o A pelo B", "A, não, B"). "Todos menos o A" entra: ali o A faz parte do pedido.
+  - `[]` quando nada foi interpretado: `duvida`, `fora`, `indefinido`, `tipoSugerido` ou tipo sem a segunda chamada. Com
+    `interpretarComo`, vale a última mensagem, sem o que já está em outro pedido da conversa.
+  - Só vê o que é mascarado: um nome fora do inventário, um genérico (`HTTPS`) ou uma porta não aparecem (`server/ia/nao-usados.js`).
+- **Marcador copiado errado pela IA** (`corrigirMarcadores`): o que tem formato de marcador, não está no mapa e não foi escrito pela pessoa
+  vira o do mapa com o mesmo número e até uma letra de diferença (`NOMA_1` → `NOME_1`), se for um só; senão, é descartado.
+- Origem ou destino com um só marcador, de IP, MAC ou domínio, e outras palavras ("notebook MAC_1"): vale só o endereço
+  (`soOMarcador`), menos com exclusão ("todos menos IP_1").
+- `tipoDetectado` `duvida`, `fora` ou `indefinido`: a interpretação anterior fica como está e não há mudanças.
+- **O que sai do servidor:** IPs, MACs, domínios, e-mails, nomes do inventário e das duas empresas viram marcadores (`IP_1`,
+  `NOME_1`), que vão só com o tipo; senhas e chaves viram `[SEGREDO]`, no navegador e de novo aqui (`docs/cripto.md`), e não são guardadas nem cifradas. Os genéricos
+  (`lan`, `wan`, `HTTPS`…, `server/ia/termos.js`) não são mascarados. ⚠ Um nome que não está no inventário vai como foi escrito.
+
+**Apelidos:** `salvarApelidoIa` `{ localidade, tipo: endereco|servico|interface|usuario|grupo_usuario, termo, alvo }` (o mesmo termo troca o
+alvo; alvo fora do inventário = 400 `objeto_inexistente`; 200 por localidade), `listarApelidosIa` `{ localidade }` → `[{ id, tipo, termo,
+alvo, existe }]`, `excluirApelidoIa` `{ localidade, id }`. Nunca vão para a IA.
+
+**Selo:** `createRegra`, `createObjeto` e `createVpn` aceitam `conversaIa`. Conversa válida: grava `criada_com_ia` e `ia_pedido` (as mensagens, uma por
+linha, até 4000), e o e-mail ganha a linha "Criada com IA". Qualquer outro valor: chamado normal, nunca um erro. O chamado encerra a
+conversa (`conteudo` null), menos o `createObjeto` com `conversaContinua: true`: é o painel Novo objeto, no meio de outro pedido.
+
+As mensagens de erro já vêm prontas para a conversa, nos dois idiomas. Tela, textos e próximo passo: `docs/frontend.md` (fases 3 e 5).
+
+**Avaliar com o provedor de verdade:** `npm run ia:avaliar` roda tudo, e `npm run ia:avaliar -- deteccao|regra|objeto|vpn`, uma parte
+(frases inventadas em `scripts/avaliar-ia-casos.mjs`, sem banco; diz antes quantas chamadas gasta da cota do dia: 52 a 60 com tudo).
+`GRAVE` = tipo trocado, ação trocada, origem e destino (ou redes local e remota, ou IPs do VIP) invertidos, `*` não pedido ou
+criptografia não suportada preenchida, ou um grupo ou usuário que sumiu sem aparecer em `naoUsados`. Nenhuma frase da avaliação entra no prompt.
+
+### Pedir com IA: tipos de pedido (025, fase 4)
+
+`regra`, `objeto` (os 8 de Enviar objeto) e `vpn`. Tipo novo (`docs/ia-novo-tipo.md`) = um arquivo em `server/ia/tipos/` (o `index.js` descreve o contrato e
+`tipos.test.js` confere), um no front e os casos da avaliação. O motor (`server/ia/motor.js`) não cita nenhum. **Sem migration**: o
+tipo vai em `ia_conversas.conteudo`; conversa gravada sem ele é uma regra.
+
+**Descobrir o tipo.** Cada chamada leva a parte comum, uma linha por tipo e **um bloco só**: o do tipo ativo ou, sem tipo, o do palpite
+(`pistas`). O palpite só escolhe o bloco: quem diz o tipo é a IA. Veio outro tipo: **uma** segunda chamada, com o bloco certo; se ela
+discordar, `indefinido`. A segunda conta só em `IA_LIMITE_DIA`; sem cota, ou com erro do provedor, vêm o tipo e `mudancas` vazio.
+
+**Mudar de tipo no meio.** O detectado só vale na hora sem tipo ativo ou com `formularioIntocado: true`. Senão vem em `tipoSugerido`, sem
+mudanças, sem segunda chamada e sem alterar a interpretação. `interpretarComo` relê as mensagens guardadas: `trocar` torna o tipo ativo e
+guarda a interpretação do anterior; `painel` só devolve as mudanças. Conta nos limites e nas 12 como uma mensagem.
+
+**Situações novas** (`objeto` e `vpn`), além de `preenchido`, `escolher` e `nao_encontrado`:
+
+| Situação | Leva |
+|---|---|
+| `valor` | `valor`, no formato do formulário e aprovado pelas regras do envio. Pode levar `via` (`sem_mascara`, `porta_externa`, ou como o servidor do VIP foi achado) e `jaExiste: '<nome>'` (só aviso) |
+| `valor_invalido` | `termo` e `motivo`. Não preenche |
+| `nao_suportado` | `opcoes` (pode ser vazia). Nunca é trocado pelo mais próximo |
+
+Em `escolher` e `nao_suportado` sobre valores fixos, cada opção leva `valor`. `motivo`: `ip`, `dominio`, `mac`, `max`, `numero`, `tamanho`,
+`membro_proprio`, `porta`, `quantidade`, `faixa`, os de `problemasDasLinhas` (serviço), `peer`, `nome_vpn`, `tempo`, `proposta`, `dh`, `ike`.
+
+- **`objeto`** (`campo` = as chaves do `ObjetoForm`; VIP e IP pool com `vip.` e `ippool.`): `tipo` é conferido com os dados; em dúvida,
+  `escolher`. Porta sem protocolo: `escolher` TCP, UDP ou os dois. Vários IPs: o primeiro, com `variasRegras`. Central NAT ligado ou não
+  lido num VIP ou IP pool: `aviso: 'nat_indisponivel'` e `motivo` (`central_nat` | `reimportar`).
+- **`vpn`** (`campo` = as chaves de `VPN_INICIAL`): redes só entre as que servem para VPN; WAN só de `wansDaLocalidade` e sempre
+  `escolher` quando não dita; sem WAN, `aviso: 'sem_wan'`; interface local nunca `any`. Criptografia convertida por
+  `server/ia/cripto-vpn.js`: SHA1, 3DES, DH 2 e 5 e GCM com IKEv1 = `nao_suportado`. Nada dito = nenhuma mudança. Sem campo de chave.
 
 ### Regra só com o que existe no firewall (T0 fase 2)
 

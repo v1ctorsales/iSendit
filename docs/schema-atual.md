@@ -517,3 +517,13 @@ Roteiro em `docs/deploy-t2.md`. Compatível com o código no ar. Vale para as 4 
 - Funções: `importar_config_vpn` (a `importar_config_nat` + `p_vpn_nomes`, `detalhes` e os túneis de chamados abertos mantidos);
   `criar_chamado` recriada (grava `vpn_info` e, em `vpn`, o túnel em `interfaces`; 23505 se repetido); `mudar_status_chamado`
   recriada (cancelar também tira o túnel, inclusive dos cancelados em cascata).
+
+## Migration 025 `pedir_com_ia` (pendente: rodar antes do teste e do deploy do Pedir com IA)
+
+Compatível com o código no ar. Vale para as 3 fases. Roteiro: `docs/deploy-ia.md`.
+
+- `empresas`: `ia_ativa` (boolean, padrão false), `ia_ativada_em`, `ia_ativada_por` (FK `usuarios`, `on delete set null`).
+- `tasks`: `criada_com_ia` (boolean, padrão false) e `ia_pedido` (text null, **cifrado**, CHECK).
+- `ia_conversas` (`id` uuid; `conteudo` **cifrado**; contadores de mensagens e tokens) e `ia_apelidos` (`termo` e `alvo`
+  **cifrados**, `termo_hash`, `tipo`): só a `service_role` acessa.
+- Funções: `limpar_conversas_ia`; `criar_chamado` recriada (grava `criada_com_ia` e `ia_pedido`).

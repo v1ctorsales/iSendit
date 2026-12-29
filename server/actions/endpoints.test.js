@@ -645,6 +645,7 @@ describe('tasks.list: paginação, filtros e contagens (B19)', () => {
       [
         'bloqueado',
         'created_at',
+        'criadaComIa',
         'empresa_origem',
         'id',
         'localidade',

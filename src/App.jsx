@@ -19,6 +19,7 @@ import {
   PrecosPage,
   PublicLayout,
   ResetPW,
+  PedirComIaPage,
   VpnPage,
 } from './router';
 import { useAuth } from './contexts/AuthContext';
@@ -100,6 +101,10 @@ function App() {
               </ProtectedRoute>
             }
           >
+            <Route
+              path="/pedir-com-ia"
+              element={<ProtectedRoute role="filha">{page(<PedirComIaPage />)}</ProtectedRoute>}
+            />
             <Route path="/firewall" element={<ProtectedRoute role="filha">{page(<FirewallPage />)}</ProtectedRoute>} />
             <Route path="/objetos" element={<ProtectedRoute role="filha">{page(<ObjetosPage />)}</ProtectedRoute>} />
             <Route path="/vpn" element={<ProtectedRoute role="filha">{page(<VpnPage />)}</ProtectedRoute>} />

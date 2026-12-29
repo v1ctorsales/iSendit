@@ -6,6 +6,7 @@ import { avisarSeguranca } from '../avisos-seguranca.js';
 import { env } from '../env.js';
 import { registrarEvento } from '../eventos-seguranca.js';
 import { HttpError } from '../http.js';
+import { provedorAtivo } from '../ia/provedor.js';
 import { enviarEmail, escapeHtml, mascararEmail } from '../mailer.js';
 import { bloco, IDIOMAS, m } from '../i18n.js';
 import { decifrarLinha, decifrarLinhas } from '../campos-cifrados.js';
@@ -269,7 +270,7 @@ export const accountActions = {
       const [{ data: linha, error }, { data: linhaUsuario, error: erroUsuario }] = await Promise.all([
         supabase
           .from('empresas')
-          .select('uuid, nome, email, destinataria, empresaPai_uuid')
+          .select('uuid, nome, email, destinataria, empresaPai_uuid, ia_ativa')
           .eq('uuid', sessao.sub)
           .maybeSingle(),
         supabase
@@ -294,6 +295,7 @@ export const accountActions = {
       };
 
       const papel = papelDe(empresa);
+      const provedor = provedorAtivo();
       let pai = null;
       let filhas = [];
       let localidades;
@@ -378,6 +380,12 @@ export const accountActions = {
         filhas,
         // 013: o estado da conta da Administradora (lido na sessão, sem consulta a mais).
         conta: sessao.conta,
+        // 025, Pedir com IA. Administradora: se dá para ligar e o nome do provedor (a confirmação mostra). Cliente: só se
+        // pode usar (ligado E com provedor configurado).
+        ia:
+          papel === 'pai'
+            ? { disponivel: Boolean(provedor), provedor: provedor?.nome ?? null }
+            : { ativa: Boolean(provedor) && empresa.ia_ativa === true },
         ...(papel === 'filha' ? { localidades } : {}),
       };
     },

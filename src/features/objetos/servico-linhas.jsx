@@ -5,6 +5,7 @@ import { Button } from '@/components/ui/button';
 import { Input } from '@/components/ui/input';
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from '@/components/ui/select';
 import { useI18n } from '@/i18n';
+import { cn } from '@/lib/utils';
 import {
   adicionarLinha,
   idsDaLinha,
@@ -20,7 +21,7 @@ import {
  * linha), "+ Adicionar protocolo" e remover (mínimo de 1 linha: o botão da última fica desabilitado). Pode haver várias
  * linhas do mesmo protocolo. As regras são as de `src/lib/servico.js`; os erros vêm do formulário (`errorFor`).
  */
-export function ServicoLinhas({ linhas, onChange, errorFor, touch, described }) {
+export function ServicoLinhas({ linhas, onChange, errorFor, touch, described, compacto }) {
   const { t } = useI18n();
   const focarRef = useRef(null);
 
@@ -59,7 +60,10 @@ export function ServicoLinhas({ linhas, onChange, errorFor, touch, described }) 
           return (
             <li
               key={linha.id}
-              className="grid gap-3 rounded-md border bg-background p-3 sm:grid-cols-[7.5rem_minmax(0,1fr)_9rem_auto] sm:items-start"
+              className={cn(
+                'grid gap-3 rounded-md border bg-background p-3',
+                !compacto && 'sm:grid-cols-[7.5rem_minmax(0,1fr)_9rem_auto] sm:items-start'
+              )}
             >
               <FormField id={ids.protocolo} label={daLinha(t('formularios.objeto.protocolo'))}>
                 <Select
@@ -122,7 +126,10 @@ export function ServicoLinhas({ linhas, onChange, errorFor, touch, described }) 
                 type="button"
                 variant="ghost"
                 size="icon"
-                className="size-10 justify-self-end text-muted-foreground hover:text-destructive sm:mt-[1.375rem]"
+                className={cn(
+                  'size-10 justify-self-end text-muted-foreground hover:text-destructive',
+                  !compacto && 'sm:mt-[1.375rem]'
+                )}
                 disabled={linhas.length <= 1}
                 onClick={() => remover(linha.id, i)}
                 aria-label={t('formularios.objeto.linhas.remover', { n, protocolo: linha.protocolo })}
